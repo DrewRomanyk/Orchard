@@ -685,6 +685,20 @@ impl Tools {
         }
     }
 
+    /// Only the forecast may look past a missing answer. A start still asks again.
+    pub(super) fn awaiting_sign_in(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|tool| {
+            if matches!(tool.how, How::Script { .. }) {
+                return false;
+            }
+            let known = lock(&tool.answer);
+            match &known.definite {
+                None => true,
+                Some(answer) => answer.why_not.is_none() && known.miss.is_some(),
+            }
+        })
+    }
+
     /// Who is signed in, as a hash. `None` if the tool does not say. A script is always itself.
     pub fn who(&self, id: &str) -> Option<String> {
         let tool = self.find(id)?;
@@ -2181,6 +2195,7 @@ mod tests {
         let kept = lock(&tools.known[0].answer).kept().unwrap();
         assert_eq!((&*kept.at, &*kept.why), (AT, "It is slow."));
         assert!(!tools.asking("codex"), "the good answer still counts");
+        assert!(tools.awaiting_sign_in("codex"));
         let start = tools.why_not_start("codex").unwrap();
         assert_eq!(start, "It is slow. That can pass, so try again.");
         assert!(!tools.ask("codex", Ask::Now, "later"), "the page knows it");
@@ -2189,14 +2204,17 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not("codex").unwrap(), "It is signed out.");
         assert_eq!(tools.why_not_start("codex").unwrap(), "It is signed out.");
+        assert!(!tools.awaiting_sign_in("codex"));
         says(&tool, "It is slow", true);
         assert!(tools.ask("codex", Ask::Now, "later"));
         let why = "It is slow. Orchard asks again by itself.";
         assert_eq!(tools.why_not("codex").unwrap(), why);
         assert!(tools.asking("codex"), "nothing definite counts now");
+        assert!(tools.awaiting_sign_in("codex"));
         *lock(&tool.says) = None;
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
+        assert!(!tools.awaiting_sign_in("codex"));
         assert_eq!(lock(&tools.known[0].answer).kept(), None);
     }
 

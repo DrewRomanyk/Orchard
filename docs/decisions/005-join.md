@@ -71,7 +71,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `limits` `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
-| `POST /api/tasks/:id/approve` | `limits` `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `access` `changes` `effects` | `revision` `withoutReview` |
+| `POST /api/tasks/:id/approve` | `limits` `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `access` `changes` `behind` `effects` | `revision` `withoutReview` |
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/rollouts/:id/end` | `shown`, after the Host looked again | `does`, and `why` to keep the flag |

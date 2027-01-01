@@ -1,4 +1,5 @@
 mod action_rules;
+mod approval;
 mod archives;
 mod artifact_access;
 mod artifact_actions;
@@ -7,6 +8,7 @@ mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod begin;
+mod behind;
 mod board;
 mod briefs;
 mod came_back;
@@ -82,6 +84,8 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
     RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
+use approval::ApprovalState;
+pub use approval::{ApprovalEffects, ApprovalRules, AtApproval, RuleOutcome, StoredRule};
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
@@ -107,6 +111,7 @@ pub use beforehand::{
     StartsView, StepAgent, ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
+pub use behind::{Binding, Exposure};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
@@ -160,7 +165,10 @@ pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
-pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
+pub use pauses::{
+    AfterPause, ENDED_BY_PAUSE, PauseArtifact, PauseShown, PauseView, Paused, Running,
+    StartAfterPause, UncheckedRule,
+};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -178,8 +186,9 @@ pub use results::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
+    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView,
+    PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way,
+    asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -192,7 +201,7 @@ pub use talk::{
     AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
     TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
-pub use tasks::{Approve, Began, NewPhase, NewTask, Published, Reviewed};
+pub use tasks::{ApprovalPreview, Approve, Began, NewPhase, NewTask, Published, Reviewed};
 pub use threads::{
     Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
@@ -269,7 +278,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 114; // workflow and task limits
+pub const VERSION: i64 = 115; // a change behind an existing flag
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;

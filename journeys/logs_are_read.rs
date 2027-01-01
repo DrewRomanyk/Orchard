@@ -72,6 +72,21 @@ fn a_log_waits_for_the_list_without_spending_a_read_or_asking_the_owner() {
     until_share(&shop, &host, &task, 10);
     readable(false);
     ask();
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    let line = &page["actions"][0];
+    assert_eq!(line["taskId"], task, "{page}");
+    let says = text(&line["says"]);
+    assert!(
+        says.contains("can't be checked") && says.contains("may read the logs"),
+        "{page}"
+    );
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
     shop.passes(DAY, 0.01);
     let waiting = until_seen(&host, &task, |one| {
         text(&one["now"]).contains("cannot read the models of Codex")
@@ -121,9 +136,37 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     host.refused(&path, &chosen(&host, &task));
     lets_go(&host, &task, &log, true);
     host.tap(&path, &chosen(&host, &task));
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let before = host.get(&pause);
+    assert!(
+        text(&before["actions"][0]["says"]).contains("may read the logs"),
+        "{before}"
+    );
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":before["newest"],"starts":[]}),
+    );
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
+
+    host.tap(&pause, &json!({"newest":before["newest"]}));
+    let preview = host.get(&pause);
+    let actions = &preview["actions"];
+    assert_eq!(actions.as_array().map(Vec::len), Some(1), "{preview}");
+    assert_eq!(actions[0]["taskId"], task);
+    let says = text(&actions[0]["says"]);
+    assert!(
+        says.contains("50%") && says.contains("read the logs"),
+        "{says}"
+    );
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":preview["newest"],"starts":[]}),
+    );
 
     shop.logs_at(shop.now(), SECRET);
     shop.passes(DAY, 0.01);
@@ -338,7 +381,9 @@ fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
     plays(&shop, &[&says("clear", "Nothing is new.")]);
     let left = shop.place.scripts().join("left");
     fs::write(&left, "19 360000").unwrap();
-    let host = shop.host();
+    let disk = shop.path("disk");
+    fs::write(&disk, "200000 500000").unwrap();
+    let host = shop.host_with(&[("ORCHARD_DISK", &disk.display().to_string())]);
     let keeps = json!({ "percent": 20 });
     host.tap("/api/accounts/stand-in/keeps", &keeps);
     let task = first_step_is_over(&shop, &host);
@@ -348,9 +393,30 @@ fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
     assert!(!words.contains("start it yourself"), "{words}");
     assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
     assert_eq!(shop.flag(), (true, 10));
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    fs::write(&disk, "400 500000").unwrap();
+    let full = host.get(&pause);
+    fs::write(&disk, "200000 500000").unwrap();
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
     fs::write(&left, "20 360000").unwrap();
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 50);
+    assert_eq!(page["actions"][0]["taskId"], task, "{page}");
+    assert!(
+        text(&full["actions"][0]["says"]).contains("room on the disk"),
+        "{full}"
+    );
+    assert!(
+        text(&page["actions"][0]["says"]).contains("you keep"),
+        "{page}"
+    );
     host.stop();
 }
 

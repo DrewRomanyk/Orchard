@@ -845,6 +845,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         change: ChangeFacts::default(),
         changes: None,
         names_changes: None,
+        behind: None,
         merge_history: None,
         rules_rest: None,
         drafts: None,
@@ -1132,6 +1133,8 @@ pub fn pausing() -> Pausing {
             start(Some("Codex has reached its limit for now.")),
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
+        sendings: None,
+        actions: None,
     }
 }
 
@@ -1729,8 +1732,11 @@ pub fn left_run() -> LeftRun {
 
 pub fn approval_plan() -> ApprovalPlan {
     ApprovalPlan {
+        busy: None,
+        effects: None,
         available: vec!["p".into()],
         open: vec!["p".into()],
+        returning: None,
         copies: vec![ApprovalCopy {
             title: "Page".into(),
             steps: vec!["p".into()],
@@ -2327,7 +2333,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "limits":"shown", "effects":[acceptance_effect().fact], "access": [{"linkId": "l", "shown": "was", "comment": false, "change": true}], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "limits":"shown", "behind":"flag-1", "effects":[acceptance_effect().fact], "access": [{"linkId": "l", "shown": "was", "comment": false, "change": true}], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
                 "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
@@ -3105,6 +3111,7 @@ pub fn an_account() -> Account {
 
 pub fn change_facts() -> ChangeFacts {
     ChangeFacts {
+        after_approval: None,
         accepted_result: Some(s("r")),
         after_ending: Some(Box::new(AfterAcceptance {
             ends_with: Some(s("r")),

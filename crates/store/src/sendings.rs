@@ -854,6 +854,13 @@ const OWNER_SENT: &str = "UPDATE result_decisions SET pending_send=NULL
     WHERE space=?1 AND pending_send IS NOT NULL
     AND result IN (SELECT result FROM task_results WHERE space=?1 AND line=?2)";
 
+pub(crate) enum Retry {
+    Ready(Box<SendingView>),
+    Checking(Box<SendingView>),
+    Ended,
+    Owner,
+}
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
     /// see [`may_follow`], and `wish` what an agent asked for, if that was on screen. Gives what has to
@@ -1048,33 +1055,71 @@ impl Store {
         shown: (&str, i64),
     ) -> Result<Option<SendingView>> {
         let mut tx = self.write().await?;
-        let goes_on = |old: &SendingView| {
-            let half = matches!(old.state, SendingState::Half { .. });
-            half && (&*old.id, old.tries) == shown
-                && old.allowed.as_ref().is_some_and(|one| one.goes_on)
-        };
-        let old = this_or_newer(&mut tx, space, (task, shown.0)).await?;
-        let (Some(old), Some(project)) =
-            (old.filter(goes_on), project_of(&mut tx, space, task).await?)
-        else {
+        let Some(old) = Self::resume_in(&mut tx, space, task, shown).await? else {
             return Ok(None);
+        };
+        try_again(&mut tx, space, &old.id).await?;
+        tx.commit().await?;
+        Ok(Some(tried_again(old)))
+    }
+
+    pub(crate) async fn resume_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        shown: (&str, i64),
+    ) -> Result<Option<SendingView>> {
+        Ok(match Self::retry(tx, space, task, shown).await? {
+            Retry::Ready(old) => Some(*old),
+            Retry::Checking(_) | Retry::Ended | Retry::Owner => None,
+        })
+    }
+
+    pub(crate) async fn retry(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        shown: (&str, i64),
+    ) -> Result<Retry> {
+        let Some(old) = this_or_newer(tx, space, (task, shown.0)).await? else {
+            return Ok(Retry::Ended);
+        };
+        if (&*old.id, old.tries) != shown {
+            return Ok(Retry::Ended);
+        }
+        match old.state {
+            SendingState::Opened { .. } => return Ok(Retry::Ended),
+            // A pause can still give this try back. Only a half-finished
+            // sending has a final count of the tries it spent.
+            SendingState::Sending => {
+                return Ok(if old.allowed.is_some() {
+                    Retry::Checking(Box::new(old))
+                } else {
+                    Retry::Owner
+                });
+            }
+            SendingState::Half { .. } => {}
+        }
+        if !old.allowed.as_ref().is_some_and(|one| one.goes_on) {
+            return Ok(Retry::Owner);
+        }
+        let Some(project) = project_of(tx, space, task).await? else {
+            return Ok(Retry::Ended);
         };
         let touches = Touches::Accepted(&old.what.result);
-        if touches.refused(&mut tx, space).await?.is_some()
-            || !still_so(&mut tx, space, (&project, task), (&old.what, old.of_design)).await?
+        if touches.refused(tx, space).await?.is_some()
+            || !still_so(tx, space, (&project, task), (&old.what, old.of_design)).await?
         {
-            return Ok(None);
+            return Ok(Retry::Owner);
         }
         if let Some(onto) = old.what.onto {
             let place = (&*old.what.host, &*old.what.repository, onto);
             let there = (old.artifact.as_deref(), &*old.what.parent);
-            if is_ending(&mut tx, space, place, there).await? {
-                return Ok(None);
+            if is_ending(tx, space, place, there).await? {
+                return Ok(Retry::Checking(Box::new(old)));
             }
         }
-        try_again(&mut tx, space, &old.id).await?;
-        tx.commit().await?;
-        Ok(Some(tried_again(old)))
+        Ok(Retry::Ready(Box::new(old)))
     }
 
     /// The last question before the commit leaves, after looks at the place that can have taken minutes.
@@ -1445,6 +1490,13 @@ impl Store {
     /// change that the design left out nothing is to do.
     pub async fn half_sendings(&self, space: &str) -> Result<Vec<(String, SendingView)>> {
         let mut tx = self.0.begin().await?;
+        Self::half_in(&mut tx, space).await
+    }
+
+    pub(crate) async fn half_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+    ) -> Result<Vec<(String, SendingView)>> {
         let lines: Vec<(String, String)> = sqlx::query_as(
             "SELECT s.task, s.line FROM sendings s JOIN lines l ON l.space=s.space AND l.id=s.line
             WHERE s.space=? AND s.state='half' AND s.let_be=0 AND l.out_by IS NULL",
@@ -1454,7 +1506,7 @@ impl Store {
         .await?;
         let mut all = Vec::new();
         for (task, line) in lines {
-            let one = sending(&mut tx, space, &line).await?;
+            let one = sending(tx, space, &line).await?;
             all.extend(one.map(|one| (task, one)));
         }
         Ok(all)

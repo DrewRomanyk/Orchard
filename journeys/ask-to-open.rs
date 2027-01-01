@@ -5,11 +5,17 @@
 //! for it, Orchard opens it once, and everything that they did not say yes to waits for them. A folder
 //! stands in for GitHub.
 
+mod approval_table;
+mod automatic_writes;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
+mod places;
 mod program;
+mod returned;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
+mod shop;
+mod start_paths;
 
 use std::fs;
 
@@ -291,7 +297,7 @@ fn the_task_names_the_agent_who_can_comment_before_opening() {
         let (desk, host, project) = with_request_rules();
         host.add_lead(&project);
         let linked = host.add_task(&project, "Timers");
-        linked_request(&desk, &host, &linked, false, 1, 0);
+        linked_request(&desk, &host, &linked, None, false, 1, 0);
         allow_comment(&host, &project, who);
         let both = host.action_row(&linked, "comment");
         assert_eq!(both["task"], "By itself", "{both}");
@@ -1563,18 +1569,71 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
                 go_on(&orchard, &project);
                 hold.until_there();
                 pause(&orchard, &project);
+                let pending = orchard.get(&format!("/api/projects/{project}/pause"));
                 hold.go_on();
+                let line = &pending["actions"][0];
+                assert_eq!(line["taskId"], task, "{point}: {pending}");
+                assert!(
+                    text(&line["says"]).contains("tide/timer")
+                        && text(&line["says"]).contains("may go on"),
+                    "{point}: {pending}"
+                );
                 let half = ended(&orchard, &task, 2);
                 let why = text(&half["problem"]);
                 assert!(why.contains("This project was paused"), "{point}: {why}");
                 assert!(why.contains(there), "{point}: {why}");
                 stays_so(&orchard, &desk, &task);
+                let page = orchard.get(&format!("/api/projects/{project}/pause"));
+                assert_eq!(
+                    page["sendings"],
+                    json!([{
+                        "shown": half["shown"], "taskId": task, "title": "Alarms",
+                        "repository": "tide/timer", "branch": half["branch"]
+                    }]),
+                    "{point}: {page}"
+                );
                 go_on(&orchard, &project);
                 let sent = desk.is_there_once(&orchard, &task);
                 assert_eq!(sent["shown"]["tries"], 3, "{sent}");
             });
         }
     });
+}
+
+#[test]
+fn taking_back_the_right_while_paused_stops_the_first_send_too() {
+    let (desk, orchard, project, _hold) = held_by_right("create opens");
+    let (task, path, mut body) = last_of(&orchard, &project);
+    body.as_object_mut().unwrap().remove("sends");
+    pause(&orchard, &project);
+    body["effects"] = effects(&orchard.task(&task), "accept");
+    orchard.tap(&path, &body);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["actions"][0]["taskId"], task);
+    take_back(&orchard, &project);
+    assert_eq!(page()["actions"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert!(desk.asked("create").is_empty());
+}
+
+#[test]
+fn the_pause_lists_only_what_the_right_still_sends() {
+    let (desk, orchard, project, hold) = held_by_right("create opens");
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    accept_all(&orchard, &task);
+    hold.until_there();
+    pause(&orchard, &project);
+    hold.go_on();
+    let half = ended(&orchard, &task, 1);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["sendings"][0]["shown"], half["shown"]);
+    take_back(&orchard, &project);
+    assert_eq!(page()["sendings"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert_eq!(orchard.task(&task)["pullRequest"]["shown"], half["shown"]);
 }
 
 /// A pause or a right that ended is not about the owner's own tap. That they do not want this work any
@@ -2619,6 +2678,16 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         orchard.tap(&path, &body);
         if row["paused"] == true {
             assert!(desk.asked("create").is_empty());
+            let page = orchard.get(&format!("/api/projects/{project}/pause"));
+            let actions = &page["actions"];
+            assert_eq!(actions.as_array().map(Vec::len), Some(1), "{page}");
+            assert_eq!(actions[0]["taskId"], task);
+            assert_eq!(actions[0]["title"], shown["title"]);
+            assert!(
+                text(&actions[0]["says"]).contains("open a pull request"),
+                "{page}"
+            );
+            assert!(text(&actions[0]["says"]).contains("tide/timer"), "{page}");
             go_on(&orchard, &project);
         }
         if offline && opens {
@@ -2675,7 +2744,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     let (task, path, mut body) = last_of(&orchard, &project);
     body.as_object_mut().unwrap().remove("sends");
     if linked {
-        let there = linked_request(&desk, &orchard, &task, false, 1, 0);
+        let there = linked_request(&desk, &orchard, &task, None, false, 1, 0);
         let mut rule = rule_by_itself(&orchard, "merge");
         rule["artifactId"] = there["id"].clone();
         hold.on();
@@ -2828,10 +2897,10 @@ fn pull_kind(desk: &Desk) {
     let kind = desk.place.data().join("kinds/pull/kind.json");
     let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
     says_kind["icon"] = "pull_request".into();
-    says_kind["fields"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"name":"in_queue","title":"In the merge queue","type":"yes_no"}));
+    says_kind["fields"].as_array_mut().unwrap().extend([
+        json!({"name":"in_queue","title":"In the merge queue","type":"yes_no"}),
+        json!({"name":"auto_merge","title":"Automatic merge","type":"yes_no"}),
+    ]);
     fs::write(&kind, says_kind.to_string()).unwrap();
 }
 
@@ -2839,6 +2908,7 @@ fn linked_request(
     desk: &Desk,
     orchard: &Orchard,
     task: &str,
+    phase: Option<&Value>,
     queued: bool,
     approvals: u32,
     awaited: u32,
@@ -2848,8 +2918,11 @@ fn linked_request(
             "state": "open", "merged_at": null, "user": { "login": "kim" },
             "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
     fs::write(desk.github.join("all"), other.to_string()).unwrap();
-    let new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
+    let mut new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
             "role": "Opened by hand", "place": "github.com/tide/timer" });
+    if let Some(id) = phase {
+        new["phaseId"] = id.clone();
+    }
     orchard.tap("/api/artifacts", &new)
 }
 
@@ -2867,7 +2940,7 @@ fn an_approval_cannot_clear_findings_from_the_review_in_orchard() {
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let (task, path, _) = last_of(&orchard, &project);
-    let there = linked_request(&desk, &orchard, &task, false, 0, 0);
+    let there = linked_request(&desk, &orchard, &task, None, false, 0, 0);
     let result = phase(&orchard.task(&task), "Review")["result"]["id"].clone();
     // This is the reviewed result already on the open request.
     desk.place.in_database(async |db| {
@@ -2931,6 +3004,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             &desk,
             &orchard,
             &task,
+            None,
             state == "queued",
             u32::from(!waiting && !matches!(state, "unrequested" | "kind only")),
             u32::from(waiting),
@@ -3095,7 +3169,7 @@ fn a_linked_merge_starting_does_not_change_the_tap() {
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let (task, path, _) = last_of(&orchard, &project);
-    let there = linked_request(&desk, &orchard, &task, false, 1, 1);
+    let there = linked_request(&desk, &orchard, &task, None, false, 1, 1);
     let mut rule = rule_by_itself(&orchard, "merge");
     rule["artifactId"] = there["id"].clone();
     rule["conditions"] = json!([{"field":"approvals","atLeast":2}]);
@@ -3420,6 +3494,351 @@ finish
     orchard.stop();
 }
 
+#[test]
+fn bringing_back_a_finished_change_shows_the_pull_request_it_opens() {
+    restored_change(true);
+}
+
+#[test]
+fn bringing_back_a_finished_change_without_a_rule_still_names_the_result() {
+    restored_change(false);
+}
+
+fn restored_change(opens: bool) {
+    restored_under(opens, approval_table::Hold::Paused);
+}
+
+fn restored_under(opens: bool, state: approval_table::Hold) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    if opens {
+        allow(&host, &project, ("by_itself", false, false));
+    }
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    let pause = format!("/api/projects/{project}/pause");
+    returned::leave_data_out(&host, &task, || {
+        host.tap(&pause, &json!({"newest":host.get(&pause)["newest"]}));
+    });
+    if state == approval_table::Hold::Now {
+        go_on(&host, &project);
+    }
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    if state == approval_table::Hold::Paused || !opens {
+        returned::checked(&host, &task, &page, if opens { "open" } else { "finish" });
+    }
+    let after = &page["changes"][1]["afterApproval"];
+    let effect = &after["accept"][0];
+    if opens {
+        assert_eq!(effect["fact"]["kind"], "open", "{effect}");
+        assert_eq!(
+            effect["fact"]["later"],
+            state == approval_table::Hold::Paused
+        );
+    } else {
+        assert_eq!(effect["fact"]["kind"], "finish", "{effect}");
+        assert_eq!(effect["fact"]["target"], after["endsWith"]);
+    }
+    let expected: &[&str] = if opens { &["open"] } else { &[] };
+    approval_table::compare(&desk.place, &host, &task, &page, expected, state, || {
+        if state == approval_table::Hold::Paused {
+            assert!(desk.asked("create").is_empty());
+            state.release(&host, &project);
+        }
+        if opens {
+            until("the one pull request", || desk.asked("create").len() == 1);
+        } else {
+            assert!(desk.asked("create").is_empty());
+        }
+    });
+    host.stop();
+}
+
+#[test]
+fn returning_with_an_open_pull_request_shows_the_merge_rule() {
+    returning_request("rule");
+}
+
+#[test]
+fn returning_frees_the_merge_of_a_pull_request_linked_to_its_step() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    pull_kind(&desk);
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    let data = of(&host.task(&task), 0);
+    let step = &phase(&data, "Review")["id"];
+    let linked = linked_request(&desk, &host, &task, Some(step), false, 1, 0);
+    returned::leave_out(&host, &task);
+    merges_by_itself(&host, &project);
+    let look = format!("/api/artifacts/{}/look", text(&linked["id"]));
+    host.tap(&look, &json!({}));
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let yes = returned::checked(&host, &task, &page, "rule");
+    let path = format!("/api/tasks/{task}/approve");
+    let mut old = yes.clone();
+    old["effects"][0]["then"] = json!([]);
+    assert_eq!(host.refused(&path, &old).0, 409);
+    assert_eq!(desk.merges(), 0);
+    host.tap(&path, &yes);
+    host.tap(&look, &json!({}));
+    until("one merge", || desk.merges() == 1);
+    assert!(desk.asked("create").is_empty());
+    host.stop();
+}
+
+#[test]
+fn returning_with_a_draft_does_not_make_it_ready() {
+    returning_request("draft");
+}
+
+#[test]
+fn returning_shows_a_merge_already_allowed_at_github() {
+    returning_request("previousYes");
+}
+
+#[test]
+fn returning_does_not_reuse_a_yes_given_after_a_draft() {
+    returning_request("afterDraft");
+}
+
+#[test]
+fn returning_with_a_new_dependency_shows_what_the_merge_waits_for() {
+    returning_request("lower");
+}
+
+fn returning_request(case: &str) {
+    request_under(case, approval_table::Hold::Now);
+}
+
+fn request_under(case: &str, state: approval_table::Hold) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    if state == approval_table::Hold::Failed {
+        let path = desk.place.data().join("kinds/pull/kind.json");
+        let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kind["fields"].as_array_mut().unwrap().push(json!({"name":"checks","title":"Checks","type":"choice","values":["waiting","failed","passed"],"perVersion":true}));
+        fs::write(path, kind.to_string()).unwrap();
+    }
+    if case != "rule" {
+        pull_kind(&desk);
+    }
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    allow(
+        &host,
+        &project,
+        ("by_itself", matches!(case, "draft" | "afterDraft"), false),
+    );
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    let path = format!("/api/tasks/{task}/approve");
+    returned::finish_data(&host, &task, || {});
+    until("the linked pull request", || {
+        let page = host.task(&task);
+        let sent = &page["changes"][0]["pullRequest"];
+        sent["state"] == "opened" && !sent["artifactId"].is_null()
+    });
+    let sent = &host.task(&task)["changes"][0]["pullRequest"];
+    let artifact = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    let at = format!("{artifact}/look");
+    let yes_after_draft = || {
+        let now = host.get(&artifact);
+        let names = &now["afterDraft"]["byItself"];
+        assert_eq!(names[0]["action"], "merge", "{names}");
+        host.tap(
+            &format!("{artifact}/after-draft"),
+            &json!({
+                "version":now["version"],"again":0,"byItself":names
+            }),
+        );
+    };
+    if case == "held" {
+        host.tap(&format!("{artifact}/hold"), &json!({}));
+    }
+    if case == "afterDraft" {
+        pause(&host, &project);
+        merges_by_itself(&host, &project);
+        at_github(&desk, |one| one["draft"] = false.into());
+        host.tap(&at, &json!({}));
+        yes_after_draft();
+    }
+    returned::leave_out(&host, &task);
+    match case {
+        "previousYes" => at_github(&desk, |one| one["extra"] = json!({"auto_merge":true})),
+        "afterDraft" => go_on(&host, &project),
+        _ => {
+            host.tap(
+                &format!("/api/projects/{project}/rules"),
+                &state.rule(&host, "merge"),
+            );
+        }
+    }
+    state.before_pull(&host, &desk, &at);
+    state.pause(&host, &project);
+    let design = if case == "lower" {
+        TWO_CHANGES.replace("```change\nname: data", "```change\nname: first\ntitle: A new base\nstands on: nothing\n```\n\n```change\nname: data")
+            .replace("in the data\nstands on: nothing", "in the data\nstands on: first")
+    } else {
+        TWO_CHANGES.to_owned()
+    };
+    let page = returned::back(&host, &task, &design);
+    let mut yes = if case == "held" {
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["fact"]["kind"], "finish");
+        returned::yes(&page)
+    } else if case == "rule" && state != approval_table::Hold::Now {
+        let mut yes = returned::yes(&page);
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines[0]["fact"]["then"][0]["action"], "merge", "{lines:?}");
+        yes["effects"] = json!([lines[0]["fact"]]);
+        yes
+    } else {
+        returned::checked(&host, &task, &page, case)
+    };
+    if case == "rule" {
+        let mut old = yes.clone();
+        old["effects"][0]["then"] = json!([]);
+        assert_eq!(host.refused(&path, &old).0, 409);
+        old["effects"] = json!([{"kind":"finish","target":page["changes"][1]["afterApproval"]["endsWith"],"later":false,"then":[]}]);
+        assert_eq!(host.refused(&path, &old).0, 409);
+    }
+    assert_eq!(desk.merges(), 0);
+    if case == "draft" {
+        yes["effects"][0]["then"] = json!([{"action":"ready","shown":"ready","conditions":[]}]);
+        assert_eq!(host.refused(&path, &yes).0, 409);
+        yes["effects"][0]["then"] = json!([]);
+    }
+    let check = || {
+        if case == "rule" && state != approval_table::Hold::Now {
+            let row = host.action_row(&task, "merge");
+            assert_eq!(row["task"], "By itself", "{state:?} {row}");
+        }
+        state.release_pull(&host, &project, &desk, &at);
+        if case == "rule" {
+            until("one merge", || desk.merges() == 1);
+        } else {
+            assert_eq!(desk.merges(), 0);
+        }
+    };
+    let done = if case == "lower" {
+        // This rule is due only after the base merges.
+        let done = host.tap(&path, &yes);
+        check();
+        done
+    } else {
+        let expected: &[&str] = if case == "rule" { &["merge"] } else { &[] };
+        approval_table::compare(&desk.place, &host, &task, &page, expected, state, check)
+    };
+    if case == "afterDraft" {
+        assert_eq!(host.get(&artifact)["afterDraft"]["still"], false);
+        yes_after_draft();
+        until("one merge after a new yes", || desk.merges() == 1);
+    }
+    let data = done["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == page["changes"][1]["id"])
+        .unwrap();
+    assert_eq!(
+        data["pullRequest"]["draft"],
+        matches!(case, "draft" | "afterDraft")
+    );
+    let requests: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    assert_eq!(requests[0]["draft"], case == "draft");
+    assert!(desk.read("readys").is_empty());
+    assert_eq!(desk.asked("create").len(), 1);
+    host.stop();
+}
+
+#[test]
+fn returning_can_finish_the_task_that_another_waits_for() {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || {});
+    let next = host.add_task(&project, "Next");
+    host.tap(
+        &format!("/api/tasks/{next}/waits"),
+        &json!({
+            "version":host.task(&next)["plan"]["version"],
+            "waits":[{"on":task,"step":"phase","phase":"Implement","until":"accepted"}]
+        }),
+    );
+    let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
+    let page = returned::back(&host, &task, only);
+    let yes = returned::checked(&host, &task, &page, "waitingTask");
+    assert_eq!(phase(&host.task(&next), "Implement")["status"], "blocked");
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    host.until_status(&next, "Implement", "ready");
+    host.stop();
+}
+
+#[test]
+fn returning_with_an_unmatched_ending_is_not_an_empty_approval() {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || {});
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    // Simulate the write ending at a different step from the last accepted one on the card.
+    desk.place.rows(
+        "CREATE TRIGGER different_end AFTER INSERT ON publications BEGIN
+        INSERT INTO left_out(space,id,task,result,publication,at,by)
+        SELECT new.space,'different',new.task,result,new.number,1,'owner' FROM step_results
+        WHERE space=new.space AND task=new.task ORDER BY position LIMIT 1; END",
+    );
+    let path = format!("/api/tasks/{task}/approve");
+    assert_eq!(host.refused(&path, &returned::yes(&page)).0, 409);
+    assert!(desk.place.rows("SELECT id FROM left_out").is_empty());
+    assert_eq!(host.task(&task)["changes"][1]["out"], true);
+    desk.place.rows("DROP TRIGGER different_end");
+    host.tap(&path, &returned::checked(&host, &task, &page, "finish"));
+    host.stop();
+}
+
+#[test]
+fn a_busy_writer_holds_only_the_approval_preview() {
+    use std::time::{Duration, Instant};
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || {});
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let yes = returned::yes(&page);
+    let expected = returned::plan_for(&host, &task, &yes);
+    assert_eq!(expected[0]["fact"]["kind"], "finish");
+    let (begun, ready) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| desk.place.write_for(Duration::from_secs(7), &begun));
+        ready.recv().unwrap();
+        let started = Instant::now();
+        let now = host.task(&task);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(now["design"], page["design"]);
+        assert_eq!(now["changes"][1]["out"], true);
+        assert!(now["changes"][1].get("afterApproval").is_none());
+        let started = Instant::now();
+        let plan = approval_preview(&host, &task, &yes);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(plan.get("effects").is_none(), "{plan}");
+        assert_eq!(plan["busy"], true);
+        assert_eq!(plan["returning"][0], page["changes"][1]["id"]);
+    });
+    assert_eq!(returned::plan_for(&host, &task, &yes), expected);
+    host.stop();
+}
+
 fn with_request_rules() -> (Desk, Orchard, String) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
@@ -3498,7 +3917,7 @@ fn the_request_that_can_open_counts_beside_each_link() {
         let (desk, host, project) = with_request_rules();
         let (task, path, _) = last_of(&host, &project);
         if linked != "none" {
-            let other = linked_request(&desk, &host, &task, false, 1, 0);
+            let other = linked_request(&desk, &host, &task, None, false, 1, 0);
             let at = format!("/api/artifacts/{}", text(&other["id"]));
             if linked == "held" {
                 host.tap(&format!("{at}/hold"), &json!({}));

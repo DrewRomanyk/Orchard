@@ -163,10 +163,13 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
   const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
-  const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
+  const isFlag = artifact.kindId === "orchard/flag-file";
+  const flag = isFlag ? flagSummary(artifact) : undefined;
+  // The Host uses the encoded shares to compare approvals. The flag panel shows the rule and its default.
+  const facts = isFlag ? fields.filter((one) => one.name !== "variant_shares") : fields;
   const nextLine = pull ? prNextStep(artifact, pull) : flag;
-  const first = artifact.state === "known" && !state && flag === undefined ? firstFields(fields) : [];
-  const rest = state ? [] : fields.filter((one) => !first.includes(one) && !(flag !== undefined && saidOfFlag(artifact, one.name)));
+  const first = artifact.state === "known" && !state && flag === undefined ? firstFields(facts) : [];
+  const rest = state ? [] : facts.filter((one) => !first.includes(one) && !(flag !== undefined && saidOfFlag(artifact, one.name)));
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
   const wasDraft = artifact.afterDraft?.still === false ? artifact.afterDraft : undefined;

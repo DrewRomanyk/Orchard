@@ -691,6 +691,9 @@ pub struct LinkChoice {
 
 #[derive(Default)]
 pub struct ApprovalLinks {
+    pub now: i64,
+    pub places: BTreeMap<String, Vec<OfKind>>,
+    pub behind: Option<String>,
     pub limits: Option<String>,
     pub choices: Vec<LinkChoice>,
     pub kinds: BTreeMap<String, OfKind>,
@@ -698,7 +701,11 @@ pub struct ApprovalLinks {
 
 impl ApprovalLinks {
     pub(crate) fn told(&self) -> String {
-        if let Some(limits) = &self.limits {
+        if let (Some(behind), Some(limits)) = (&self.behind, &self.limits) {
+            json(&("limits", limits, &self.choices, behind))
+        } else if let Some(behind) = &self.behind {
+            json(&("links", &self.choices, behind))
+        } else if let Some(limits) = &self.limits {
             json(&("limits", limits, &self.choices))
         } else if self.choices.is_empty() {
             String::new()

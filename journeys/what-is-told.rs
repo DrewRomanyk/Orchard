@@ -2024,6 +2024,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         }
         "commandWarning" => json!("another version"),
         "acceptUnder" => json!(99),
+        "behind" => json!("another flag"),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {
             json!({ "name": "Another", "command": ["true"] })

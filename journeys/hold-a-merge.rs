@@ -980,6 +980,19 @@ async fn a_hold_follows_the_card_and_only_its_current_address() -> Result<()> {
             change.at(&card, ADDRESS, good("one")).await?;
             let number = done(change.desk.store.hold_merge(tap(), &card).await?);
             change.rests_as(Merging::Held, "same address").await?;
+            let rules = change
+                .desk
+                .store
+                .rules_here("home", &change.id, &change.kind, 9)
+                .await?;
+            let decision = rules[0].decision(&change.kind, rules[0].standing.merging);
+            assert!(rules[0].automatic_decision(&change.kind).armed());
+            assert!(decision.armed(), "{decision:?}");
+            assert!(
+                decision
+                    .reasons
+                    .contains(&orchard_core::artifact::Reason::OtherCard)
+            );
             let third = change.letter("8", MOVED).await?;
             change.at(&third, MOVED, good("another")).await?;
             assert_eq!(change.held_at(&third).await?, None);
@@ -3647,6 +3660,43 @@ async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Res
     assert_eq!(links, 0);
     accepted_by(&change, &second, "owner").await?;
     assert_eq!(withdrawal(&change).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_question_and_the_last_try_belong_to_one_commit() -> Result<()> {
+    use orchard_core::artifact::Reason;
+    for (state, why) in [
+        ("asks", Reason::Question),
+        ("outdated", Reason::NoMoreTries),
+    ] {
+        let change = Change::open().await?;
+        let db = &change.desk.raw;
+        sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,operation,decided_by,reading,rests)
+            SELECT 'home','last',id,'merge','{}',version,'files','{}',?,'rule',?,1,'send','rule',reading,'As soon as it can'
+            FROM artifacts WHERE id=?")
+            .bind(state).bind(&change.task).bind(&change.id).execute(db).await?;
+        if why == Reason::NoMoreTries {
+            sqlx::query("INSERT INTO merge_failures VALUES ('home',?,'merge','one','last',3,NULL)")
+                .bind(&change.id)
+                .execute(db)
+                .await?;
+        }
+        let rules = change
+            .desk
+            .store
+            .rules_here("home", &change.id, &change.kind, 9)
+            .await?;
+        let rule = &rules[0];
+        let preview = rule.decision(&change.kind, rule.standing.merging);
+        assert_eq!(preview.reasons, [why]);
+        assert!(preview.armed());
+        assert!(change.plan().await?.is_none());
+        change.reads(&good("two")).await?;
+        assert!(
+            matches!(change.by_rule().await?, Allowed::Now { version, .. } if version == "two")
+        );
+    }
     Ok(())
 }
 

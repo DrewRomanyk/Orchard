@@ -777,6 +777,15 @@ impl Store {
             return Ok(Ok(Refusal::Schedule(why).into()));
         }
 
+        if list.tasks.iter().any(|line| {
+            line.accept && !line.is_brief && orchard_core::behind::named(&line.design) != Ok(vec![])
+        }) {
+            return Ok(Ok(Refusal::Schedule(
+                "Approve the change behind a flag on its task.".into(),
+            )
+            .into()));
+        }
+
         // The same for several changes: the owner reads there what becomes of each.
         let several = list
             .tasks

@@ -1460,12 +1460,16 @@ async fn everyone_using(input: Input) -> Result<(Menu, String)> {
         "14 days after everyone has it",
         "stays, because support needs it",
     );
+    everyone_with_schedule(input, &stays).await
+}
+
+async fn everyone_with_schedule(input: Input, schedule: &str) -> Result<(Menu, String)> {
     let place = if input == Input::OwnerLive {
         "ask me"
     } else {
         "production"
     };
-    let mut menu = named_menu("page", place, &stays).await?;
+    let mut menu = named_menu("page", place, schedule).await?;
     merge_first_two(&mut menu).await?;
     let help = menu.desk.accept_all(&menu.task).await?;
     if input == Input::Review {
@@ -1908,6 +1912,51 @@ async fn an_unreadable_place_stops_a_start_without_announcing_a_rollback() -> Re
 }
 
 #[tokio::test]
+async fn what_ends_each_wait_for_the_changes_of_a_flag() -> Result<()> {
+    use orchard_core::artifact::{DecidedBy, FlagWait};
+    let (mut menu, wait) = everyone_with_schedule(Input::Pull, &block(STEPS)).await?;
+    let starts = async |menu: &Menu| -> Result<bool> {
+        Ok(menu
+            .desk
+            .store
+            .to_start("home")
+            .await?
+            .iter()
+            .any(|one| one.task == wait))
+    };
+    let check = async |menu: &Menu, everyone: bool, ended: bool| -> Result<()> {
+        for &reason in FlagWait::ALL {
+            let (actual, expected) = match reason {
+                FlagWait::Increase => (menu.wrote == [10.0, 50.0, 100.0], true),
+                FlagWait::Everyone => (starts(menu).await?, everyone),
+                FlagWait::End => {
+                    let open = menu.desk.store.open_flag_ends("home").await?;
+                    assert_eq!(open.len(), usize::from(ended));
+                    (menu.view().await?.ended.is_some(), ended)
+                }
+            };
+            assert_eq!(reason.decided_by(), DecidedBy::Itself);
+            assert_eq!(
+                actual,
+                expected,
+                "{reason:?} waits until {}",
+                reason.ends_when()
+            );
+        }
+        Ok(())
+    };
+    menu.later(DAY).await?;
+    check(&menu, false, false).await?;
+    Place::Says(Contains::Yes).read(&mut menu).await?;
+    check(&menu, true, false).await?;
+    menu.later(DAY).await?;
+    check(&menu, true, true).await?;
+    Place::Says(Contains::No).read(&mut menu).await?;
+    check(&menu, false, true).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<()> {
     let (mut menu, wait) = at_everyone().await?;
     let next = menu.later(DAY).await?;
@@ -2332,6 +2381,226 @@ async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Resu
     let shown = menu.view().await?.shown;
     done(menu.taps(yes(&shown)).await?);
     assert!(!menu.view().await?.paused);
+    Ok(())
+}
+
+impl Menu {
+    async fn paused_flag(&self, pause: i64) -> Result<orchard_store::AfterPause> {
+        use orchard_store::{PauseArtifact, PauseFlag};
+        let view = self.view().await?;
+        let artifact = PauseArtifact {
+            id: self.flag.clone(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id,
+                turn: view.turn,
+                digest: self.digest.into(),
+                now: self.now,
+                reader: None,
+            }],
+        };
+        self.desk
+            .store
+            .after_pause("home", &self.desk.project, pause, &[artifact], self.now)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn resume_rechecks_a_newer_turn_only_for_the_same_live_schedule() -> Result<()> {
+    use orchard_store::{PauseArtifact, PauseFlag};
+    let menu = Menu::at_ten().await?;
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    let view = menu.view().await?;
+    let preview = async |id: &str| {
+        let artifact = PauseArtifact {
+            id: id.into(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id.clone(),
+                turn: view.turn - 1,
+                digest: menu.digest.into(),
+                now: menu.now,
+                reader: None,
+            }],
+        };
+        store
+            .after_pause("home", project, 1, &[artifact], menu.now)
+            .await
+    };
+    let stale = preview(&menu.flag).await?;
+    assert!(stale.flags.is_empty());
+    assert_eq!(stale.changed_flags.len(), 1);
+    assert_eq!(stale.changed_flags[0].turn, view.turn);
+    let foreign = preview(&menu.errors).await?;
+    assert!(foreign.flags.is_empty() && foreign.changed_flags.is_empty());
+    done(menu.leaves().await?);
+    let ended = preview(&menu.flag).await?;
+    assert!(ended.flags.is_empty() && ended.changed_flags.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_leaves_the_release_question_to_the_owner() -> Result<()> {
+    for named in [false, true] {
+        let mut menu = if named {
+            named_menu("page", "ask me", &block(STEPS)).await?
+        } else {
+            let mut menu =
+                Menu::designed(&design(&block(STEPS).replace("production", "ask me"))).await?;
+            done(menu.approve(1, 1, 0, true).await?);
+            menu
+        };
+        assert!(matches!(menu.tick().await?, Next::Stands(_)));
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+        let page = menu.paused_flag(1).await?;
+        done(store.go_on(tap(), project, 1, &[]).await?);
+        if named {
+            merge_first_two(&mut menu).await?;
+        } else {
+            menu.merge().await?;
+        }
+        assert!(matches!(menu.later(DAY).await?, Next::Asks(Ask::IsLive(_))));
+        assert!(menu.wrote.is_empty());
+        assert!(page.flags.is_empty(), "named: {named}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_checks_for_a_newer_design_behind_a_retry() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let moved = menu.begins().await?;
+    menu.ends(&moved, ActionState::Refused).await?;
+    assert!(matches!(menu.tick().await?, Next::Stands(Why::TriesAt(_))));
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    assert_eq!(menu.paused_flag(1).await?.flags.len(), 1);
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&block(OTHER_STEPS)), 1)
+            .await?,
+    );
+    assert!(menu.paused_flag(1).await?.flags.is_empty());
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    assert_eq!(
+        menu.later(HOUR).await?,
+        Next::Stands(Why::Hold(Hold::NewerDesign))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_lists_a_retry_until_the_schedule_needs_the_owner() -> Result<()> {
+    use orchard_core::rollout::WaitFor;
+    let mut menu = Menu::open().await?;
+    for attempt in 1..=3 {
+        let moved = menu.begins().await?;
+        menu.ends(&moved, ActionState::Refused).await?;
+        menu.tick().await?;
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        let pause = attempt;
+        done(
+            store
+                .pause(tap(), project, attempt - 1, Running::MayFinish)
+                .await?,
+        );
+        let page = menu.paused_flag(pause).await?;
+        if attempt < 3 {
+            assert_eq!(page.flags.len(), 1);
+            assert_eq!(page.flags[0].waits, WaitFor::Retry);
+        } else {
+            assert!(page.flags.is_empty());
+        }
+        done(store.go_on(tap(), project, pause, &[]).await?);
+        menu.now += HOUR;
+    }
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::CannotMove));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_leaves_a_scheduled_flag_to_its_schedule() -> Result<()> {
+    use orchard_core::artifact::{Choice, Who};
+    use orchard_store::{ChosenOver, PauseArtifact};
+    let menu = Menu::at_ten().await?;
+    let mut kind = flags();
+    kind.acts.get_mut("turn_off").unwrap().who = Some(ChosenOver {
+        choice: Choice {
+            who: Who::ByItself,
+            conditions: vec![],
+            input: BTreeMap::new(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        },
+        says: "Turn it off".into(),
+        by: "owner".into(),
+        at: 5,
+    });
+    let artifact = PauseArtifact {
+        id: menu.flag.clone(),
+        kind,
+        places: vec![],
+        flags: vec![],
+    };
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(
+        store
+            .agree_to_kind(tap(), "file", "files", &BTreeMap::new())
+            .await?,
+    );
+    let flag = store.artifact("home", &menu.flag).await?.unwrap().artifact;
+    let link = &flag.links[0];
+    let access = store
+        .link_access("home", &menu.flag, &menu.task, &artifact.kind)
+        .await?
+        .unwrap();
+    let grant = orchard_store::AccessChange {
+        link: link.id.clone(),
+        number: link.number,
+        shown: access.shown,
+        action: "change".into(),
+        allow: true,
+    };
+    done(
+        store
+            .set_access(tap(), &grant, &artifact.kind, menu.now)
+            .await?,
+    );
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    let page = async || {
+        store
+            .after_pause(
+                "home",
+                project,
+                1,
+                std::slice::from_ref(&artifact),
+                menu.now,
+            )
+            .await
+    };
+    let scheduled = page().await?;
+    assert!(scheduled.rules.is_empty());
+    assert_eq!(scheduled.unchecked.len(), 1);
+    assert_eq!(scheduled.unchecked[0].action, "turn_off");
+    done(menu.leaves().await?);
+    let rules = page().await?.rules;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].1.rule.action, "turn_off");
+    assert!(
+        rules[0].1.without_owner() && rules[0].1.may.is_ok(),
+        "{rules:?}"
+    );
     Ok(())
 }
 

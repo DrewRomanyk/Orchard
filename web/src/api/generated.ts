@@ -160,7 +160,7 @@ export type AcceptanceFact = {
   then: Array<AcceptanceAction>,
 };
 
-export type AcceptanceKind = "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
+export type AcceptanceKind = "action" | "start" | "finish" | "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
 
 export type AccessResult = {
   skipped: Array<string>,
@@ -607,6 +607,7 @@ export type Approval = {
    * several changes.
    */
   changes?: ReadChanges,
+  behind?: string,
 };
 
 export type ApprovalCopy = {
@@ -626,6 +627,10 @@ export type ApprovalPlan = {
   reviewers: number,
   reviewRuns: Array<number>,
   changes: number,
+  /** Removed changes that this approval brings back with no more steps. */
+  returning?: Array<string>,
+  effects?: Array<AcceptanceEffect>,
+  busy?: boolean,
 };
 
 export type ArchiveBlocked = {
@@ -1145,6 +1150,11 @@ export type Begun = {
   initiativeId?: string,
 };
 
+export type Behind = {
+  says: Array<string>,
+  shown?: string,
+};
+
 /**
  * Who pays for a run, as far as the Host knows it now.
  * - `plan`: the owner's own plan at the maker of the tool, as the tool said last.
@@ -1302,6 +1312,8 @@ export type ChangeFacts = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -4178,6 +4190,10 @@ export type Pausing = {
    * for, and work may start by itself on its account. Empty if the project is not paused.
    */
   goesOn: Array<GoesOnThen>,
+  /** Interrupted sendings that Orchard will try again. Absent when none qualify. */
+  sendings?: Array<SendingThen>,
+  /** Other work that can go ahead without another tap. */
+  actions?: Array<WouldGoOn>,
 };
 
 export type Phase = {
@@ -5632,6 +5648,16 @@ export type SendingShown = {
  */
 export type SendingState = "sending" | "half" | "opened";
 
+export type SendingThen = {
+  shown: SendingShown,
+  taskId: string,
+  title: string,
+  repository: string,
+  branch: string,
+  /** An update of this pull request. Absent for a new one. */
+  onto?: number,
+};
+
 /** All that would leave this computer, besides the files, the title and the text. */
 export type Sends = {
   /** The accepted result that it is about. The commit has exactly its files. */
@@ -6458,6 +6484,7 @@ export type Task = {
    * already. Absent if that names none.
    */
   namesChanges?: NamedChanges,
+  behind?: Behind,
   /** Outcomes kept after the owner took a confirmed change off this task. */
   mergeHistory?: Array<string>,
   /** The connected tool that wrote its first text, by the owner's name for it. */
@@ -6515,6 +6542,8 @@ export type Task = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -6575,6 +6604,8 @@ export type TaskChange = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -7393,7 +7424,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptanceAction: { conditions: "Condition" },
   AcceptanceEffect: { fact: "AcceptanceFact" },
   AcceptanceFact: { kind: "AcceptanceKind", then: "AcceptanceAction" },
-  AcceptanceKind: ["open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
+  AcceptanceKind: ["action", "start", "finish", "exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -7417,7 +7448,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
-  ApprovalPlan: { copies: "ApprovalCopy" },
+  ApprovalPlan: { copies: "ApprovalCopy", effects: "AcceptanceEffect" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
@@ -7447,7 +7478,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
   ChangeDecisions: { rows: "ChangeDecision" },
-  ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
@@ -7600,7 +7631,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector"],
   PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
-  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
+  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", requestChecks: "RequestChecks", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
@@ -7667,6 +7698,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SendFindings: { chosen: "FindingChosen", others: "OtherReview" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
+  SendingThen: { shown: "SendingShown" },
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
   SendsThen: { sends: "Sends", instead: "SendingShown" },
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
@@ -7709,9 +7741,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", limits: "ActionComparison", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", limits: "ActionComparison", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
-  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged" },

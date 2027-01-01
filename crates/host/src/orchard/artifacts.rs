@@ -1372,23 +1372,15 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            let proposal = if let Some(known) = known.filter(|known| known.may_run()) {
-                let kind = known.of_kind(artifact);
-                if one.link.confirmed && task.design.publication.is_some() {
-                    let rules = self
-                        .store
-                        .rules_here(SPACE, &artifact.id, &kind, now())
-                        .await?;
-                    grants.artifact(
-                        &super::rollouts::quoted(&artifact.title),
-                        &artifact.kind,
-                        &kind,
-                        rules
-                            .iter()
-                            .filter(|rule| rule.task == *id)
-                            .map(|rule| (&rule.rule, rule.actions_without_owner(&kind))),
-                    );
-                }
+            let kind = known.filter(|k| k.may_run()).map(|k| k.of_kind(artifact));
+            if one.link.confirmed && task.design.publication.is_some() {
+                let rules = self
+                    .store
+                    .approval_rules(SPACE, artifact, kind.as_ref(), now())
+                    .await?;
+                grants.linked(id, artifact, kind.as_ref(), &rules);
+            }
+            let proposal = if let Some(kind) = kind {
                 self.store
                     .proposed_access(SPACE, &artifact.id, id, &kind)
                     .await?

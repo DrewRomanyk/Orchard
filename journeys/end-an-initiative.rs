@@ -2119,6 +2119,20 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
+    // The sending is free now. Lifting a different project's pause must not list it.
+    let elsewhere = new_project(store).await?;
+    done(
+        store
+            .pause(tap(), &elsewhere, 0, orchard_store::Running::MayFinish)
+            .await?,
+    );
+    assert!(
+        store
+            .after_pause("home", &elsewhere, 1, &[], 0)
+            .await?
+            .retries
+            .is_empty()
+    );
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert!(said.is_some(), "they let it, so it goes on");
 

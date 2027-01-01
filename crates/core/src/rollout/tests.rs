@@ -687,6 +687,31 @@ fn it_goes_nowhere_unless_its_change_runs() {
             };
             let (then, found) = next(&schedule(), &given);
             assert_eq!(found, said);
+            let mut ask_me = schedule();
+            ask_me.runs_in = None;
+            assert!(matches!(
+                after_pause(&ask_me, &given),
+                Err(PauseStop::Owner)
+            ));
+            let retry = Now {
+                tried: Some(Tried {
+                    at: NOW,
+                    ..tried(
+                        share,
+                        if share == 0.0 { 10.0 } else { 50.0 },
+                        Ended::Refused,
+                    )
+                }),
+                ..given
+            };
+            assert!(matches!(
+                next(&ask_me, &retry).1,
+                Next::Stands(Why::TriesAt(_))
+            ));
+            assert!(matches!(
+                after_pause(&ask_me, &retry),
+                Err(PauseStop::Owner)
+            ));
             // It was not there, so the time until now does not count.
             assert_eq!((then.share, then.since), (share, NOW));
         }

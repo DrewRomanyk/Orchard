@@ -81,7 +81,7 @@ async fn elsewhere(
 }
 
 /// The hold of the owner that counts here, first the one on exactly this artifact.
-async fn hold_on(
+pub(crate) async fn hold_on(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -662,12 +662,15 @@ pub(crate) async fn merging(
     kind: (&str, &OfKind),
     (action, says): (&str, &Values),
     (version, now): (&str, &Values),
-) -> Result<Merging> {
+) -> Result<(Merging, Option<(InOrchard, String)>)> {
     if !merges(kind, action, says) {
-        return Ok(Merging::Free);
+        return Ok((Merging::Free, None));
     }
-    let (here, _) = in_orchard(tx, (space, artifact), version, None).await?;
-    Ok(Merging::of(kind.1.merge.as_ref(), now, here))
+    let source = in_orchard(tx, (space, artifact), version, None).await?;
+    Ok((
+        Merging::of(kind.1.merge.as_ref(), now, source.0),
+        Some(source),
+    ))
 }
 
 /// What anybody could take for a merge counts as one, see [`orchard_core::needs_person::Does::all`].
@@ -885,8 +888,8 @@ pub(crate) async fn in_orchard(
     version: &str,
     accepting: Option<&str>,
 ) -> Result<(InOrchard, String)> {
-    let own =
-        hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
+    let hold = hold_on(tx, space, artifact).await?;
+    let held_at_source = at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
     let waiting = waiting(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(&format!(
@@ -943,7 +946,9 @@ pub(crate) async fn in_orchard(
             taken_back: back.is_some(),
             work,
             sending,
-            held: own || other.as_ref().is_some_and(|one| one.held),
+            held: hold.as_ref().is_some_and(|h| h.on.is_none()),
+            held_on_other_card: hold.is_some_and(|h| h.on.is_some()),
+            held_at_source: held_at_source || other.as_ref().is_some_and(|one| one.held),
             hold_unknown: waiting || other.is_some_and(|one| !one.held),
             checked,
             opposed,

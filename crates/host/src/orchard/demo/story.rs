@@ -695,6 +695,7 @@ impl Visitor {
             checks_shown: None,
         };
         let approval = Approval {
+            behind: None,
             limits: None,
             access: None,
             effects: None,

@@ -205,6 +205,13 @@ pub(crate) struct Reader {
     sign_in_notice: Option<&'static str>,
 }
 
+pub(crate) enum Stop {
+    Limit,
+    Busy,
+    Owner(String),
+    Blocked(String),
+}
+
 impl Reader {
     pub async fn read(
         tx: &mut SqliteConnection,
@@ -312,18 +319,37 @@ impl Reader {
             Ok(agent) => agent,
             Err(why) => return Ok(Err(why.into())),
         };
+        Ok(self
+            .may_dispatch(tx, project, agent.policy)
+            .await?
+            .map(|()| agent)
+            .map_err(|stop| match stop {
+                Stop::Limit => "The account of the agent that reads them is at its limit.".into(),
+                Stop::Busy => {
+                    "Orchard has not confirmed yet that the agent before it ended.".into()
+                }
+                Stop::Owner(why) | Stop::Blocked(why) => why,
+            }))
+    }
+
+    pub(crate) async fn may_dispatch(
+        &self,
+        tx: &mut SqliteConnection,
+        project: &str,
+        policy: RoutePolicy,
+    ) -> Result<std::result::Result<(), Stop>> {
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
-            return Ok(Err(why.into()));
+            return Ok(Err(Stop::Owner(why.into())));
         }
         if let Some(notice) = self.sign_in_notice {
-            return Ok(Err(format!(
+            return Ok(Err(Stop::Owner(format!(
                 "{notice} Check who is signed in and allow the reader again."
-            )));
+            ))));
         }
         let trigger = Trigger::LogsBeforeStep;
-        let (account, policy) = (&self.account, agent.policy);
+        let account = &self.account;
         let may = dispatch(
             tx,
             &self.space,
@@ -335,20 +361,18 @@ impl Reader {
         .await?;
         if may != Some(Disposition::EligibleForDispatch) {
             let why = "The account of the agent that reads them may not start by itself now.";
-            return Ok(Err(why.into()));
+            return Ok(Err(Stop::Blocked(why.into())));
         }
         if limits(&mut *tx, &self.space, 0)
             .await?
             .holds(account, None, self.asks.model.as_deref())
         {
-            let why = "The account of the agent that reads them is at its limit.";
-            return Ok(Err(why.into()));
+            return Ok(Err(Stop::Limit));
         }
         let newest = Newest::read(tx, &self.space, &self.phase, account).await?;
-        let why = "Orchard has not confirmed yet that the agent before it ended.";
         Ok(match newest.settled && newest.is_proven {
-            true => Ok(agent),
-            false => Err(why.into()),
+            true => Ok(()),
+            false => Err(Stop::Busy),
         })
     }
 

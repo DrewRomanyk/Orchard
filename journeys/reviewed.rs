@@ -185,6 +185,17 @@ pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
         assert!(status.success());
     }
     fs::rename(folder, home.join("kinds/pull-request")).unwrap();
+    if desk.place.path("flags.json").exists() {
+        assert!(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(built.join("kinds/flag-file"))
+                .arg(home.join("kinds"))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let (at, stop) = Hold::at(&desk.place, "a merge asks to send");
     let host = Orchard::start_with(&program, &desk.place, &[("ORCHARD_HOLD_AT", &at)]);
     agree_to(&host, name);

@@ -2,7 +2,7 @@
 //! the owner can give for it. Everything goes the way of the owner's own tap in [`super::sending`], which
 //! says what would be sent. See decision 014.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use orchard_core::{
     artifact::{Value, Values, Who, shown as in_words},
@@ -503,14 +503,15 @@ impl Orchard {
         view: &TaskView,
         grants: &mut super::needs_person::Grants,
     ) -> Reply<()> {
-        let Ok((_, Some(new))) = self.how_now(project).await else {
-            return Ok(());
-        };
+        let current = self.how_now(project).await.ok().and_then(|(_, new)| new);
         let task = &view.summary.id;
+        let mut pending = BTreeSet::new();
+        let can_open = view.lines.iter().any(can_still_open);
         for design in [true, false] {
-            if let Some(rule) = self.opening_rule(&project.id, task, design).await?
-                && let Some(creates) = opens_by(&new, &rule)
-            {
+            let Some(rule) = self.opening_rule(&project.id, task, design).await? else {
+                continue;
+            };
+            if let Some(creates) = current.as_ref().and_then(|new| opens_by(new, &rule)) {
                 grants.opening(
                     rule.right.who,
                     design,
@@ -518,7 +519,45 @@ impl Orchard {
                 );
                 break;
             }
+            if can_open && let Some(to) = &project.upstream {
+                grants.unchecked_opening();
+                pending.insert((rule.kind, place_of_kinds(&to.host, &to.repository)));
+            }
         }
+        for line in view.lines.iter().filter(|line| can_still_open(line)) {
+            if let Some(sent) = &line.sending
+                && matches!(
+                    sent.state,
+                    SendingState::Half { .. } | SendingState::Sending
+                )
+                && let Some(name) = sent.what.confirms.as_ref().or(sent.what.opens.as_ref())
+            {
+                pending.insert((
+                    name.clone(),
+                    place_of_kinds(&sent.what.host, &sent.what.repository),
+                ));
+            }
+        }
+        if can_open && let (Some(new), Some(to)) = (&current, &project.upstream) {
+            pending.insert((
+                new.known.kind.name.clone(),
+                place_of_kinds(&to.host, &to.repository),
+            ));
+        }
+        for (name, place) in pending {
+            let known = current
+                .as_ref()
+                .filter(|new| new.known.kind.name == name)
+                .map(|new| new.known.of_kind_in(Place::At(&place)));
+            for row in self
+                .store
+                .unchecked_after_opening(SPACE, task, &name, &place, known.as_ref())
+                .await?
+            {
+                grants.unchecked_following(&row.action);
+            }
+        }
+        let Some(new) = current else { return Ok(()) };
         // The same rules apply to every new request at this destination. A link
         // made by hand says nothing about which changes can still open their own.
         if view.review.is_none()
@@ -586,10 +625,7 @@ impl Orchard {
         one: &ToCreate,
         current: Option<&(String, Option<New>)>,
     ) -> Reply<Option<AcceptanceKind>> {
-        if one.needs.is_some()
-            || one.came_back.is_some()
-            || !one.opens_with(current.map(|(how, _)| how.as_str()))
-        {
+        if one.needs_owner() || !one.opens_with(current.map(|(how, _)| how.as_str())) {
             return Ok(None);
         }
         let Some(rule) = self.selected_rule(one).await? else {
@@ -623,27 +659,94 @@ impl Orchard {
             Some(one) => self.opening_with(one, current.as_ref()).await?,
             None => None,
         };
-        let Some((_, Some(new))) = current else {
+        let Some(to) = project.upstream.as_ref() else {
             return Ok((by_rule, vec![]));
         };
-        let to = named(project)?;
         let place = place_of_kinds(&to.host, &to.repository);
-        let kind = new.known.of_kind_in(Place::At(&place));
-        let rules = self
-            .after_opening(task, &new, &kind, &[Who::ByItself])
-            .await?;
-        let fields = new.known.fields_in(Place::At(&place));
+        let new = current.as_ref().and_then(|(_, new)| new.as_ref());
+        let name = due
+            .filter(|one| !one.needs_owner())
+            .map(|one| one.kind.as_str())
+            .or_else(|| new.map(|new| new.known.kind.name.as_str()));
+        let Some(name) = name else {
+            return Ok((by_rule, vec![]));
+        };
+        let then = self.following_at(task, name, &place, new).await?;
+        Ok((by_rule, then))
+    }
+
+    pub(super) async fn following_resume(
+        &self,
+        task: &str,
+        project: &ProjectView,
+        what: &store::NewSending,
+    ) -> Reply<Vec<super::who_may::Following>> {
+        if what.onto.is_some() || what.draft {
+            return Ok(vec![]);
+        }
+        let new = self.how_now(project).await.ok().and_then(|(_, new)| new);
+        let name = what
+            .confirms
+            .as_ref()
+            .or(what.opens.as_ref())
+            .or_else(|| new.as_ref().map(|new| &new.known.kind.name));
+        let Some(name) = name else { return Ok(vec![]) };
+        let place = place_of_kinds(&what.host, &what.repository);
+        self.following_at(task, name, &place, new.as_ref()).await
+    }
+
+    async fn following_at(
+        &self,
+        task: &str,
+        name: &str,
+        place: &str,
+        new: Option<&New>,
+    ) -> Reply<Vec<super::who_may::Following>> {
+        let current = new
+            .filter(|new| new.known.kind.name == name)
+            .map(|new| (new, new.known.of_kind_in(Place::At(place))));
         let mut then = Vec::new();
-        for action in rules {
-            let title = new
-                .known
-                .action_in(Place::At(&place), &action.action)
-                .map(|a| a.title)
-                .unwrap_or_default();
-            then.push(super::who_may::follows_rule(&action, &title, &fields));
+        for row in self
+            .store
+            .unchecked_after_opening(
+                SPACE,
+                task,
+                name,
+                place,
+                current.as_ref().map(|(_, kind)| kind),
+            )
+            .await?
+        {
+            let title = match row.action.as_str() {
+                "merge" => "merge it".to_owned(),
+                other => format!("run {}", super::rollouts::quoted(other)),
+            };
+            then.push(super::who_may::Following {
+                title,
+                rule: None,
+                fact: AcceptanceAction {
+                    action: row.action,
+                    shown: crate::hash(&serde_json::json!([name, place, row.identity]).to_string()),
+                    conditions: vec![],
+                },
+            });
+        }
+        if let Some((new, kind)) = current {
+            let rules = self
+                .after_opening(task, new, &kind, &[Who::ByItself])
+                .await?;
+            let fields = new.known.fields_in(Place::At(place));
+            for action in rules {
+                let title = new
+                    .known
+                    .action_in(Place::At(place), &action.action)
+                    .map(|a| a.title)
+                    .unwrap_or_else(|| action.action.clone());
+                then.push(super::who_may::follows_rule(&action, &title, &fields));
+            }
         }
         then.sort_by(|a, b| a.fact.action.cmp(&b.fact.action));
-        Ok((by_rule, then))
+        Ok(then)
     }
 
     async fn is_covered(&self, change: &str) -> Reply<bool> {
@@ -1204,25 +1307,81 @@ impl Orchard {
         Ok(())
     }
 
+    async fn change_to_send(&self, one: &ToCreate) -> Reply<Option<OneChange>> {
+        let view = self.task_view(&one.task).await?;
+        let Some(view) = view.change(Some(&one.line)) else {
+            return Ok(None);
+        };
+        if one.rule.is_design() {
+            if one.needs.is_some()
+                || matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done)
+            {
+                return Ok(None);
+            }
+        } else if !show::may_go_on(&view.summary, &one.line) {
+            return Ok(None);
+        }
+        Ok(Some(view))
+    }
+
+    pub(super) async fn opening_after_pause(
+        &self,
+        one: &ToCreate,
+        project: &ProjectView,
+    ) -> Reply<Option<String>> {
+        if one.needs_owner() {
+            return Ok(None);
+        }
+        // A withdrawn change or one that needs a person cannot be sent.
+        let Some(view) = self.change_to_send(one).await? else {
+            return Ok(None);
+        };
+        let when = match waits_for_below(&view) {
+            // The source can reopen it before create_one sees it.
+            Err(_) | Ok(true) => " once the change below is ready",
+            Ok(false) => "",
+        };
+        let branch = show::change_branch(&view.summary, &one.line);
+        let (how, then) = self.openings(&one.task, project, Some(one)).await?;
+        let Some(how) = how else {
+            let says = super::who_may::unchecked_opening(&then);
+            return Ok(Some(match &project.upstream {
+                Some(to) => format!("{branch} in {}{when}. {says}", to.repository),
+                None => says,
+            }));
+        };
+        let (what, follows) = match view.line.sending.as_ref().map(|one| &one.state) {
+            Some(SendingState::Opened { number, .. }) => {
+                (format!("update pull request #{number}"), false)
+            }
+            Some(SendingState::Sending | SendingState::Half { .. }) | None => {
+                if matches!(how, AcceptanceKind::Draft) || one.rule.is_design() {
+                    ("open a draft pull request".into(), false)
+                } else {
+                    ("open a pull request".into(), true)
+                }
+            }
+        };
+        let repository = &named(project)?.repository;
+        let mut says = format!("Orchard can {what} from {branch} in {repository}{when}.");
+        if follows && !then.is_empty() {
+            says.push_str(&format!(
+                " Orchard may then {}.",
+                super::who_may::following_words(&then)
+            ));
+        }
+        Ok(Some(says))
+    }
+
     /// Everything that the owner's own form compares, compared by the right that they gave.
     async fn create_one(&self, one: &ToCreate) -> Reply<()> {
         let of_design = one.rule.is_design();
         let Some(rule) = self.selected_rule(one).await? else {
             return Ok(());
         };
-        let view = self.task_view(&one.task).await?;
-        let Some(view) = view.change(Some(&one.line)) else {
+        let Some(view) = self.change_to_send(one).await? else {
             return Ok(());
         };
-        if of_design {
-            if one.needs.is_some()
-                || matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done)
-            {
-                return Ok(());
-            }
-        } else if !show::may_go_on(&view.summary, &one.line) {
-            return Ok(());
-        }
         match waits_for_below(&view) {
             Ok(true) => return Ok(()),
             Err(why) => return self.ask_owner(one, &why).await,
@@ -1543,6 +1702,7 @@ mod tests {
     fn the_owner_sends_only_the_change_being_accepted() {
         let accepting = HashSet::from(["first".to_owned()]);
         let mut due = ToCreate {
+            kind: "pull".into(),
             project: "project".into(),
             task: "task".into(),
             line: "first".into(),

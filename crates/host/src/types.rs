@@ -328,7 +328,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
+    enum AcceptanceKind { Action, Start, Finish, Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -471,6 +471,22 @@ sent! {
         /// What goes on right after that without an approval, because the news came that its agent waited
         /// for, and work may start by itself on its account. Empty if the project is not paused.
         goes_on: Vec<GoesOnThen>,
+        ;
+        /// Interrupted sendings that Orchard will try again. Absent when none qualify.
+        sendings: Vec<SendingThen>,
+        /// Other work that can go ahead without another tap.
+        actions: Vec<WouldGoOn>,
+    }
+
+    struct SendingThen {
+        shown: SendingShown,
+        task_id: Id,
+        title: String,
+        repository: String,
+        branch: String,
+        ;
+        /// An update of this pull request. Absent for a new one.
+        onto: i64,
     }
 
     /// One thing that Orchard can do without a tap, at the space, a project or an initiative.
@@ -1021,6 +1037,12 @@ sent! {
         ends_with: Id,
     }
 
+    struct Behind {
+        says: Vec<String>,
+        ;
+        shown: String,
+    }
+
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
@@ -1068,6 +1090,7 @@ sent! {
         /// What approving the newest version of the design makes of its changes, also if it is approved
         /// already. Absent if that names none.
         names_changes: NamedChanges,
+        behind: Behind,
         /// Outcomes kept after the owner took a confirmed change off this task.
         merge_history: Vec<String>,
         /// The connected tool that wrote its first text, by the owner's name for it.
@@ -1103,6 +1126,8 @@ sent! {
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
+        /// When a new design would make the earlier result final, its own exposure applies.
+        after_approval: Box<AfterAcceptance>,
         merging: String,
         /// What the owner went on without.
         left_out: LeftOut,
@@ -1509,6 +1534,11 @@ sent! {
         reviewers: i64,
         review_runs: Vec<i64>,
         changes: usize,
+        ;
+        /// Removed changes that this approval brings back with no more steps.
+        returning: Vec<Id>,
+        effects: Vec<AcceptanceEffect>,
+        busy: bool,
     }
 
     struct ApprovalCopy {
@@ -4144,6 +4174,7 @@ received! {
         /// `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
         /// several changes.
         changes: Option<ReadChanges>,
+        behind: Option<String>,
     }
 
     struct ReadChanges {

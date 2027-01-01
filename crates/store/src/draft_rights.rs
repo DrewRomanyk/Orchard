@@ -158,7 +158,7 @@ async fn find(
     after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number
+        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number, a.kind
         FROM draft_rights a
         JOIN phases p ON p.space=a.space AND p.task=a.task AND p.read_only=0
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
@@ -189,6 +189,7 @@ async fn find(
     .await?;
     let one = |row: &sqlx::sqlite::SqliteRow| {
         let one = ToCreate {
+            kind: row.try_get("kind")?,
             project: row.try_get("project")?,
             line: row.try_get("line")?,
             task: row.try_get("task")?,

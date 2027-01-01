@@ -1918,11 +1918,15 @@ test("a pull request says in one line what it waits for, with its checks and rev
 });
 
 test("a flag has its share in one line, and one next action", async ({ page, orchard }) => {
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.fields.find((field) => field.name === "variant_shares")!.value = JSON.stringify({ new: 15, classic: null });
   await orchard.open(FLAG);
   const overview = page.getByRole("region", { name: "Artifact overview" });
   await expect(overview.getByRole("status")).toHaveText("15% live · up from 5%");
   await expect(overview.getByRole("button", { name: "Switch the flag…" })).toBeVisible();
   await expect(page.getByLabel("How it is now")).not.toContainText("Share that gets");
+  await expect(page.getByLabel("How it is now")).not.toContainText("Share by variant");
+  await expect(overview).not.toContainText('"classic":null');
 });
 
 test("the place in the head of an artifact ends a line only behind a slash", async ({ page, orchard }) => {
@@ -2202,4 +2206,14 @@ test("a new choice can only be saved with its own rule preview", async ({ page, 
   await expect(preview).toContainText("Orchard does “Merge” by itself");
   await expect(save).toBeEnabled();
   expect(orchard.sent().filter(({ path }) => path.endsWith("/rules"))).toHaveLength(0);
+});
+
+test("the flag panel distinguishes the rule from its default", async ({ page, orchard }) => {
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.fields.find((field) => field.name === "percent")!.value = 100;
+  flag.data = JSON.stringify({ variants: { new: true, classic: false }, shares: [["new", 100], ["classic", 0]], targeting: { fractional: [{ var: "email" }, ["new", 100], ["classic", 0]] } });
+  await orchard.open(FLAG);
+  const panel = panelOf(page, "orchard/flag-file").locator("body");
+  await expect(panel).toContainText("If the rule gives no answer, people get “classic”.");
+  await expect(panel).not.toContainText("Everybody gets");
 });

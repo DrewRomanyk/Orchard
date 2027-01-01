@@ -2164,7 +2164,8 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
             &Default::default(),
             "[]",
             |ending| {
-                assert_eq!(ending, [(result.clone(), None)]);
+                assert_eq!(ending.endings, [result.as_str()]);
+                assert!(ending.openings.is_empty());
                 std::future::ready(false)
             },
         )
@@ -2183,7 +2184,11 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
                 shown(),
                 &Default::default(),
                 "[]",
-                |ending| std::future::ready(ending == [(result.clone(), None)]),
+                |ending| {
+                    std::future::ready(
+                        ending.endings == [result.as_str()] && ending.openings.is_empty(),
+                    )
+                },
             )
             .await?,
     );

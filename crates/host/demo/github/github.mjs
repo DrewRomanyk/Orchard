@@ -20,7 +20,7 @@ export const signIn = () => `This demo knows only the pull requests of ${WEB} an
 export const textOf = async () => null;
 
 const people = { mira: 4101, jo: 4102, "ridgeline-preview": 4103, sam: 4104, you: 4100 };
-const actor = (login) => ({ __typename: login === "ridgeline-preview" ? "Bot" : "User", login, databaseId: people[login] });
+const actor = (login) => ({ __typename: login === "ridgeline-preview" ? "Bot" : "User", id: login === "you" ? "demo-you" : `demo-${people[login]}`, login, databaseId: people[login] });
 const minutes = (n, from = Date.now()) => new Date(from - n * 60_000).toISOString();
 const link = ({ repository, number }) => `https://${HOST}/${repository}/pull/${number}`;
 const line = (id, by, ago, body, more = {}) => ({ fullDatabaseId: String(id), by, body, at: minutes(ago), ...more });
@@ -148,7 +148,7 @@ function forTheKind(pull) {
     baseRef: { branchProtectionRule: { requiredStatusChecks: required }, refUpdateRule: null, rules: whole([]), compare: { behindBy: Number(git(pull.repository, "rev-list", "--count", target(pull), `^${oid}`)) } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: whole(pull.labels.map((name) => ({ name }))),
     labeled: whole(pull.labels.map((name) => ({ label: { name }, actor: { login: pull.by } }))),
-    asked: whole(pull.asked.map((login) => ({ __typename: "ReviewRequestedEvent", createdAt: minutes(-120, pull.began), requestedReviewer: { __typename: "User", login } }))),
+    asked: whole(pull.asked.map((login) => ({ __typename: "ReviewRequestedEvent", createdAt: minutes(-120, pull.began), requestedReviewer: actor(login) }))),
     reviewRequests: whole(pull.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
     comments: whole(pull.comments.map((one) => said(one, "issuecomment-"))),
     reviews: whole(pull.reviews.map(review)),

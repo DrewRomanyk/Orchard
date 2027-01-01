@@ -376,6 +376,7 @@ pub(super) fn comparison<'a>(
 #[derive(Default)]
 pub(super) struct Grants {
     sources: BTreeMap<Action, Vec<&'static str>>,
+    unchecked: BTreeMap<Action, BTreeSet<String>>,
     asks: BTreeMap<Action, BTreeSet<String>>,
     opens_ready: bool,
 }
@@ -394,6 +395,30 @@ impl Grants {
         }
     }
 
+    pub(super) fn unchecked_opening(&mut self) {
+        for action in [Action::Open, Action::Push] {
+            self.unchecked
+                .entry(action)
+                .or_default()
+                .insert("a new pull request".into());
+        }
+    }
+
+    pub(super) fn unchecked_following(&mut self, name: &str) {
+        let mut unknown = |action| {
+            self.unchecked
+                .entry(action)
+                .or_default()
+                .insert("a new pull request".into());
+        };
+        if let Some(action) = Action::TASK.into_iter().find(|a| a.name() == name) {
+            unknown(action);
+        } else {
+            unknown(Action::Comment);
+            unknown(Action::Change);
+        }
+    }
+
     pub(super) fn opening(&mut self, who: Who, design: bool, draft: bool) {
         let source = if design {
             "Approved design"
@@ -403,6 +428,57 @@ impl Grants {
         self.opens_ready = !draft;
         for action in [Action::Push, Action::Open] {
             self.record(action, who, source);
+        }
+    }
+
+    pub(super) fn linked(
+        &mut self,
+        task: &str,
+        there: &store::ArtifactView,
+        kind: Option<&store::OfKind>,
+        rules: &store::ApprovalRules,
+    ) {
+        use store::RuleOutcome::OnCard;
+        let target = super::rollouts::quoted(&there.title);
+        let mut unknown = |action| {
+            self.unchecked
+                .entry(action)
+                .or_default()
+                .insert(target.clone());
+        };
+        let mut grants = Vec::new();
+        for row in rules.stored.iter().filter(|row| row.task == task) {
+            match rules.resolve(row, there) {
+                OnCard(None) => {
+                    if let Some(action) = Action::TASK.into_iter().find(|a| a.name() == row.action)
+                    {
+                        unknown(action);
+                    } else if kind.is_some_and(|k| k.share.is_some())
+                        || there.kind == "orchard/flag-file"
+                    {
+                        unknown(Action::Flag);
+                    } else {
+                        unknown(Action::Comment);
+                        unknown(Action::Change);
+                    }
+                }
+                OnCard(Some(rule)) => {
+                    if let Some(kind) = kind {
+                        grants.push((&rule.rule, rule.actions_without_owner(kind)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(kind) = kind {
+            grants.extend(
+                rules
+                    .effective
+                    .iter()
+                    .filter(|r| r.task == task && r.rule.choice.who != Who::ByItself)
+                    .map(|r| (&r.rule, r.actions_without_owner(kind))),
+            );
+            self.artifact(&target, &there.kind, kind, grants.into_iter());
         }
     }
 
@@ -438,21 +514,32 @@ impl Grants {
             }
         }
         for action in asks {
-            self.asks.entry(action).or_default().insert(target.into());
+            if !self
+                .unchecked
+                .get(&action)
+                .is_some_and(|targets| targets.contains(target))
+            {
+                self.asks.entry(action).or_default().insert(target.into());
+            }
         }
     }
 
     fn source(&self, action: Action) -> Option<String> {
         let mut source = self.sources.get(&action)?.join(", ");
-        if let Some(asks) = self.asks.get(&action) {
-            source.push_str(" · Ask me for ");
-            source.push_str(
-                &asks
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+        for (words, targets) in [
+            (" · Ask me for ", self.asks.get(&action)),
+            (" · Can't tell for ", self.unchecked.get(&action)),
+        ] {
+            if let Some(targets) = targets {
+                source.push_str(words);
+                source.push_str(
+                    &targets
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
         }
         Some(source)
     }
@@ -507,6 +594,8 @@ pub(super) fn on_task(
         };
         row.task = if source.is_some() {
             "By itself"
+        } else if grants.unchecked.keys().any(|a| a.name() == row.action) {
+            "Can't tell"
         } else {
             "Ask me"
         }

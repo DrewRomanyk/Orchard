@@ -1916,6 +1916,20 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         desk.lets_rules_act_as_listed(task).await?;
         assert_eq!(desk.store.resting_rules("home", at).await?, []);
 
+        let preview = async || -> Result<_> {
+            let rules = desk
+                .store
+                .rules_here("home", &post.ids.artifact, &post.kind, 2)
+                .await?;
+            Ok(rules[0].decision(&post.kind, rules[0].standing.merging))
+        };
+        let before_change = preview().await?;
+        assert!(
+            before_change
+                .reasons
+                .contains(&orchard_core::artifact::Reason::Unlisted)
+        );
+        assert!(before_change.armed(), "{case}: {before_change:?}");
         if case.contains("unread") {
             let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
             assert_eq!(here.await?[0].came_back, Some(CameBack::TakenUp));
@@ -1926,6 +1940,7 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         }
         if case.contains("after it asked") {
             assert_eq!(post.by_rule(None, 2).await?, rests);
+            assert!(!preview().await?.armed(), "{case}");
         }
         if case.contains("another version") {
             post.see(&signed(2)).await?;
@@ -1996,6 +2011,7 @@ async fn an_old_answer_and_the_return_from_it_let_no_unlisted_rule_act() -> Resu
                 .await?;
             assert_eq!(rules.len(), 2);
             assert!(rules.iter().all(|r| r.came_back == Some(CameBack::TakenUp)));
+            assert!(rules.iter().all(|r| !r.rests_until_change));
         }
         let held = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
         assert_eq!(post.by_rule(None, hour + 2).await?, held);
@@ -3442,6 +3458,11 @@ async fn news_at_a_limit_is_named_for_the_setting_but_waits_on_resume() -> Resul
     assert!(shown[0].limited && shown[0].paused);
     let resume = async || store.continues_when_it_goes_on("home", &desk.project).await;
     assert_eq!(resume().await?, []);
+    let page = store.after_pause("home", &desk.project, 1, &[], 0).await?;
+    assert!(matches!(
+        page.starts.get(&rests.phase),
+        Some((_, orchard_store::StartAfterPause::News))
+    ));
     sqlx::query("UPDATE runs SET limited_until=unixepoch()-1 WHERE phase=?")
         .bind(&worker.phase)
         .execute(&desk.raw)

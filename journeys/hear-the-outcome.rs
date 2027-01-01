@@ -275,6 +275,20 @@ fn a_rule_asks_again_by_itself_also_after_a_stop_and_never_says_done_too_early()
     assert!(now["actions"][0]["request"]["nextAt"].is_string(), "{now}");
     let rests = &now["rules"][0]["rests"];
     assert_eq!(rests, "It failed. The next try comes after a pause.");
+    let project = format!("/api/projects/{}", desk.project);
+    let pause = format!("{project}/pause");
+    desk.host.tap(&pause, &json!({"newest":0}));
+    let page = desk.host.get(&pause);
+    assert_eq!(page["actions"][0]["taskId"], desk.task, "{page}");
+    assert!(
+        text(&page["actions"][0]["says"]).contains("next try"),
+        "{page}"
+    );
+    assert_eq!(desk.wishes(), 0);
+    desk.host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
 
     // Nobody looks by hand from here on.
     desk.pause_over();

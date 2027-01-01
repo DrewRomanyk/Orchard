@@ -7,6 +7,7 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
+mod places;
 mod program;
 mod reviewed;
 #[allow(dead_code)]
@@ -998,7 +999,12 @@ fn only_accept_ends_a_draft_right_given_during_a_pause() {
     body["pace"] = now["pace"].clone();
     orchard.tap(&path, &body);
     result(&orchard, &task);
+    let page = format!("/api/projects/{project}/pause");
+    let preview = orchard.get(&page);
+    assert_eq!(preview["actions"][0]["taskId"], task, "{preview}");
+    assert!(text(&preview["actions"][0]["says"]).contains("open a draft pull request"));
     only_accept(&orchard, &task);
+    assert!(orchard.get(&page)["actions"].is_null());
     go_on(&orchard, &project);
     stays_so(&orchard, &desk, &task);
     nothing_left(&desk);
@@ -2876,6 +2882,41 @@ fn a_confirmation_makes_the_reviewed_change_ready_and_merges_it_once() {
 }
 
 #[test]
+fn resume_lists_a_confirmed_draft_even_while_its_type_is_away() {
+    let (desk, host, task, at, _) = reviewed_change();
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    pause(&host, &project);
+    let shown = host.get(&format!("{at}/review-merge"));
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    let preview = || {
+        let page = host.get(&format!("/api/projects/{project}/pause"));
+        let line = &page["actions"][0];
+        assert_eq!(line["taskId"], task, "{page}");
+        assert!(
+            text(&line["says"]).contains("mark ready and then merge"),
+            "{page}"
+        );
+        assert!(desk.read("make_readys").is_empty());
+        assert_eq!(desk.merges(), 0);
+    };
+    preview();
+    let folder = desk.place.path("build/kinds/pull-request");
+    let away = desk.place.path("build/pull.away");
+    fs::rename(&folder, &away).unwrap();
+    preview();
+    go_on(&host, &project);
+    fs::rename(away, folder).unwrap();
+    host.tap(&format!("{at}/look"), &json!({}));
+    until("the confirmed merge", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
 fn a_hold_after_confirmation_waits_for_release_and_a_fresh_look() {
     let (desk, host, _, at, stop) = reviewed_change();
     let shown = host.get(&format!("{at}/review-merge"));
@@ -3407,4 +3448,85 @@ fn a_merge_review_says_what_the_tap_can_do() {
             assert!(desk.read("make_readys").is_empty());
         }
     }
+}
+
+#[test]
+fn confirming_a_merge_reads_the_flag_again_even_at_the_same_share() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    places::add_places(&desk.place);
+    let file = desk.place.path("flags.json");
+    let shop = desk.place.path("shop.json");
+    fs::write(&shop, json!({"version":"release","has":[]}).to_string()).unwrap();
+    let choose = |key: &str| {
+        let menu = json!({"state":"ENABLED","variants":{"new":true,"classic":false},
+            "defaultVariant":"classic","targeting":{"fractional":[{"var":key},["new",25],["classic",75]]}});
+        fs::write(&file, json!({"flags":{"menu":menu}}).to_string()).unwrap();
+    };
+    choose("targetingKey");
+    let (host, _) = reviewing(&desk);
+    let flag = "orchard/flag-file";
+    agree_to(&host, flag);
+    agree_to(&host, places::PLACE);
+    let project = project(&host, &desk, PASSES);
+    let design = format!(
+        "{DESIGN}\n```behind\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+        file.display(),
+        shop.display()
+    );
+    let task = host.draft_task(&project, "Alarms", SMALL_CHANGE, &design);
+    let found = host.get(&format!(
+        "/api/artifacts/find?text={}%23menu",
+        file.display()
+    ));
+    host.tap("/api/artifacts", &json!({"kindId":flag,"theirs":found["found"][0]["theirs"],"taskId":task,"role":"Flag","wants":[]}));
+    places::link_place(&host, shop.to_str().unwrap(), &task);
+    let mut body = yes(&host, &task);
+    body["behind"] = host.task(&task)["behind"]["shown"].clone();
+    host.tap(&approve(&task), &body);
+    let result = hands_in(&host, &task);
+    until("the draft and its link", || {
+        let page = host.task(&task);
+        let sent = &page["pullRequest"];
+        sent["state"] == "opened"
+            && sent["work"] == result["commit"]
+            && sent["artifactId"].is_string()
+    });
+    let page = host.task(&task);
+    let sent = &page["pullRequest"];
+    let artifacts = page["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3);
+    assert!(
+        artifacts
+            .iter()
+            .any(|a| a["artifact"]["id"] == sent["artifactId"])
+    );
+    assert_eq!(sent["draft"], true);
+    assert_eq!(sent["resultId"], result["id"]);
+    assert_eq!(desk.head(text(&sent["branch"])), sent["commit"]);
+    assert_eq!(desk.branches(), 1);
+    host.accept(&task, "Implement", true);
+    host.start_phase(&task, "Verify");
+    host.until_status(&task, "Verify", "result");
+    host.accept(&task, "Verify", true);
+    host.start_phase(&task, "Review");
+    host.until_status(&task, "Review", "result");
+    host.until(&task, "Review", checks_ended);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    host.tap(&format!("{at}/look"), &json!({}));
+    let review = || host.get(&format!("{at}/review-merge"));
+    let old = review();
+    assert!(text(&old["acceptance"]).contains("25%"), "{old}");
+    choose("account");
+    let path = format!("{at}/confirm-merge");
+    assert_eq!(host.refused(&path, &json!({"shown":old["shown"]})).0, 409);
+    assert_eq!(phase(&host.task(&task), "Review")["status"], "result");
+    assert_eq!(desk.merges(), 0);
+    let now = review();
+    assert_eq!(now["acceptance"], old["acceptance"]);
+    assert_ne!(now["shown"], old["shown"]);
+    host.tap(&path, &json!({"shown":now["shown"]}));
+    until("one merge", || desk.merges() == 1);
+    host.stop();
 }

@@ -507,6 +507,12 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
+        if accepted
+            && effects.is_none()
+            && crate::behind::needs_owner(&mut tx, space, &found.phase).await?
+        {
+            return Ok(Refusal::EffectsChanged.into());
+        }
         if accepted && effects.is_some() {
             let due =
                 crate::wishes::due(&mut tx, space, Some(found.task()), Some(decide.result)).await?;

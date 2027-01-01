@@ -147,13 +147,29 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut lines = vec![summary()];
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
-    let full = Task {
+    let behind = Behind {
+        says: vec!["Quiet hours uses the menu flag.".into()],
+        shown: Some("flag-1".into()),
+    };
+    add(
+        "Behind",
+        vec![
+            json(&behind),
+            json(&Behind {
+                shown: None,
+                ..behind.clone()
+            }),
+        ],
+    );
+    let mut full = Task {
+        behind: Some(behind),
         limits: Some(action_comparison()),
         workflow_version: Some("All projects · Version 1".into()),
         summary: summaries().remove(0),
         plan: full_plan(),
         ..full_task()
     };
+    full.change.after_approval = full.change.after_ending.clone();
     add(
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
@@ -182,7 +198,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("LeftOut", vec![json(&full.change.left_out)]);
     let first = TaskChange {
-        facts: ChangeFacts::default(),
+        facts: ChangeFacts {
+            after_approval: full.change.after_approval.clone(),
+            ..ChangeFacts::default()
+        },
         stands_on: None,
         out: None,
         ..task_change(ChangeState::Waits)
@@ -620,7 +639,32 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             }),
         ],
     );
-    add("Pausing", vec![json(&pausing())]);
+    let sending = |onto| SendingThen {
+        shown: SendingShown {
+            id: "s-1".into(),
+            tries: 1,
+        },
+        task_id: "t-1".into(),
+        title: "New menu".into(),
+        branch: "menu".into(),
+        repository: "cafe/shop".into(),
+        onto,
+    };
+    let mut resumes = pausing();
+    resumes.sendings = Some(vec![sending(None)]);
+    resumes.actions = Some(vec![WouldGoOn {
+        asks_again: None,
+        id: "line-1".into(),
+        about: "result-1".into(),
+        task_id: "t-1".into(),
+        title: "New menu".into(),
+        says: "Orchard can open a pull request from menu in cafe/shop.".into(),
+    }]);
+    add(
+        "SendingThen",
+        vec![json(&sending(None)), json(&sending(Some(3)))],
+    );
+    add("Pausing", vec![json(&pausing()), json(&resumes)]);
     add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
@@ -765,7 +809,22 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             }),
         ],
     );
-    add("ApprovalPlan", vec![json(&approval_plan())]);
+    let returning = ApprovalPlan {
+        returning: Some(vec!["t-1-2".into()]),
+        effects: Some(vec![acceptance_effect()]),
+        ..approval_plan()
+    };
+    add(
+        "ApprovalPlan",
+        vec![
+            json(&approval_plan()),
+            json(&returning),
+            json(&ApprovalPlan {
+                busy: Some(true),
+                ..approval_plan()
+            }),
+        ],
+    );
     add("ApprovalCopy", vec![json(&approval_plan().copies[0])]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);

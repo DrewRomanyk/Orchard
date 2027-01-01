@@ -649,6 +649,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         changes,
         // Only who asks the store what the newest design names can tell.
         names_changes: None,
+        behind: None,
         checks_choice: view.checks_choice,
         checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
         lead_by_hand: view.lead_by_hand(),
@@ -807,6 +808,7 @@ fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
         merging: None,
         after_acceptance: None,
         after_ending: None,
+        after_approval: None,
         said_no: None,
     }
 }
@@ -2420,6 +2422,7 @@ pub fn pausing(
     running: Vec<store::AtWork>,
     starts: Starting,
     goes_on: GoingOn,
+    sendings: Vec<store::SendingView>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let (starts, goes_on) = then(starts, goes_on, tasks);
@@ -2428,6 +2431,20 @@ pub fn pausing(
         running: at_work(running, tasks, &[]),
         starts,
         goes_on,
+        actions: None,
+        sendings: (!sendings.is_empty()).then(|| {
+            sendings
+                .into_iter()
+                .map(|one| SendingThen {
+                    shown: sending(&one),
+                    title: title_of(tasks, &one.task),
+                    task_id: one.task,
+                    repository: one.what.repository,
+                    branch: one.what.branch,
+                    onto: one.what.onto,
+                })
+                .collect()
+        }),
     }
 }
 
