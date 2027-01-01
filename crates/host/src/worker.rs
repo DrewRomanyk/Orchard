@@ -178,6 +178,7 @@ fn hands_in(tool: Tool) -> bool {
         | Tool::CreateArtifact
         | Tool::WriteDesign
         | Tool::Finish
+        | Tool::AssessReview
         | Tool::AnswerLogs => true,
         Tool::GetBrief
         | Tool::TakeMessages

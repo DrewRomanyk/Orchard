@@ -257,7 +257,7 @@ impl Orchard {
             .begin_review_repair(SPACE, one, order, now())
             .await?
         {
-            self.launch_with(worker, account.id, who, Some(room));
+            self.launch_with(worker, account.id, who, Some(room), None);
             self.changed();
         } else {
             self.refer_review(one, Owner::Repair).await?;
@@ -308,7 +308,7 @@ impl Orchard {
             base: &base,
         };
         if let Some(worker) = self.store.begin_review(SPACE, one, agent, now()).await? {
-            self.launch_with(worker, account.id, who, Some(room));
+            self.launch_with(worker, account.id, who, Some(room), None);
             self.changed();
         }
         Ok(())
