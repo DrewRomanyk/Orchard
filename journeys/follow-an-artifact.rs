@@ -2221,7 +2221,10 @@ async fn review_evidence_changes_the_reading_but_never_rewrites_news() -> Result
     let file = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
     sqlx::raw_sql(
-        "ALTER TABLE artifacts DROP COLUMN details;
+        "ALTER TABLE artifacts DROP COLUMN review_entries;
+        ALTER TABLE artifacts DROP COLUMN review_since;
+        ALTER TABLE artifacts DROP COLUMN access_denied;
+        ALTER TABLE artifacts DROP COLUMN details;
         ALTER TABLE artifact_entries DROP COLUMN recipient;
         ALTER TABLE artifact_news DROP COLUMN recipient;
         PRAGMA user_version=102",
@@ -2273,6 +2276,65 @@ async fn review_evidence_changes_the_reading_but_never_rewrites_news() -> Result
             there.news[0].entry.as_ref().unwrap().recipient.as_deref(),
             Some(recipient)
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_entries_follow_the_window_and_never_cross_access_changes() -> Result<()> {
+    for (denied, switched) in [(false, false), (true, false), (false, true), (true, true)] {
+        let desk = Desk::open().await?;
+        let (_, ids) = desk.working("write").await?;
+        let id = &ids.artifact;
+        let mut files = letters("files");
+        files.review = true;
+        let mut both = first()
+            .remark("old", "reader", "Private note")
+            .remark("latest", "reader", "Still here")
+            .look();
+        both.acts_as = Some("one".into());
+        both.reading.more = true;
+        outside::see_as(&desk, ("home", id), 2, &files, &both).await?;
+        let saved = desk.artifact("home", id).await?.unwrap();
+        let private = |one: &orchard_store::WholeArtifact| {
+            one.news
+                .iter()
+                .any(|one| one.entry.as_ref().is_some_and(|entry| entry.id == "old"))
+        };
+        assert!(private(&saved));
+        if denied {
+            for (now, answer) in [
+                (3, Seen::Denied("Private", None)),
+                (4, Seen::Unknown("Offline", None)),
+            ] {
+                let look = desk.begin_look("home", id, now).await?.unwrap();
+                desk.keep_look("home", id, look, &files, answer, now)
+                    .await?;
+                let hidden = desk.artifact("home", id).await?.unwrap();
+                assert!(
+                    hidden.entries.is_empty()
+                        && hidden.news.is_empty()
+                        && hidden.review_entries.is_none()
+                );
+            }
+        }
+        both.reading.entries.remove(0);
+        both.signed.remove(0);
+        if switched {
+            both.acts_as = Some("two".into());
+        }
+        for now in [5, 6] {
+            outside::see_as(&desk, ("home", id), now, &files, &both).await?;
+            let shown = desk.artifact("home", id).await?.unwrap();
+            assert_eq!(shown.artifact.reading, saved.artifact.reading + 1);
+            assert_eq!(shown.review_entries, Some(vec!["latest".to_owned()]));
+            assert!(shown.entries.iter().any(|entry| entry.id == "latest"));
+            assert_eq!(
+                shown.entries.iter().any(|entry| entry.id == "old"),
+                !denied && !switched
+            );
+            assert_eq!(private(&shown), !denied && !switched);
+        }
     }
     Ok(())
 }

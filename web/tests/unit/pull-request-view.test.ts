@@ -430,6 +430,8 @@ test("review evidence stays visible without inventing a revision or hiding the d
   const artifact = mock.artifacts.shown("art-pull");
   const destination = "https://unrelated.example.org/comment/17";
   artifact.entries = [{ id: "late", text: "Latest warning", link: destination, sort: "Comment", edited: false, ours: false }];
+  artifact.entries.push(...["first", "earlier"].map((id) => ({ id, text: id + " remark", sort: "Comment", edited: false, ours: false })));
+  Object.assign(artifact, { reviewEntries: ["late", "first"] });
   const parts = {
     checks: { status: "complete", items: [{ title: "Build", testMerge: true, version: "trial", result: "failed" }] },
     votes: { status: "complete", items: [{ voter: "unknown", vote: "approved" }] },
@@ -450,5 +452,14 @@ test("review evidence stays visible without inventing a revision or hiding the d
     assert.doesNotMatch(text, /older version/);
     assert.match(text, /1 failed/);
   }
-  assert.doesNotMatch(await draw({ status: "denied" }), /Latest warning/);
+  const shown = await draw({ status: "complete", items: [{ entry: "first" }] });
+  assert.match(shown, /first remark.*Other entries.*Latest warning.*Earlier/s);
+  assert.doesNotMatch(shown, /earlier remark/);
+  assert.doesNotMatch(await draw({ status: "denied" }), /Latest warning|first remark|Earlier/);
+  parts.checks.status = "partial";
+  parts.checks.items[0]!.testMerge = false;
+  delete artifact.reviewCounts;
+  const partial = await draw();
+  assert.match(partial, /Only some checks are shown.*Build.*failed/s);
+  assert.doesNotMatch(partial, /1 passed|1 failed|test merge/);
 });

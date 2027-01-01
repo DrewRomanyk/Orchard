@@ -80,7 +80,7 @@ function voteText(item: Item) {
   return item.vote === "unknown" ? "reviewed" : item.vote ?? "";
 }
 
-function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Parts; supported: string[] }) {
+function Reviews({ artifact, parts, supported, entries }: { artifact: Artifact; parts: Parts; supported: string[]; entries: ArtifactEntry[] }) {
   const names = new Map<string, string>();
   const approval = new Map<string, boolean>();
   if (artifact.kindId === "orchard/pull-request") {
@@ -93,7 +93,7 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
       }
     }
   }
-  const rows = reviewsOf(parts, artifact.entries, names, approval);
+  const rows = reviewsOf(parts, entries, names, approval);
   const notices = (["reviewers", "votes"] as const).filter((name) => supported.includes(name) && partNotice(name, parts[name]));
   if (!rows.length && !notices.length) return null;
   const counts = outcomes(artifact, "review");
@@ -181,7 +181,14 @@ export function ArtifactReview({ artifact, support, link, retry, stateShown }: {
   const state = artifact.fields.find((field) => field.name === support.state);
   const parts = decoded<{ parts: Parts }>(artifact.details)?.parts ?? {};
   const shows = (name: Section) => support.parts.includes(name);
-  const comments = parts.discussion?.status === "denied" ? [] : artifact.entries.filter((entry) => !entry.reviewRequested);
+  const referenced = new Set(parts.discussion?.items?.map(({ entry }) => entry));
+  const ids = "reviewEntries" in artifact && Array.isArray(artifact.reviewEntries) ? new Set<string>(artifact.reviewEntries) : referenced;
+  const current = artifact.entries.filter(({ id }) => ids.has(id));
+  const comments = parts.discussion?.status === "denied" ? [] : current.filter((entry) => !entry.reviewRequested);
+  const discussion = comments.filter(({ id }) => referenced.has(id));
+  const other = comments.filter(({ id }) => !referenced.has(id));
+  const earlier = parts.discussion?.status === "denied" ? [] : artifact.entries.filter(({ id }) => !ids.has(id));
+  const list = (entries: ArtifactEntry[]) => <ul className="grid list-none divide-y divide-border">{entries.map((entry) => <Comment key={entry.id} entry={entry} artifact={artifact} />)}</ul>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <div className="grid gap-1 border-b border-border px-4 py-2.5 text-sm wrap-anywhere">
@@ -189,13 +196,17 @@ export function ArtifactReview({ artifact, support, link, retry, stateShown }: {
         {artifact.version && <p><span className="text-muted-foreground">{artifact.state === "known" ? "Current revision" : "Last reading"}</span> <Revision value={artifact.version} /></p>}
         {artifact.state === "unknown" && <p>Could not be read · <button type="button" className="link" onClick={retry}>Try again</button></p>}
       </div>
-      <Reviews artifact={artifact} parts={parts} supported={support.parts} />
+      <Reviews artifact={artifact} entries={current} parts={parts} supported={support.parts} />
       {shows("checks") && <Checks artifact={artifact} part={parts.checks} />}
       {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} retry={retry} />}
-      {shows("discussion") && (comments.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
+      {shows("discussion") && (discussion.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
         <Notice name="discussion" part={parts.discussion} />
-        {comments.length > 0 && <ul className="grid list-none divide-y divide-border">{comments.map((entry, i) => <Comment key={i} entry={entry} artifact={artifact} />)}</ul>}
+        {discussion.length > 0 && list(discussion)}
       </Block>}
+      {shows("discussion") && other.length > 0 && <Block title="Other entries">{list(other)}</Block>}
+      {shows("discussion") && earlier.length > 0 && <div className="px-4 py-2 text-sm">
+        <More title="Earlier">{() => list(earlier)}</More>
+      </div>}
       {shows("targets") && <Targets part={parts.targets} />}
     </div>
   );

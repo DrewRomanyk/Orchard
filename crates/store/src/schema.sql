@@ -673,6 +673,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     more INTEGER NOT NULL DEFAULT 0 CHECK (more IN (0, 1)),
     none_of_more INTEGER NOT NULL DEFAULT 0 CHECK (none_of_more IN (0, 1)),
     data TEXT NOT NULL DEFAULT 'null',
+    review_entries TEXT CHECK (json_valid(review_entries)),
+    review_since INTEGER NOT NULL DEFAULT 0,
     access_denied INTEGER NOT NULL DEFAULT 0 CHECK (access_denied IN (0, 1)),
     details TEXT CHECK (json_valid(details)),
     digest TEXT NOT NULL DEFAULT '',

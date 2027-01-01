@@ -1352,6 +1352,9 @@ fn review_terms_need_their_own_allow_and_going_back_restores_no_right() {
         number(place)
     } else {
         for column in [
+            "artifacts DROP COLUMN review_entries",
+            "artifacts DROP COLUMN review_since",
+            "artifacts DROP COLUMN access_denied",
             "artifacts DROP COLUMN details",
             "artifact_entries DROP COLUMN recipient",
             "artifact_news DROP COLUMN recipient",

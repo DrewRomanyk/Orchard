@@ -338,6 +338,7 @@ impl Known {
             suggests: one.suggests,
         });
         OfKind {
+            review: self.kind.supports.is_some(),
             digest: self.digest.clone(),
             fields: self
                 .kind

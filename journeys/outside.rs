@@ -160,6 +160,7 @@ pub fn letters(digest: &str) -> OfKind {
         settings: Values::new(),
         share: None,
         rollout_inputs: None,
+        review: false,
         over: 0,
         draft: None,
         checks: None,

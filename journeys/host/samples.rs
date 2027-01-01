@@ -3488,6 +3488,7 @@ pub fn found_artifact() -> FoundArtifact {
 
 pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
+        access_denied: None,
         review_files: None,
         review_counts: None,
         id: s("artifact-1"),
@@ -3643,6 +3644,7 @@ pub fn artifact_news() -> ArtifactNews {
 
 pub fn artifact() -> Artifact {
     Artifact {
+        review_entries: None,
         details: None,
         summary: artifact_summary(ArtifactState::Known),
         entries: vec![artifact_entry()],

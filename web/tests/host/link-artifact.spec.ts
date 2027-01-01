@@ -264,7 +264,8 @@ test("the same review sections show a proposal outside Git without granting any 
   await expect(section("Reviews")).not.toContainText("not asked yet");
   await expect(section("Votes")).toHaveCount(0);
   await expect(section("Comments")).toContainText("Labels only.");
-  await expect(section("Comments")).toContainText("Read this warning first.");
+  await expect(section("Comments")).not.toContainText("Read this warning first.");
+  await expect(section("Other entries")).toContainText("Read this warning first.");
   await expect(section("Comments")).toContainText(discussion[0].link);
   await expect(section("Comments").getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", discussion[0].link);
   await expect(section("Checks").getByRole("heading")).not.toContainText("1 passed");

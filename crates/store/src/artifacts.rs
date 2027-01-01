@@ -42,6 +42,7 @@ const MOST_NEWS: i64 = 100;
 /// What the store has to know of a kind, as it is for one artifact.
 #[derive(Clone, Debug, Default)]
 pub struct OfKind {
+    pub review: bool,
     /// All of its files, see [`crate::KindYes::digest`].
     pub digest: String,
     pub fields: Vec<Field>,
@@ -237,6 +238,7 @@ pub struct OwnAction {
 /// All that is known about one, at one moment: what came of an action is never there without its news.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WholeArtifact {
+    pub review_entries: Option<Vec<String>>,
     pub artifact: ArtifactView,
     /// The newest one first.
     pub entries: Vec<EntryView>,
@@ -325,11 +327,18 @@ impl Store {
         if artifact.access_denied {
             return Ok(Some(WholeArtifact {
                 artifact,
+                review_entries: None,
                 entries: vec![],
                 news: vec![],
                 actions: vec![],
             }));
         }
+        let review_entries: Option<String> =
+            sqlx::query_scalar("SELECT review_entries FROM artifacts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         // One without a time stands where it was first read.
         let entries = sqlx::query(
             "SELECT *, EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=e.space
@@ -337,6 +346,7 @@ impl Store {
             FROM artifact_entries e WHERE space=?1 AND artifact=?2 AND here=1
             AND (number IN (SELECT number FROM artifact_entries WHERE space=?1 AND artifact=?2
                     AND here=1 ORDER BY coalesce(at,'') DESC, number DESC LIMIT ?3)
+                OR id IN (SELECT value FROM json_each(?4))
                 OR id IN (SELECT j.value FROM artifact_actions x, json_each(x.input) j
                     WHERE x.space=?1 AND x.artifact=?2 AND x.state='asks'))
             ORDER BY coalesce(at,'') DESC, number DESC",
@@ -344,6 +354,7 @@ impl Store {
         .bind(space)
         .bind(id)
         .bind(MOST_SHOWN)
+        .bind(&review_entries)
         .fetch_all(&mut *tx)
         .await?;
         let which = "n.artifact=?2 ORDER BY n.seq DESC LIMIT ?3";
@@ -354,6 +365,7 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
         Ok(Some(WholeArtifact {
+            review_entries: review_entries.as_deref().map(from_json).transpose()?,
             actions: actions_of(&mut tx, space, id).await?,
             artifact,
             entries: entries.iter().map(entry).collect::<Result<_>>()?,
@@ -749,7 +761,21 @@ async fn keep_reading(
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
     let (next, mut news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
-    let entries = keep_entries(tx, space, id, look).await?;
+    let access_changed = kind.review
+        && (row.try_get::<bool, _>("access_denied")?
+            || row.try_get::<Option<&str>, _>("acts_as")? != look.acts_as.as_deref());
+    let ids = (kind.review || !reading.more).then(|| {
+        json(
+            &reading
+                .entries
+                .iter()
+                .map(|one| &one.id)
+                .collect::<BTreeSet<_>>(),
+        )
+    });
+    let retain = ids.as_deref().filter(|_| !reading.more || access_changed);
+    let entries = keep_entries(tx, space, id, look, retain).await?;
+    let returned = ids.filter(|_| kind.review);
     let before_this = place_of(row)?;
     let place = before_this.after(look.place.as_deref());
     let fields = values_json(&reading.fields);
@@ -771,6 +797,8 @@ async fn keep_reading(
     let same = *number > 0
         && !before.gone
         && !entries
+        && !access_changed
+        && row.try_get::<Option<&str>, _>("review_entries")? == returned.as_deref()
         && row.try_get::<&str, _>("title")? == look.title
         && row.try_get::<Option<&str>, _>("link")? == look.link.as_deref()
         && row.try_get::<Option<&str>, _>("acts_as")? == look.acts_as.as_deref()
@@ -792,7 +820,8 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL, access_denied=0,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19, source_at=?20, details=?21, older_since=NULL, older_held=0
+        parts=?18, contains=?19, source_at=?20, details=?21,
+        review_entries=?22, review_since=iif(?23,?4,review_since), older_since=NULL, older_held=0
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -816,6 +845,8 @@ async fn keep_reading(
     .bind(contains)
     .bind(next.source_at)
     .bind(&look.details)
+    .bind(returned)
+    .bind(access_changed)
     .execute(&mut *tx)
     .await?;
     came_back::looked(tx, space, id, !same, older).await?;
@@ -910,6 +941,7 @@ async fn keep_entries(
     space: &str,
     id: &str,
     look: &Look,
+    retain: Option<&str>,
 ) -> Result<bool> {
     let mut changed = false;
     for (entry, signed) in look.reading.entries.iter().zip(&look.signed) {
@@ -942,16 +974,15 @@ async fn keep_entries(
         .await?;
         changed |= done.rows_affected() > 0;
     }
-    // If there are older ones that were not read, one that is missing can be among those.
-    if !look.reading.more {
-        let there: BTreeSet<_> = look.reading.entries.iter().map(|one| &one.id).collect();
+    // A shorter window can retain history only while the same account still has access.
+    if let Some(there) = retain {
         let taken = sqlx::query(
             "UPDATE artifact_entries SET here=0 WHERE space=? AND artifact=? AND here=1
             AND id NOT IN (SELECT value FROM json_each(?))",
         )
         .bind(space)
         .bind(id)
-        .bind(json(&there))
+        .bind(there)
         .execute(tx)
         .await?;
         changed |= taken.rows_affected() > 0;
@@ -1105,7 +1136,8 @@ async fn views(
 ) -> Result<Vec<ArtifactView>> {
     let rows = sqlx::query(&format!(
         "SELECT a.*, {}, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
-            AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
+            AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL
+            AND (n.entry IS NULL OR n.reading>=a.review_since)) AS unseen,
             (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
                 WHERE o.space=a.space AND o.artifact=a.id AND NOT {}) AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
@@ -1197,7 +1229,8 @@ pub(crate) const NEWS_ROWS: &str =
     n.action, o.words AS action_words, o.by AS action_by, o.task AS action_task,
     o.input AS action_input, n.request, iif(n.request IS NULL,NULL,n.link) AS request_link
     FROM artifact_news n LEFT JOIN artifact_actions o ON o.space=n.space AND o.id=n.action WHERE n.space=?1
-    AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=n.space AND a.id=n.artifact AND a.access_denied) AND";
+    AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=n.space AND a.id=n.artifact
+        AND (a.access_denied OR (n.entry IS NOT NULL AND n.reading<a.review_since))) AND";
 
 pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
     let value = |name: &str| {

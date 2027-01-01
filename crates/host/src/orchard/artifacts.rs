@@ -983,6 +983,7 @@ impl Orchard {
         let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
         Ok(Artifact {
             details: summary.review_files.as_ref().and(there.details.clone()),
+            review_entries: summary.review_files.as_ref().and(whole.review_entries),
             summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
