@@ -1709,7 +1709,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change.at(&change.id, MOVED, unread.clone()).await?;
     let own = std::mem::replace(&mut change.id, card.clone());
     change
-        .rests_as(Merging::Unreviewed, "a yes to another change, elsewhere")
+        .rests_as(Merging::NeedsApproval, "a yes to another change, elsewhere")
         .await?;
     change.id = own;
     change.at(&change.id, OTHER, unread.clone()).await?;
