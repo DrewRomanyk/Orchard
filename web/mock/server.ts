@@ -1059,7 +1059,7 @@ export class Mock {
       halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe)
         .map(({ taskId, title, pullRequest: { shown, state } }) => ({ taskId, title, shown, state })),
       flags: mine.flatMap(({ id: taskId, title, rollouts }) => rollouts.filter(({ state, share, can }) => !["over", "left", "replaced"].includes(state) && (share !== "0%" || can.includes("off")))
-        .map(({ id, artifactId, flag, shown, share, flagPlace, flagPlaceBefore }) => ({ taskId, title, id, artifactId, flag, shown, ...(flagPlace !== undefined && { flagPlace }), ...(flagPlaceBefore !== undefined && { flagPlaceBefore }), revision: Number(shown.slice(1)), ...(share !== undefined && { share }) }))),
+        .map(({ id, artifactId, flag, shown, share }) => ({ taskId, title, id, artifactId, flag, shown, revision: Number(shown.slice(1)), ...(share !== undefined && { share }) }))),
     };
   }
 

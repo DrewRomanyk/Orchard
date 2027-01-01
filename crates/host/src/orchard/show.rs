@@ -2371,8 +2371,6 @@ pub fn archive_blocked(
                 id: one.id,
                 artifact_id: one.artifact,
                 flag: one.flag,
-                flag_place: one.flag_at.place,
-                flag_place_before: one.flag_at.before,
                 revision: one.turn,
                 shown: one.shown,
                 share: one.share,

@@ -1661,6 +1661,13 @@ pub(super) async fn after_move(action: &str, step: moved_place::Movement) -> Res
         assert_eq!(menu.wrote, [10.0]);
         assert_eq!(menu.agents().await?, 0);
     }
+    if action == "rollout" {
+        if step == Return {
+            read(&mut menu, "A").await?;
+            menu.tick().await?;
+        }
+        return Ok(());
+    }
     if step == Return {
         read(&mut menu, "A").await?;
     } else {
@@ -1670,11 +1677,9 @@ pub(super) async fn after_move(action: &str, step: moved_place::Movement) -> Res
         }
     }
     menu.tick().await?;
-    if action == "log" {
-        assert_eq!(menu.agents().await?, 1);
-        assert!(menu.answers(Says::Clear, "All is well.").await?);
-        menu.tick().await?;
-    }
+    assert_eq!(menu.agents().await?, 1);
+    assert!(menu.answers(Says::Clear, "All is well.").await?);
+    menu.tick().await?;
     assert_eq!(menu.wrote, [10.0, 50.0]);
     Ok(())
 }

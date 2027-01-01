@@ -488,7 +488,11 @@ impl Shop {
             operation: &outside::request(),
             words: &|_, given, _| Ok((given.clone(), words())),
         };
-        Ok(Some(store.move_on("home", looked, self.now).await?))
+        Ok(Some(
+            store
+                .move_on("home", looked, orchard_store::FlagPass::Schedule, self.now)
+                .await?,
+        ))
     }
 
     /// All of its steps are over, because everyone had the flag before.

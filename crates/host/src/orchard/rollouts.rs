@@ -841,7 +841,7 @@ fn state(one: &RolloutView) -> RolloutState {
     }
     let said = one.stands.as_ref().map(|(said, _)| said);
     match said {
-        _ if one.at.turning_off() => RolloutState::Off,
+        _ if one.at.off && one.at.share > 0.0 => RolloutState::Off,
         Some(Next::Asks(_)) => RolloutState::Asks,
         _ if one.at.share <= 0.0 => RolloutState::Waits,
         Some(
@@ -985,8 +985,6 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         artifact_id: one.flag.clone(),
         flag: one.flag_title.clone(),
         state,
-        flag_place: one.flag_at.place.clone(),
-        flag_place_before: one.flag_at.before.clone(),
         share: one.seen.map(percent),
         was: was.map(|last| percent(last.was)),
         steps,
@@ -1309,11 +1307,11 @@ impl Orchard {
     }
 
     pub(super) async fn move_and_say(&self, id: &str) {
-        self.move_with(id, None).await;
+        self.move_with(id, None, store::FlagPass::Schedule).await;
     }
 
-    async fn move_with(&self, id: &str, to_hand: Option<ToHand>) {
-        if let Err(refusal) = self.move_flag(id, to_hand).await {
+    async fn move_with(&self, id: &str, to_hand: Option<ToHand>, pass: store::FlagPass) {
+        if let Err(refusal) = self.move_flag(id, to_hand, pass).await {
             eprintln!("A flag could not be moved: {}", refusal.message);
         }
         if let Err(error) = self.store.report_flags(SPACE, id).await {
@@ -1334,12 +1332,19 @@ impl Orchard {
                     return;
                 };
                 fault::point("logs fetched");
-                orchard.move_with(&one.id, Some(to_hand)).await;
+                orchard
+                    .move_with(&one.id, Some(to_hand), store::FlagPass::Schedule)
+                    .await;
             });
         }
     }
 
-    async fn move_flag(&self, id: &str, mut to_hand: Option<ToHand>) -> Reply<()> {
+    async fn move_flag(
+        &self,
+        id: &str,
+        mut to_hand: Option<ToHand>,
+        mut pass: store::FlagPass,
+    ) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
         let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
@@ -1412,7 +1417,7 @@ impl Orchard {
                 operation: &operation,
                 words: &said,
             };
-            let moved = self.store.move_on(SPACE, looked, now).await?;
+            let moved = self.store.move_on(SPACE, looked, pass, now).await?;
             // Whoever has this turn never waits for that of an artifact.
             let _own = own.filter(|_| matches!(moved, FlagMove::Reads(_)));
             let (id, action, version, input) = match moved {
@@ -1461,7 +1466,7 @@ impl Orchard {
             let merges = store::merges((&known.kind.name, &of_kind), &action.name, &input);
             let asked = Asked {
                 id: Some(id),
-                last: Last::Rollout,
+                last: Last::Rollout(pass),
                 account: account_of(&there),
                 theirs: there.theirs.clone(),
                 version,
@@ -1473,6 +1478,7 @@ impl Orchard {
                 merges,
                 operation: operation.clone(),
             };
+            pass = store::FlagPass::Schedule;
             self.carry_out(known, asked, &one.flag, turn).await;
             may_be_open = true;
         }
@@ -1765,31 +1771,16 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         };
-        let answer = self
+        let did = did(self
             .store
             .tap_rollout(tap, rollout, wants, self.clock())
-            .await?;
-        if matches!(wants, RolloutTap::Leave(_))
-            && matches!(answer, store::Tapped::Refused(store::Refusal::Outdated))
-            && let Some(current) = self.store.rollout(SPACE, rollout).await?
-        {
-            let place = current.flag_at.place.as_deref().map_or_else(
-                || "The place is unknown.".into(),
-                |place| format!("The flag is at {}.", quoted(place)),
-            );
-            let share = current.seen.map_or_else(
-                || "It is not known who has it.".into(),
-                |share| format!("{} have it.", percent(share)),
-            );
-            return Err(outdated(&format!("The flag changed. {place} {share}")));
-        }
-        let did = did(answer)?;
+            .await?)?;
         if matches!(did, Did::Now(())) {
             self.changed();
             fault::point("a flag was tapped");
             match wants {
                 // Off is what somebody waits for at the page, so it answers once that was tried.
-                RolloutTap::Off => self.move_and_say(rollout).await,
+                RolloutTap::Off => self.move_with(rollout, None, store::FlagPass::OffTap).await,
                 _ => self.flags_soon(&known.task).await?,
             }
         }
@@ -1876,7 +1867,6 @@ mod tests {
     fn at(share: f64, said: Next) -> RolloutView {
         RolloutView {
             place_rest: None,
-            flag_at: Default::default(),
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

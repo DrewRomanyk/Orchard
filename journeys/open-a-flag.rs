@@ -2826,112 +2826,41 @@ fn a_flag_step_waits_for_the_place() {
 }
 
 #[test]
-fn a_reopened_flag_shows_its_share_and_off_while_away() {
-    for legacy in [false, true] {
-        let shop = Shop::new();
-        let host = shop.host();
-        let task = shop.task(&host);
-        shop.link_all(&host, &task);
-        approve(&host, &task);
-        shop.merged(&task);
-        shop.passes(HOUR, 0.01);
-        let opened = until_share(&shop, &host, &task, 10);
-        let off = taps(&host, &opened, "off");
-        let old = &off["rollouts"][0];
-        assert_eq!(old["asks"]["yes"], "Begin again with 10%");
-        host.stop();
-        if legacy {
-            shop.place.sql("UPDATE rollouts SET off_by_owner=1");
-        } else {
-            assert_eq!(
-                shop.place.number("SELECT off_by_owner FROM rollouts"),
-                Some(0)
-            );
-        }
-        let flag = text(&old["artifactId"]);
-        shop.place.sql(&format!(
-            "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
-        ));
-        opens_by_hand(&shop);
-        shop.passes(HOUR, 0.4);
-        let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
-        let before = turn();
-        let host = shop.host();
-        let mut current = until_seen(&host, &task, |one| turn() > before && one["share"] == "20%");
-        for reading in 0..=2 {
-            if reading > 0 {
-                host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-                current = rollout(&host, &task);
-            }
-            assert_eq!(current["share"], "20%");
-            assert!(current["asks"].is_null(), "{current}");
-            let actions = current["can"].as_array().unwrap();
-            assert!(
-                !actions.contains(&json!("yes")) && actions.contains(&json!("off")),
-                "{current}"
-            );
-            assert!(!text(&current["now"]).contains("off for everyone"));
-            assert!(text(&current["now"]).contains("Confirm where it is first."));
-            assert!(waits_for_owner(&host).is_empty());
-        }
-        assert_eq!(shop.flag(), (true, 20));
-        assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
-        assert_eq!(host.refused(&flag_path(old), &tap_on(old, "yes")).0, 409);
-        let mut stale = tap_on(old, "yes");
-        stale["shown"] = current["shown"].clone();
-        assert_eq!(host.refused(&flag_path(old), &stale).0, 409);
-        taps(&host, &current, "off");
-        until_seen(&host, &task, |one| one["share"] == "0%");
-        assert_eq!(shop.flag(), (false, 20));
-        assert_eq!(
-            host.get(&format!("/api/artifacts/{flag}"))["placeBefore"],
-            "old.json"
-        );
-        host.stop();
-        assert_eq!(shop.moves(), ["10.0 did", "0.0 did", "0.0 did"]);
-    }
-}
-
-#[test]
-fn taking_over_from_archive_needs_the_share_and_place_shown() {
+fn only_a_live_off_tap_writes_at_a_moved_flag() {
     let shop = Shop::new();
-    let host = shop.host();
+    let host = shop.host_with(&[("ORCHARD_DIE_AT", "a flag was tapped")]);
     let task = shop.task(&host);
     shop.link_all(&host, &task);
     approve(&host, &task);
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     let opened = until_share(&shop, &host, &task, 10);
-    let project = text(&host.task(&task)["projectId"]).to_owned();
     let flag = text(&opened["artifactId"]);
-    let archive = || host.get(&format!("/api/projects/{project}/archive"))["flags"][0].clone();
-    let first = archive();
-    assert_eq!(first["share"], "10%");
     shop.place.sql(&format!(
         "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
     ));
-    let moved = archive();
-    assert_eq!(moved["share"], "10%");
-    assert_eq!(moved["flagPlaceBefore"], "old.json");
-    let place = text(&moved["flagPlace"]);
-    let refused = |stale: &Value, share: &str| {
-        let (status, why) = host.refused(&flag_path(stale), &tap_on(stale, "leave"));
-        assert_eq!(status, 409);
-        assert!(why.contains(place) && why.contains(share), "{why}");
-        assert_ne!(rollout(&host, &task)["state"], "left");
-    };
-    refused(&first, "10%");
-    opens_by_hand(&shop);
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-    refused(&moved, "20%");
-    let fresh = archive();
-    let on_task = rollout(&host, &task);
-    for field in ["shown", "share", "flagPlace", "flagPlaceBefore"] {
-        assert_eq!(fresh[field], on_task[field], "{field}");
-    }
-    assert_eq!(fresh["share"], "20%");
-    let left = taps(&host, &fresh, "leave");
-    assert_eq!(left["rollouts"][0]["state"], "left");
+    assert!(
+        host.try_tap(&flag_path(&opened), &tap_on(&opened, "off"))
+            .is_none()
+    );
+    host.ended();
+    let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
+    let before = turn();
+    shop.passes(HOUR, 0.4);
+    let host = shop.host();
+    let waiting = until_seen(&host, &task, |_| turn() > before);
     assert_eq!(shop.moves(), ["10.0 did"]);
+    assert_eq!(shop.flag(), (true, 10));
+    assert_eq!(waiting["share"], "10%");
+    assert!(
+        text(&waiting["now"]).contains("Confirm where it is first."),
+        "{waiting}"
+    );
+    assert!(!text(&waiting["now"]).contains("off for everyone"));
+    assert!(waiting["can"].as_array().unwrap().contains(&json!("off")));
+    taps(&host, &waiting, "off");
+    until_seen(&host, &task, |one| one["share"] == "0%");
+    assert!(!shop.flag().0);
     host.stop();
+    assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
 }

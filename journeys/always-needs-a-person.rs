@@ -1197,8 +1197,8 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
             &[
                 ("move_on", "place_rest_in("),
                 ("move_on", "log_rest("),
-                ("move_on", "pending_off("),
-                ("may_still_move", "pending_off("),
+                ("move_on", "pass.live_off("),
+                ("may_still_move", "pass.live_off("),
                 ("may_still_move", "place_rest_in("),
                 ("forecast", "place_rest_in("),
             ],

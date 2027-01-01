@@ -296,8 +296,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
     let quiet = Rollout {
-        flag_place: None,
-        flag_place_before: None,
         place_warning: None,
         place_read_at: None,
         share: None,
@@ -684,8 +682,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("UnfinishedRequest", vec![json(&archiving().half_sent[0])]);
     let mut unknown = archiving().flags.remove(0);
     unknown.share = None;
-    unknown.flag_place = None;
-    unknown.flag_place_before = None;
     add(
         "WatchedFlag",
         vec![json(&archiving().flags[0]), json(&unknown)],

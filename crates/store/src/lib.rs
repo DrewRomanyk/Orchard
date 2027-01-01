@@ -193,9 +193,9 @@ pub use review_requests::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView,
-    PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way,
-    asks,
+    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, FlagPass, Looked, MayMove,
+    MoveView, PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag,
+    Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -367,7 +367,6 @@ impl Store {
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
         let mut tx = self.write().await?;
-        rollouts::spend_seen_off(&mut tx, None).await?;
         sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
             .execute(&mut *tx)
             .await?;

@@ -132,7 +132,6 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
         <MoreAbout about={artifactPanel(task.id, artifactId)} name={flag} className="size-touch shrink-0" />
         {!gone && <span className="shrink-0 text-sm">{state === "done" && (!end || end.over) ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
-      {!gone && <FlagPlace of={of} />}
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} end={end} />}
       {end && state === "done" ? <EndOf task={task} taskId={task.id} of={of} end={end} heading={heading} chosen={chosen} open={open} to={to} /> : <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>}
       {of.placeWarning && (
@@ -177,16 +176,7 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
   );
 }
 
-export function FlagPlace({ of: { flagPlace, flagPlaceBefore } }: { of: Pick<Rollout, "flagPlace" | "flagPlaceBefore"> }) {
-  if (flagPlaceBefore !== undefined) return (
-    <p className="wrap-anywhere">
-      {flagPlace === undefined ? "Place unknown." : <>Now at <Inert text={flagPlace} />.</>} Previously at <Inert text={flagPlaceBefore} />.
-    </p>
-  );
-  return flagPlace !== undefined && <p className="wrap-anywhere">At <Inert text={flagPlace} />.</p>;
-}
-
-const HOW_FAR = "where the flag is, how far the flag is, or whether it is paused";
+const HOW_FAR = "how far the flag is, or whether it is paused";
 
 function useFlagShown(id: string, shown: string) {
   return useShown({ id, shown }, { id: "which flag this is", shown: HOW_FAR });

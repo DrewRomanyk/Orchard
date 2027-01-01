@@ -15,7 +15,7 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
-import { FlagPlace, LEAVES, NotEnough, ResolveFlag } from "./MovedFlag.tsx";
+import { LEAVES, NotEnough, ResolveFlag } from "./MovedFlag.tsx";
 import { oneWorker, Worker } from "./Pause.tsx";
 
 // An archived project is in no list, nothing in it runs, and nothing of it is deleted. It comes back paused.
@@ -140,7 +140,6 @@ function FlagInTheWay({ flag }: { flag: WatchedFlag }) {
           <a className="font-semibold text-primary" href={href(["tasks", taskId], { show: "rollout", flag: flag.id })}><Inert text={flag.flag} /></a>
           {" · "}<a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>
         </p>
-        <FlagPlace of={flag} />
         <p>{share === undefined ? "Not known who has it." : share === "0%" ? "Last seen off. It may still open." : <><Inert text={share} /> have it.</>}</p>
         {of && <>
           {of.notEnough && <NotEnough why={of.notEnough} />}

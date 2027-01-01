@@ -135,7 +135,6 @@ const ENDS: [(RolloutEnd, &str); 4] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct RolloutView {
     pub place_rest: Option<&'static str>,
-    pub flag_at: orchard_core::effective::Where,
     pub id: String,
     pub task: String,
     pub project: String,
@@ -200,6 +199,20 @@ pub enum AtPlace {
     Looked(i64),
     /// Nobody could look, so what is known of it counts for nothing now.
     Failed,
+}
+
+/// Only the request handling an Off tap can carry it. A background retry
+/// never inherits this permission, even when the schedule still wants Off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlagPass {
+    Schedule,
+    OffTap,
+}
+
+impl FlagPass {
+    fn live_off(self, off: bool) -> bool {
+        self == Self::OffTap && off
+    }
 }
 
 /// Everything that was read outside for one decision.
@@ -476,47 +489,14 @@ pub fn asks((said, since): &(Next, i64)) -> Option<String> {
     Some(format!("{} {share} {since}", one.is))
 }
 
-fn flag_at(row: &SqliteRow) -> Result<orchard_core::effective::Where> {
-    Ok(orchard_core::effective::Where {
-        place: row.try_get("flag_place")?,
-        before: row.try_get("flag_before")?,
-    })
-}
-
-// Confirmation or a return can wake the schedule before its next turn. A
-// question about the share still needs to match the latest reading.
-fn current_stands(row: &SqliteRow) -> Result<Option<(Next, i64)>> {
-    let Some(text) = row.try_get::<Option<&str>, _>("stands")? else {
-        return Ok(None);
-    };
-    let said = read(text)?;
-    if let Next::Asks(ask) = &said {
-        let expected = match ask {
-            Ask::Again(_) => Some(0.0),
-            Ask::MovedByHand(share) => Some(*share),
-            Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => {
-                Some(row.try_get("share")?)
-            }
-            _ => None,
-        };
-        if let Some(share) = expected
-            && !observed(row)?.0.is_some_and(|now| is(share, now))
-        {
-            return Ok(None);
-        }
-    }
-    Ok(Some((said, row.try_get("stands_since")?)))
-}
-
 /// What a tap rests on that lets it go on or leaves it alone: this pause, the newest step, who has the
 /// flag, and whether it has to be off. A yes ends a pause too, and a step can be on its way before a
 /// look shows it.
 fn on_screen(row: &SqliteRow) -> Result<String> {
     let (paused, moved): (Option<i64>, Option<i64>) =
         (row.try_get("paused")?, row.try_get("moved")?);
-    let (seen, is_off): (Option<f64>, bool) = (observed(row)?.0, row.try_get("is_off")?);
-    let at = flag_at(row)?;
-    Ok(json(&(paused, moved, seen, is_off, at.place, at.before)))
+    let (seen, is_off): (Option<f64>, bool) = (row.try_get("seen")?, row.try_get("is_off")?);
+    Ok(json(&(paused, moved, seen, is_off)))
 }
 
 /// Whether both say the same but for the time that passed.
@@ -747,7 +727,7 @@ async fn flags_before(
             flag,
             shown: json(&(&id, &ended, on_screen(&row)?, stands, &found, other)),
             paused: !is_over && is_paused,
-            off_by_owner: !is_over && pending_off(&row)?,
+            off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
             tried,
             waited: !is_over && waited_for(&row)?.is_some(),
@@ -843,13 +823,22 @@ pub(crate) async fn left_unwatched(
     task: &str,
     rights: &[MayMove<'_>],
 ) -> Result<Option<String>> {
-    for row in watched_rows(tx, space, RolloutsOf::Task(task)).await? {
-        let flag: &str = row.try_get("artifact")?;
-        if rights.iter().all(|one| one.flag != flag) {
-            return Ok(Some(row.try_get("title")?));
-        }
-    }
-    Ok(None)
+    let open: Vec<(String, bool, String)> = sqlx::query_as(&format!(
+        "SELECT r.artifact, {CAN_BE_OPEN}, a.title FROM rollouts r
+        JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+        WHERE r.space=? AND r.task=? AND r.ended IS NULL"
+    ))
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let nobody_watches = |(flag, can_be_open, _): &(String, bool, String)| {
+        *can_be_open && rights.iter().all(|one| one.flag != flag)
+    };
+    Ok(open
+        .into_iter()
+        .find(nobody_watches)
+        .map(|(_, _, title)| title))
 }
 
 /// The first approval of a version of the design. What an earlier one let Orchard do ends with it, but not
@@ -1077,33 +1066,17 @@ pub(crate) async fn are_linked(
     .await
 }
 
-/// A new reading can precede the schedule's next turn. An unknown share
-/// and an upward move that nobody saw yet both still need watching.
-fn can_be_open(row: &SqliteRow, seen: Option<f64>) -> Result<bool> {
-    Ok(row.try_get("possibly_open")? || seen.is_none_or(|share| share > 0.0))
+/// Whether somebody can have the flag of `r`, whoever opened it. A move upwards that nobody saw yet can have
+/// happened, and what nobody can read can be open. **This is the one place that says so.**
+macro_rules! can_be_open {
+    () => {
+        "(r.share>0 OR coalesce(r.seen,100)>0 OR EXISTS (SELECT 1 FROM rollout_moves m
+            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
+            WHERE m.space=r.space AND m.rollout=r.id AND m.closed=0 AND m.becomes>0
+            AND x.state<>'refused'))"
+    };
 }
-
-async fn watched_rows(
-    tx: &mut SqliteConnection,
-    space: &str,
-    of: RolloutsOf<'_>,
-) -> Result<Vec<SqliteRow>> {
-    let (open, which, id) = of.sql();
-    let sql = format!("{COLUMNS} WHERE {open}{which} ORDER BY r.rowid");
-    let rows = sqlx::query(&sql).bind(space).bind(id).fetch_all(tx).await?;
-    let mut watching = Vec::new();
-    for row in rows {
-        let open = if row.try_get::<Option<&str>, _>("ended")?.is_some() {
-            !row.try_get::<bool, _>("looked_since")? || row.try_get("unwatched")?
-        } else {
-            can_be_open(&row, observed(&row)?.0)?
-        };
-        if open {
-            watching.push(row);
-        }
-    }
-    Ok(watching)
-}
+const CAN_BE_OPEN: &str = can_be_open!();
 
 /// `copy.rs` ends it like this when an older Orchard ran in between.
 macro_rules! ended_by_older {
@@ -1131,6 +1104,7 @@ macro_rules! looked_since {
         "(coalesce(r.ended_by,'')='Orchard' AND r.asked_at>r.ended_at)"
     };
 }
+const LOOKED_SINCE: &str = looked_since!();
 
 #[derive(Clone, Copy)]
 pub enum RolloutsOf<'a> {
@@ -1171,7 +1145,6 @@ impl RolloutsOf<'_> {
 /// The last observation and the revision used to hand a flag over. An unknown share still blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchedFlag {
-    pub flag_at: orchard_core::effective::Where,
     pub task: String,
     pub title: String,
     pub id: String,
@@ -1187,12 +1160,13 @@ pub(crate) async fn blocking_flags(
     space: &str,
     project: &str,
 ) -> Result<Vec<WatchedFlag>> {
-    let rows = watched_rows(tx, space, RolloutsOf::Project(project)).await?;
+    let (open, which, id) = RolloutsOf::Project(project).sql();
+    let sql = format!("{COLUMNS} WHERE {open}{which} AND {CAN_BE_OPEN} ORDER BY r.rowid");
+    let rows = sqlx::query(&sql).bind(space).bind(id).fetch_all(tx).await?;
     rows.iter()
         .map(|row| {
-            let seen = observed(row)?.0;
+            let seen: Option<f64> = row.try_get("seen")?;
             Ok(WatchedFlag {
-                flag_at: flag_at(row)?,
                 task: row.try_get("task")?,
                 title: row.try_get("task_title")?,
                 id: row.try_get("id")?,
@@ -1213,11 +1187,16 @@ pub(crate) async fn watched(
     space: &str,
     of: RolloutsOf<'_>,
 ) -> Result<Option<String>> {
-    watched_rows(tx, space, of)
-        .await?
-        .first()
-        .map(|row| row.try_get("title"))
-        .transpose()
+    let (open, which, id) = of.sql();
+    sqlx::query_scalar(&format!(
+        "SELECT a.title FROM rollouts r JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+        WHERE {open}{which} AND iif(r.ended IS NULL, {CAN_BE_OPEN},
+            NOT {LOOKED_SINCE} OR coalesce(r.seen,100)>0) ORDER BY r.rowid LIMIT 1"
+    ))
+    .bind(space)
+    .bind(id)
+    .fetch_optional(tx)
+    .await
 }
 
 pub(crate) async fn end(
@@ -2090,11 +2069,9 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, t.title AS task_title, a.title, a.kind, a.theirs, a.digest AS kind_digest, a.fields, a.place AS flag_place, a.place_before AS flag_before, ", flag_ends::evidence!(), ", ",
-    "(r.share>0 OR EXISTS (SELECT 1 FROM rollout_moves m
-        JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
-        WHERE m.space=r.space AND m.rollout=r.id AND m.closed=0 AND m.becomes>0
-        AND x.state<>'refused')) AS possibly_open, ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, a.kind, a.theirs, a.digest AS kind_digest, a.fields, ", flag_ends::evidence!(), ", ",
+    can_be_open!(),
+    " AS may_be_open, ",
     looked_since!(),
     " AS looked_since, (",
     left_behind!(),
@@ -2219,13 +2196,14 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
             Some((*how, row.try_get("ended_by")?, row.try_get("ended_at")?))
         }
     };
-    let stands = current_stands(row)?;
+    let stands: Option<&str> = row.try_get("stands")?;
+    let stands = stands.map(|text| Ok::<_, Error>((read(text)?, row.try_get("stands_since")?)));
     let mut needs = needs(tx, row).await?;
     let mut at = at_of(row)?;
     at.next = has_yes(tx, row).await?;
     let logs = match Reader::read(tx, space, &id).await? {
         Some(reader) => {
-            if reader.kept && matches!(stands, Some((Next::Asks(Ask::LogsUnknown(_)), _))) {
+            if reader.kept && matches!(stands, Some(Ok((Next::Asks(Ask::LogsUnknown(_)), _)))) {
                 let task = About::Task(row.try_get("task")?);
                 needs = needs_person::held(tx, space, Action::Start, task)
                     .await?
@@ -2236,10 +2214,8 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         None => None,
     };
     let seen = observed(row)?.0;
-    let flag_at = flag_at(row)?;
     Ok(RolloutView {
-        place_rest: crate::place_rest(&flag_at),
-        flag_at,
+        place_rest: crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?,
         unread_place: unread_place(tx, row, seen).await?,
         logs,
         last_report: from_json(row.try_get("missing_since")?)?,
@@ -2262,11 +2238,11 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         turn: row.try_get("turn")?,
         at,
         seen,
-        may_be_open: can_be_open(row, seen)?,
+        may_be_open: row.try_get("may_be_open")?,
         unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
         shown: on_screen(row)?,
-        stands,
+        stands: stands.transpose()?,
         measured: measured_of(row.try_get("measured")?)?,
         moves: moves.collect::<Result<_>>()?,
         found: row.try_get("found")?,
@@ -2280,16 +2256,9 @@ struct There {
     as_agreed: bool,
 }
 
-// Older schedules kept off_by_owner even after seeing the flag off. That
-// completed tap never authorizes an automatic response to a later reopening.
-fn pending_off(row: &SqliteRow) -> Result<bool> {
-    let at = at_of(row)?;
-    Ok(at.turning_off() && row.try_get("off_by_owner")?)
-}
-
 fn may_turn_off(row: &SqliteRow, digest: &str) -> Result<Off> {
     Ok(
-        if pending_off(row)? || off_of(row.try_get("digest")?) == off_of(digest) {
+        if row.try_get("off_by_owner")? || off_of(row.try_get("digest")?) == off_of(digest) {
             Off::Agreed
         } else {
             Off::Changed
@@ -2464,22 +2433,6 @@ pub(crate) async fn current(
     Ok(all)
 }
 
-// A zero reading spends the owner's Off even if the schedule never gets
-// another turn there. On restart include readings saved by older versions.
-pub(crate) async fn spend_seen_off(
-    tx: &mut SqliteConnection,
-    only: Option<(&str, &str)>,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE rollouts AS r SET share=0, off_by_owner=0
-        FROM artifacts a LEFT JOIN flag_sources f ON f.space=a.space AND f.artifact=a.id AND f.look=a.kept
-        WHERE r.space=a.space AND r.artifact=a.id AND r.ended IS NULL AND r.is_off AND r.off_by_owner
-        AND (?1 IS NULL OR (r.space=?1 AND r.id=?2))
-        AND NOT a.gone AND a.why IS NULL AND iif(r.seen_look=a.kept,r.seen,f.share)=0"
-    ).bind(only.map(|p|p.0)).bind(only.map(|p|p.1)).execute(tx).await?;
-    Ok(())
-}
-
 /// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
 /// Orchard watches them. Who has something else than the design says does not have it, and nobody knows then
 /// who does. Of a flag that no code asks for any more everyone has the new way, also if
@@ -2492,9 +2445,6 @@ pub(crate) async fn report_flags(
     let Some(of) = row(tx, space, rollout).await? else {
         return Ok(());
     };
-    if of.try_get::<bool, _>("off_by_owner")? && observed(&of)?.0 == Some(0.0) {
-        spend_seen_off(tx, Some((space, rollout))).await?;
-    }
     let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
     let board = Board::read(tx, space).await?;
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
@@ -2724,7 +2674,13 @@ impl Store {
     }
 
     /// Decides with what was just read, and saves a move as running before its program starts.
-    pub async fn move_on(&self, space: &str, looked: Looked<'_>, now: i64) -> Result<FlagMove> {
+    pub async fn move_on(
+        &self,
+        space: &str,
+        looked: Looked<'_>,
+        pass: FlagPass,
+        now: i64,
+    ) -> Result<FlagMove> {
         let mut tx = self.write().await?;
         let Some(row) = row(&mut tx, space, looked.rollout).await? else {
             return Ok(FlagMove::Stale);
@@ -2734,14 +2690,6 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
-        let off_by_owner = pending_off(&row)?;
-        if !off_by_owner
-            && crate::artifacts::place_rest_in(&mut tx, space, flag)
-                .await?
-                .is_some()
-        {
-            return wait_for_place(tx, space, looked.rollout, now).await;
-        }
         // Nothing is done to a draft by itself. No kind has both, but its files can change.
         let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
         let way = looked.way.filter(|_| !is_draft);
@@ -2796,6 +2744,13 @@ impl Store {
             return Ok(FlagMove::LookAtNumbers);
         }
         let (at, mut said) = next(&schedule, &given);
+        if !pass.live_off(matches!(said, Next::Off(_)))
+            && crate::artifacts::place_rest_in(&mut tx, space, flag)
+                .await?
+                .is_some()
+        {
+            return wait_for_place(tx, space, looked.rollout, now).await;
+        }
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before
         // fetching the log. Taking the setting away does not answer that question.
@@ -2921,7 +2876,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14, waited_for=coalesce(?15,waited_for), seen_look=?16, expects=?17, missing_since=?18, off_by_owner=?19
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14, waited_for=coalesce(?15,waited_for), seen_look=?16, expects=?17, missing_since=?18
             WHERE space=?1 AND id=?2",
         )
         .bind(space)
@@ -2942,7 +2897,6 @@ impl Store {
         .bind(looked.flag)
         .bind(looked.way.map(|way| way.expects(digest)))
         .bind(json(&clocks))
-        .bind(off_by_owner && at.turning_off())
         .execute(&mut *tx)
         .await?;
         let seen = match there.share {
@@ -2998,7 +2952,13 @@ impl Store {
 
     /// Records permission before the program can write. For a kind that asks, this is its last
     /// question. Otherwise it is before launch. Turning off needs only that it still counts.
-    pub async fn may_still_move(&self, space: &str, action: &str, now: i64) -> Result<bool> {
+    pub async fn may_still_move(
+        &self,
+        space: &str,
+        action: &str,
+        pass: FlagPass,
+        now: i64,
+    ) -> Result<bool> {
         self.before_request(async |tx| {
             let found = sqlx::query(&format!(
                 "{COLUMNS} JOIN rollout_moves m ON m.space=r.space AND m.rollout=r.id
@@ -3022,8 +2982,7 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             let digest: String = row.try_get("digest")?;
-            let off_by_owner = to <= 0.0 && pending_off(&row)?;
-            if !off_by_owner && crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
+            if !pass.live_off(to <= 0.0) && crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
                 return Ok(false);
             }
             // A step of the right before is none of this one.
@@ -3155,7 +3114,11 @@ impl Store {
                 close_last(&mut tx, (space, id)).await?;
             }
             RolloutTap::Yes { asks: shown, .. } => {
-                let asked = current_stands(&row)?;
+                let stands: Option<&str> = row.try_get("stands")?;
+                let asked = stands.map(read).transpose()?;
+                let asked =
+                    asked.map(|asked| Ok::<_, Error>((asked, row.try_get("stands_since")?)));
+                let asked = asked.transpose()?;
                 let asked = asked.filter(|asked| asks(asked).as_deref() == Some(shown));
                 let Some((Next::Asks(asked), _)) = asked else {
                     return Ok(Refusal::Outdated.into());
@@ -3222,7 +3185,8 @@ impl Store {
 
 /// Who has it by the last look. If that says nothing, everybody: whoever wants it off wants it off for all.
 fn open_now(row: &SqliteRow) -> Result<f64> {
-    Ok(observed(row)?.0.unwrap_or(100.0))
+    let seen: Option<f64> = row.try_get("seen")?;
+    Ok(seen.unwrap_or(100.0))
 }
 
 async fn place_is_fresh(

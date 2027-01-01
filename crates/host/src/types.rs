@@ -595,10 +595,6 @@ sent! {
         ;
         /// Who had it at the last look. Missing when that is unknown.
         share: String,
-        /// The flag's own place, independent of the deployment it waits for.
-        flag_place: String,
-        /// Present until the owner confirms a move or the flag returns.
-        flag_place_before: String,
     }
 
     struct OpenRequest { task_id: Id, title: String, number: i64, url: String, }
