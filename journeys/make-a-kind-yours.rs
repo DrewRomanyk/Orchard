@@ -1900,3 +1900,43 @@ fn changed_terms_hold_an_inherited_grant_until_another_save() {
     });
     desk.host.stop();
 }
+
+#[test]
+fn changed_terms_hold_inherited_worker_grants_until_another_save() {
+    inherited_grant("worker");
+}
+
+#[test]
+fn changed_terms_hold_inherited_lead_grants_until_another_save() {
+    inherited_grant("lead");
+}
+
+fn inherited_grant(who: &str) {
+    let desk = Desk::open(Orchard::start);
+    desk.write("menu", json!({"ready": true, "agreed": true}));
+    let menu = desk.link("menu");
+    let mine = over(by_bot(json!({"may": who})), json!({}));
+    let allowed = || {
+        let now = desk.look(&menu);
+        now["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["action"] == "finish" && rule["who"] == who && rule["from"] == "everywhere"
+        })
+    };
+    desk.set(&mine);
+    assert!(allowed(), "{who}");
+    let file = desk.place.data().join("kinds/ticket/kind.json");
+    let before = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        before.replace("made-up company", "different company"),
+    )
+    .unwrap();
+    desk.agree();
+    assert!(!allowed(), "{who}");
+    fs::write(&file, before).unwrap();
+    desk.agree();
+    assert!(!allowed(), "{who}");
+    desk.set(&mine);
+    assert!(allowed(), "{who}");
+    desk.host.stop();
+}
