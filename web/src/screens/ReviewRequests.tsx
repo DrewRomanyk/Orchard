@@ -47,8 +47,8 @@ export function ReviewRequests({ of, busy }: { of: ReturnType<typeof useReviewRe
         </Tick>
       ))}
       {!!reviewers.length && <>
-        <div className="flex flex-wrap items-center gap-2">Up to <OneOf label="Maximum starts on this draft" value={String(starts)} options={counts(10)} onChange={(n) => change({ starts: Number(n) })} className="w-auto" /> {starts === 1 ? "start" : "starts"} on this draft</div>
-        {tries > 0 && <Tick checked={reviews.repair === true} onTick={(repair) => change({ repair: repair || undefined })}>Fix small requests within this design using the task’s tries</Tick>}
+        <div className="flex flex-wrap items-center gap-2">Up to <OneOf label="Maximum starts on this draft to read reviews" value={String(starts)} options={counts(10)} onChange={(n) => change({ starts: Number(n) })} className="w-auto" /> {starts === 1 ? "start" : "starts"} to read reviews on this draft</div>
+        {tries > 0 && <Tick checked={reviews.repair === true} onTick={(repair) => change({ repair: repair || undefined })}>Fix small requests within this design · Reopens accepted work and uses the task’s tries</Tick>}
         <Tick checked={answer} onTick={(answer) => change({ answer })}>Post the builder’s answers on the pull request</Tick>
         {(answer || reviews.repair) && <div className="flex flex-wrap items-center gap-2">Up to <OneOf label={reviews.repair ? "Maximum rounds per conversation" : "Maximum answers per conversation"} value={String(rounds)} options={counts(3)} onChange={(n) => change({ rounds: Number(n) })} className="w-auto" /> {reviews.repair ? (rounds === 1 ? "round" : "rounds") : (rounds === 1 ? "answer" : "answers")} per conversation</div>}
       </>}

@@ -422,8 +422,16 @@ async fn current(
                 "did" => Progress::Answered,
                 _ => Progress::Unknown,
             }
-        } else if repaired {
-            Progress::Repaired
+        } else if repaired && launching.is_none() {
+            repair::checked(
+                tx,
+                space,
+                &task,
+                row.try_get("builder")?,
+                row.try_get("built_files")?,
+                row.try_get("seq")?,
+            )
+            .await?
         } else if let Some(said) = row.try_get::<Option<&str>, _>("opinion")? {
             Progress::Read(opinion(said))
         } else if reader.is_none() {
@@ -756,6 +764,7 @@ impl Store {
             return Ok(false);
         }
         let says = match reason {
+            Owner::CheckRepair => "Check the repair before answering.",
             Owner::Wider => "This change goes beyond the design.",
             Owner::Tries => "No tries remain for this repair.",
             Owner::Repair => "The builder recommends a repair.",

@@ -655,6 +655,11 @@ fn even_with_a_reply_allowed_a_read_cannot_reopen_the_work() {
 }
 
 #[test]
+fn accepting_despite_failed_checks_does_not_send_a_repair_reply() {
+    review_permissions(Some(true), Some("failed"));
+}
+
+#[test]
 fn a_merge_with_no_known_outcome_prevents_a_repair() {
     review_permissions(Some(true), Some("merge"));
 }
@@ -761,7 +766,7 @@ finish
     let repair = repeat
         || matches!(
             stop,
-            Some("repair" | "read_only" | "merge" | "unchanged" | "stopped")
+            Some("repair" | "failed" | "read_only" | "merge" | "unchanged" | "stopped")
         );
     if repair {
         // $ids would also pick up the external comment IDs within the two messages.
@@ -805,7 +810,12 @@ finish
         &json!({"shown":reader["shown"]}),
     );
     orchard.allow_spending();
-    let project = orchard.add_project_with(&place, &json!([]));
+    let checks = match stop {
+        Some("failed") => json!([{"name":"Quiet","command":["sh","-c","! grep alarm quiet.txt"]}]),
+        Some("repair") => json!([{"name":"Night","command":["grep","night","quiet.txt"]}]),
+        _ => json!([]),
+    };
+    let project = orchard.add_project_with(&place, &checks);
     orchard.tap(
         &format!("/api/projects/{project}/upstream"),
         &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
@@ -1036,6 +1046,23 @@ finish
         }
         orchard.accept(&task, STEP, true);
         look(&orchard, &change);
+        if stop == Some("failed") {
+            until("the owner gets the failed check", || {
+                place.number("SELECT count(*) FROM review_referrals WHERE reason='Check the repair before answering.'") == Some(1)
+            });
+            assert_eq!(
+                place.number("SELECT count(*) FROM checks WHERE state='fail'"),
+                Some(1)
+            );
+            assert!(service.questions("act").is_empty());
+            return;
+        }
+        if stop == Some("repair") {
+            assert_eq!(
+                place.number("SELECT count(DISTINCT files) FROM checks WHERE state='pass'"),
+                Some(2)
+            );
+        }
         if stop == Some("end") {
             assert_eq!(place.number("SELECT count(*) FROM beforehand_phases p JOIN repair_rechecks r ON r.space=p.space AND r.phase=p.phase WHERE NOT p.retired"),Some(0));
             assert!(service.questions("act").is_empty());

@@ -6,7 +6,7 @@ SELECT a.number AS permission, a.starts_with, h.keep_model IS NOT NULL AS same_m
     coalesce(h.agent,f.account) AS account, iif(h.agent IS NULL,f.signed_in,h.person) AS person,
     iif(h.agent IS NULL,f.asked_model,h.model) AS model, iif(h.agent IS NULL,f.asked_effort,h.effort) AS effort,
     s.id AS sending, s.commit_id, r.id AS result, l.id AS link, d.id AS artifact, d.digest, d.theirs,
-    d.reading, d.data->>'account' AS viewer, n.seq, n.entry, n.by_id, max(n.at) OVER (PARTITION BY a.number,s.id) AS at, d.read_at, r.generation AS built,
+    d.reading, d.data->>'account' AS viewer, n.seq, n.entry, n.by_id, max(n.at) OVER (PARTITION BY a.number,s.id) AS at, d.read_at, r.generation AS built, r.files AS built_files,
     g.binds->>'account' AS posting, g.binds->>'base' AS base, s.branch, g.binds->>'repository' AS repository,
     c.value->>'id' AS thread, c.value->>'$.request.updated' AS updated, c.value->'comments' AS entries,
     q.batch, q.opinion, q.words, q.updated AS was, q.conversation, coalesce(q.action,repaired.action) AS action, x.state AS sent,

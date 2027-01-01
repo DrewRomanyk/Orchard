@@ -27,6 +27,7 @@ pub enum Owner {
     Interrupted,
     UncertainSend,
     Tries,
+    CheckRepair,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +48,7 @@ pub enum Progress {
     Read(Opinion),
     /// Freshly accepted work on the same draft, still answering the same request.
     Repaired,
+    UnconfirmedRepair,
     Sending,
     Unknown,
     Answered,
@@ -107,7 +109,8 @@ pub fn next(now: Standing) -> Next {
         Read(Opinion::Inside) if now.merging => Wait,
         Read(Opinion::Inside) if now.tries_left <= 0 => Ask(Owner::Tries),
         Read(Opinion::Inside) => Repair,
-        Repaired if !now.repair => Quiet,
+        Repaired | UnconfirmedRepair if !now.repair => Quiet,
+        UnconfirmedRepair => Ask(Owner::CheckRepair),
         Repaired if !now.reply => Ask(Owner::NoAnswer),
         Repaired => Reply,
         Read(Opinion::Disagree) if now.disagreed => Ask(Owner::Again),
@@ -253,6 +256,14 @@ mod tests {
                 Quiet,
             ),
             (Standing { wait: true, ..yes }, Wait),
+            (
+                Standing {
+                    progress: UnconfirmedRepair,
+                    reply: true,
+                    ..yes
+                },
+                Ask(Owner::CheckRepair),
+            ),
             (
                 Standing {
                     progress: Repaired,

@@ -70,7 +70,7 @@ function StopReviews({ task, number, reviews }: { task: Task; number: number; re
   const { reviewers, starts, rounds, answer } = reviews;
   return (
     <>
-      <p className="text-sm">Reviews from <Inert text={reviewers.join(", ")} /> · Up to {starts} {starts === 1 ? "start" : "starts"} · {reviews.repair ? `Fixes within this design · Up to ${rounds} ${rounds === 1 ? "round" : "rounds"} per conversation · ${answer ? "Replies" : "No replies"}` : answer ? `Up to ${rounds} ${rounds === 1 ? "answer" : "answers"} per conversation` : "No replies"}</p>
+      <p className="text-sm">Reviews from <Inert text={reviewers.join(", ")} /> · Up to {starts} {starts === 1 ? "start" : "starts"} to read reviews · {reviews.repair ? `Fixes within this design · Up to ${rounds} ${rounds === 1 ? "round" : "rounds"} per conversation · ${answer ? "Replies" : "No replies"}` : answer ? `Up to ${rounds} ${rounds === 1 ? "answer" : "answers"} per conversation` : "No replies"}</p>
       <Act change={change} shown={shown} onAct={(was) => void change.send<Task, EndDrafts>(`${paths.task(task.id)}/end-drafts`, { number: was.number, reviewsOnly: true }, {
         say: reviews.repair ? "Review runs, fixes and replies stopped" : "Review runs and replies stopped", shows: paths.read.task(task.id), focus: "title",
       })}>{reviews.repair ? "Stop review runs, fixes and replies" : "Stop reading reviews"}</Act>

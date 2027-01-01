@@ -138,6 +138,51 @@ pub(crate) async fn recheck(
         .bind(space).bind(number).bind(phase).bind(follows).fetch_optional(tx).await
 }
 
+/// The owner can accept despite a failed check or review. That choice alone
+/// must never tell the reviewer that the repair was verified.
+pub(super) async fn checked(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+    files: &str,
+    seq: i64,
+) -> Result<orchard_core::review_requests::Progress> {
+    use crate::checks::CheckState;
+    use orchard_core::{request_checks::Stands, review_requests::Progress};
+    let checks = crate::checks::required_checks(tx, space, phase, files).await?;
+    let outside = crate::request_checks::of_result(tx, space, task, phase).await?;
+    let reviewed: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (
+            SELECT 1 FROM repair_rechecks c JOIN phases p ON p.space=c.space AND p.id=c.phase
+            WHERE c.space=? AND c.seq=? AND p.review AND NOT EXISTS (
+                SELECT 1 FROM results r WHERE r.space=c.space AND r.phase=c.phase
+                  AND r.generation>c.follows AND r.files=? AND NOT r.superseded
+                  AND r.decision='accepted' AND r.review='clear' AND json_array_length(r.outside)=0))")
+        .bind(space).bind(seq).bind(files).fetch_one(tx).await?;
+    Ok(
+        if !reviewed
+            || outside.doubt().is_some()
+            || checks.iter().any(|(_, state, _)| {
+                !matches!(
+                    state,
+                    CheckState::Pass | CheckState::Waiting | CheckState::Running
+                )
+            })
+        {
+            Progress::UnconfirmedRepair
+        } else if outside == Stands::Waits
+            || checks
+                .iter()
+                .any(|(_, state, _)| *state != CheckState::Pass)
+        {
+            Progress::Evaluating
+        } else {
+            Progress::Repaired
+        },
+    )
+}
+
 pub struct RepairHistory {
     pub accepted_at: String,
     pub owner: bool,

@@ -403,7 +403,7 @@ test("a small repair has its own choice and keeps the earlier acceptance visible
   mock.artifacts.kind(PULL).people = [{ name: "Aster", id: "github.com/102" }];
   await orchard.open("tasks/t-guide?show=design");
   await page.getByRole("checkbox", { name: "From Aster" }).check();
-  await page.getByRole("checkbox", { name: /Fix small requests/ }).check();
+  await page.getByRole("checkbox", { name: /Fix small requests.*Reopens accepted work and uses the task’s tries/ }).check();
   await expect(page.getByRole("checkbox", { name: /Post the builder/ })).not.toBeChecked();
   await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
   await expect.poll(() => body(orchard)).toMatchObject({
@@ -427,5 +427,6 @@ test("a small repair has its own choice and keeps the earlier acceptance visible
   await panel.getByRole("button", { name: "Stop review runs, fixes and replies" }).click();
   await expect(page.getByText("Review runs, fixes and replies stopped")).toBeVisible();
   expect(mock.task("t-guide").drafts?.reviews).toBeUndefined();
+  await orchard.open("tasks/t-guide");
   await expect(repair).toContainText("You accepted");
 });
