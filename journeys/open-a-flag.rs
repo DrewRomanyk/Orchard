@@ -1857,8 +1857,7 @@ fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
     host.stop();
 }
 
-fn menu_changes(shop: &Shop) -> String {
-    let mut design = shop.design();
+fn menu_changes(mut design: String) -> String {
     for (name, below) in [("data", "nothing"), ("page", "data"), ("help", "nothing")] {
         design.push_str(&format!(
             "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
@@ -1873,7 +1872,7 @@ fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
     let host = shop.host();
     let task = shop.task(&host);
     shop.link_all(&host, &task);
-    let design = menu_changes(&shop);
+    let design = menu_changes(shop.design());
     let to = format!("/api/tasks/{task}/approve");
     for (after, needs) in [(1, "this change"), (2, "unknown"), (3, "page")] {
         let text = design.replace("needs: this change", &format!("needs: {needs}"));
@@ -1957,7 +1956,7 @@ fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
     let brief = host.tap(&path, &body);
     assert!(brief["rolloutPlans"].is_null());
     assert_eq!(brief["rollouts"], json!([]));
-    let design = menu_changes(&shop).replace("needs: this change", "needs: page");
+    let design = menu_changes(shop.design()).replace("needs: this change", "needs: page");
     host.tap(
         &format!("/api/tasks/{id}/design"),
         &json!({"after":1,"text":design,"isDesign":true,"accepted":1}),
