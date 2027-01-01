@@ -1314,6 +1314,16 @@ async fn an_open_pull_request_is_a_wait_for_a_merge_without_a_warning() -> Resul
             );
             assert_eq!(menu.view().await?.unread_place, None);
             assert!(menu.desk.plan(&menu.task).await?.done.is_none());
+            menu.second_runs = None;
+            menu.look_at_place().await?;
+            let (warning, _) = menu.view().await?.unread_place.unwrap();
+            assert!(
+                warning.contains(
+                    "waits because help is not merged, nobody can tell whether page runs there."
+                ),
+                "{warning}"
+            );
+            menu.second_runs = Some(Contains::Yes);
         } else {
             starts_as_shown(&mut menu, Contains::CannotTell).await?;
         }

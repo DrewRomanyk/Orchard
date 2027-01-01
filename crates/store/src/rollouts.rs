@@ -1874,7 +1874,7 @@ async fn unread_place(
             } => {
                 return Ok(Some((format!("Orchard waits because {why}"), None)));
             }
-            Live::CannotTell(why) => format!("In “{title}”, {why}"),
+            Live::CannotTell(why) => format!("The rollout for “{title}” waits because {why}"),
             Live::Yes | Live::Not(_) | Live::NotMerged | Live::OwnerSays(_) => return Ok(None),
         }
     };
