@@ -841,7 +841,7 @@ fn state(one: &RolloutView) -> RolloutState {
     }
     let said = one.stands.as_ref().map(|(said, _)| said);
     match said {
-        _ if one.at.off && one.at.share > 0.0 => RolloutState::Off,
+        _ if one.at.turning_off() => RolloutState::Off,
         Some(Next::Asks(_)) => RolloutState::Asks,
         _ if one.at.share <= 0.0 => RolloutState::Waits,
         Some(

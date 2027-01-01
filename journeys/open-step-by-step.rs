@@ -5293,3 +5293,90 @@ async fn a_spent_off_tap_cannot_turn_off_a_reopened_flag_elsewhere() -> Result<(
     }
     Ok(())
 }
+
+async fn reopened_elsewhere(share: f64, legacy: bool) -> Result<(Menu, String, String)> {
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.place = Some("A".into());
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    if legacy {
+        sqlx::query("UPDATE rollouts SET off_by_owner=1")
+            .execute(&menu.desk.raw)
+            .await?;
+    }
+    let asks = menu.asked().await?;
+    let shown = menu.view().await?.shown;
+    menu.outside.place = Some("B".into());
+    menu.by_hand(share);
+    menu.now += DAY;
+    let turn = menu.view().await?.turn;
+    assert_eq!(menu.decide(turn, AtPlace::NotYet).await?, FlagMove::Stands);
+    assert!(menu.view().await?.place_rest.is_some());
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok((menu, asks, shown))
+}
+
+async fn no_restart(menu: &Menu, asks: &str, shown: &str, share: f64) -> Result<()> {
+    let view = menu.view().await?;
+    assert_eq!(view.seen, Some(share));
+    assert_ne!(view.shown, shown);
+    assert!(view.stands.is_none(), "{:?}", view.stands);
+    assert!(view.may_be_open);
+    let no = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(menu.taps(RolloutTap::Yes { asks, shown }).await?, no);
+    assert_eq!(menu.yes(asks).await?, no);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_current_share_still_counts_after_return_or_confirmation() -> Result<()> {
+    for legacy in [false, true] {
+        for returns in [false, true] {
+            let (mut menu, asks, shown) = reopened_elsewhere(20.0, legacy).await?;
+            no_restart(&menu, &asks, &shown, 20.0).await?;
+            if returns {
+                menu.outside.place = Some("A".into());
+                menu.look_at_flag().await?;
+            } else {
+                done(
+                    menu.desk
+                        .store
+                        .confirm_place(tap(), &menu.flag, "B")
+                        .await?,
+                );
+            }
+            assert!(menu.view().await?.place_rest.is_none());
+            no_restart(&menu, &asks, &shown, 20.0).await?;
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::MovedByHand(20.0)));
+            menu.by_hand(0.0);
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+            assert_eq!(menu.wrote, [10.0, 0.0]);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_small_positive_share_is_not_off() -> Result<()> {
+    let small = 0.0000005;
+    for legacy in [false, true] {
+        let (menu, asks, _) = reopened_elsewhere(0.0, legacy).await?;
+        assert!(!menu.view().await?.may_be_open);
+        assert_eq!(menu.asked().await?, asks);
+        let (menu, asks, shown) = reopened_elsewhere(small, legacy).await?;
+        no_restart(&menu, &asks, &shown, small).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_direct_off_tap_closes_even_a_small_positive_share() -> Result<()> {
+    for legacy in [false, true] {
+        let (mut menu, _, _) = reopened_elsewhere(0.0000005, legacy).await?;
+        done(menu.taps(RolloutTap::Off).await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 0.0, 0.0]);
+        assert_eq!(menu.view().await?.seen, Some(0.0));
+    }
+    Ok(())
+}

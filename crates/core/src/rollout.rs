@@ -305,7 +305,7 @@ impl Schedule {
 
     /// Even a good reading cannot replace a tap for an unwatched step after the first.
     pub fn needs_tap(&self, share: f64, kept: bool) -> bool {
-        kept || (share > SAME && self.watch.is_empty())
+        kept || (share > 0.0 && self.watch.is_empty())
     }
 
     /// The first step that is more than this.
@@ -522,9 +522,9 @@ fn number(text: &str) -> Option<f64> {
 
 const SAME: f64 = 1e-6;
 
-/// Whether two shares are the same. A source can round one a little.
+/// A source can round a share a little. Only zero means nobody has it.
 pub fn is(one: f64, other: f64) -> bool {
-    (one - other).abs() <= SAME
+    one == other || (one > 0.0 && other > 0.0 && (one - other).abs() <= SAME)
 }
 
 pub fn percent(share: f64) -> String {
@@ -565,6 +565,11 @@ pub struct At {
 }
 
 impl At {
+    /// An Off request is spent once a reading shows that nobody has the flag.
+    pub fn turning_off(self) -> bool {
+        self.off && self.share > 0.0
+    }
+
     /// Before the first look, for a flag that has this share.
     pub fn given(share: f64, now: i64) -> Self {
         Self {
@@ -802,7 +807,7 @@ pub fn open_at_most(share: Option<f64>, at: &At, tried: Option<&Tried>) -> f64 {
 
 /// Whether the numbers say something about the flag.
 pub fn may_be_open(share: Option<f64>, at: &At, tried: Option<&Tried>) -> bool {
-    open_at_most(share, at, tried) > SAME
+    open_at_most(share, at, tried) > 0.0
 }
 
 /// Whether a number has been unavailable longer than its allowance.
@@ -847,14 +852,14 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     }
     let most = open_at_most(given.share, &at, tried.as_ref());
     // It stays wrong until it was seen off, also if somebody opened it by hand after that.
-    let turns_off = at.off && at.share > SAME;
+    let turns_off = at.turning_off();
     let crossed = crossed(schedule, given.numbers);
-    if crossed.is_some() && most > SAME && !turns_off {
+    if crossed.is_some() && most > 0.0 && !turns_off {
         at.off = true;
         at.share = at.share.max(most);
         return (at, turn_off(given, crossed));
     }
-    if turns_off && given.share.is_none_or(|share| share > SAME) {
+    if turns_off && given.share.is_none_or(|share| share > 0.0) {
         return (at, turn_off(given, crossed));
     }
     let Some(share) = given.share else {
@@ -867,7 +872,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
             _ => (at, Next::Stands(Why::FlagUnknown)),
         };
     };
-    if share <= SAME && (at.off || at.share <= SAME) {
+    if share <= 0.0 && (at.off || at.share <= 0.0) {
         // Nobody has it, so what was measured until now says nothing about it.
         at = At {
             share: 0.0,
@@ -876,7 +881,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
             ..at
         };
     }
-    if at.off && share <= SAME {
+    if at.off && share <= 0.0 {
         let first = schedule.steps.first().map_or(0.0, |step| step.share);
         return (at, Next::Asks(Ask::Again(first)));
     }
@@ -908,7 +913,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     // What stands still has no time that counts. A crossed limit was looked at above.
     let ask = match () {
         () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
-        () if !given.as_agreed && share > SAME => Some(Next::Asks(Ask::ChangedByHand)),
+        () if !given.as_agreed && share > 0.0 => Some(Next::Asks(Ask::ChangedByHand)),
         () => (given.hold.filter(|_| !asks_first)).map(|hold| Next::Stands(Why::Hold(hold))),
     };
     let ask = ask.or_else(|| match given.live {
@@ -926,7 +931,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     if let Some(ask) = ask {
         return (begins_again(at), ask);
     }
-    if at.share <= SAME {
+    if at.share <= 0.0 {
         return after_checks(schedule, given, at);
     }
     if went_back {
@@ -1083,7 +1088,7 @@ fn after_checks(schedule: &Schedule, given: &Now<'_>, at: At) -> (At, Next) {
         true => (at, Next::Asks(Ask::NextStep(share))),
         false => (at, Next::Up(share)),
     };
-    if at.share <= SAME {
+    if at.share <= 0.0 {
         let first = schedule.steps.first().map_or(0.0, |step| step.share);
         return up(at, first);
     }
@@ -1221,7 +1226,7 @@ fn turn_off(given: &Now<'_>, crossed: Option<Crossed>) -> Next {
         Off::Changed => return Next::Asks(Ask::MayTurnOff(crossed)),
         Off::Impossible => return Next::Asks(Ask::CannotTurnOff(crossed)),
     }
-    let waits = given.tried.filter(|tried| tried.to <= SAME);
+    let waits = given.tried.filter(|tried| tried.to <= 0.0);
     let at = waits.as_ref().map_or(given.now, tries_at);
     // A pause that is longer than any of ours is from a clock that went back.
     match at > given.now && at - given.now <= LONGEST_PAUSE {

@@ -482,23 +482,14 @@ fn flag_rest(row: &SqliteRow) -> Result<Option<&'static str>> {
     }))
 }
 
-// The schedule stands still while the place is unknown. Its last step can
-// no longer tell the owner who has the flag, or which question still applies.
-fn share_for_owner(row: &SqliteRow) -> Result<Option<f64>> {
-    if flag_rest(row)?.is_some() {
-        return Ok(observed(row)?.0);
-    }
-    row.try_get("seen")
-}
-
+// Confirmation or a return can wake the schedule before its next turn. A
+// question about the share still needs to match the latest reading.
 fn current_stands(row: &SqliteRow) -> Result<Option<(Next, i64)>> {
     let Some(text) = row.try_get::<Option<&str>, _>("stands")? else {
         return Ok(None);
     };
     let said = read(text)?;
-    if flag_rest(row)?.is_some()
-        && let Next::Asks(ask) = &said
-    {
+    if let Next::Asks(ask) = &said {
         let expected = match ask {
             Ask::Again(_) => Some(0.0),
             Ask::MovedByHand(share) => Some(*share),
@@ -522,7 +513,7 @@ fn current_stands(row: &SqliteRow) -> Result<Option<(Next, i64)>> {
 fn on_screen(row: &SqliteRow) -> Result<String> {
     let (paused, moved): (Option<i64>, Option<i64>) =
         (row.try_get("paused")?, row.try_get("moved")?);
-    let (seen, is_off): (Option<f64>, bool) = (share_for_owner(row)?, row.try_get("is_off")?);
+    let (seen, is_off): (Option<f64>, bool) = (observed(row)?.0, row.try_get("is_off")?);
     Ok(json(&(paused, moved, seen, is_off)))
 }
 
@@ -2266,7 +2257,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         at,
         seen,
         may_be_open: row.try_get("may_be_open")?
-            || place_rest.is_some() && seen.is_none_or(|share| share > 0.0),
+            || seen.map_or(place_rest.is_some(), |share| share > 0.0),
         unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
         shown: on_screen(row)?,
@@ -2288,7 +2279,7 @@ struct There {
 // completed tap never authorizes an automatic response to a later reopening.
 fn pending_off(row: &SqliteRow) -> Result<bool> {
     let at = at_of(row)?;
-    Ok(at.off && !is(at.share, 0.0) && row.try_get("off_by_owner")?)
+    Ok(at.turning_off() && row.try_get("off_by_owner")?)
 }
 
 fn may_turn_off(row: &SqliteRow, digest: &str) -> Result<Off> {
@@ -2927,7 +2918,7 @@ impl Store {
         .bind(looked.flag)
         .bind(looked.way.map(|way| way.expects(digest)))
         .bind(json(&clocks))
-        .bind(off_by_owner && at.off && !is(at.share, 0.0))
+        .bind(off_by_owner && at.turning_off())
         .execute(&mut *tx)
         .await?;
         let seen = match there.share {
@@ -3136,9 +3127,7 @@ impl Store {
                 // Somebody else can have opened it, and then it is not what Orchard gave.
                 let last = last_move(&mut tx, space, id).await?;
                 let most = open_at_most(None, &at, last.as_ref().map(|(_, tried)| tried));
-                at.share = most
-                    .max(open_now(&row)?)
-                    .max(observed(&row)?.0.unwrap_or_default());
+                at.share = most.max(open_now(&row)?);
                 close_last(&mut tx, (space, id)).await?;
             }
             RolloutTap::Yes { asks: shown, .. } => {
@@ -3209,7 +3198,7 @@ impl Store {
 
 /// Who has it by the last look. If that says nothing, everybody: whoever wants it off wants it off for all.
 fn open_now(row: &SqliteRow) -> Result<f64> {
-    Ok(share_for_owner(row)?.unwrap_or(100.0))
+    Ok(observed(row)?.0.unwrap_or(100.0))
 }
 
 async fn place_is_fresh(
