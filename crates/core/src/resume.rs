@@ -90,6 +90,17 @@ mod tests {
     use crate::rollout::{Crossed, Hold, WaitFor, Why};
 
     #[test]
+    fn a_temporary_wait_does_not_hide_the_need_for_an_owner() {
+        use crate::artifact::Reason;
+        let mut decision = Decision::default();
+        decision.add(true, Reason::Unlisted);
+        decision.add(true, Reason::OtherCard);
+        assert_eq!(Forecast::rule(&decision), When(Reason::Unlisted.ends_when()));
+        decision.add(true, Reason::Held);
+        assert_eq!(Forecast::rule(&decision), NotAutomatic);
+    }
+
+    #[test]
     fn every_wait_that_can_clear_without_the_owner_has_a_row() {
         let here = InProject::default();
         let step = Limit::Step {

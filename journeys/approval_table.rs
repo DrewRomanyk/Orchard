@@ -1069,7 +1069,7 @@ fn stored_rule(case: &str) {
             .map(|a| format!("{} {}", a["action"], a["state"]))
             .collect::<Vec<_>>()
     };
-    if resume {
+    if resume || case == "merged" {
         pause(&host, &project);
     }
     let page = returned::back(&host, &task, TWO_CHANGES);
@@ -1130,6 +1130,11 @@ fn stored_rule(case: &str) {
         } else {
             assert_eq!(row["task"], "Can't tell", "{case}: {row}");
         }
+    }
+    if case == "merged" {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(plan["actions"].is_null(), "{plan}");
+        go_on(&host, &project);
     }
     if resume {
         let plan = host.get(&format!("/api/projects/{project}/pause"));
