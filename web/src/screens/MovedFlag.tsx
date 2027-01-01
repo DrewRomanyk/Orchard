@@ -82,7 +82,7 @@ export const isOver = ({ state }: Rollout) => state === "replaced" || state === 
 const isUnwatched = ({ state, can }: Rollout) => state === "over" && can.includes("leave");
 
 /** Whether a card is about something that is wrong, or that somebody has to look at. */
-const isWrong = ({ state, end }: Rollout) => state === "off" || state === "stands" || end?.wrong === true;
+const isWrong = ({ state, end, placeWarning }: Rollout) => state === "off" || state === "stands" || end?.wrong === true || placeWarning !== undefined;
 
 /**
  * One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. Among several,
@@ -110,12 +110,13 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
     </button>
   );
   if (!unfolded) {
+    const summary = of.placeWarning ?? (end && state === "done" ? end.now : now);
     return (
       <section aria-labelledby={heading} className="flex min-h-11 flex-wrap items-center gap-x-2.5 rounded-lg border border-border px-4 py-1">
         {fold}
         <h3 id={heading} tabIndex={-1} className="max-w-1/2 min-w-0 truncate font-semibold outline-none"><Inert text={title} /></h3>
         <SmallBar of={of} />
-        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={end && state === "done" ? end.now : now} /></Sign> : <Inert text={end && state === "done" ? end.now : now} />}</p>
+        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={summary} /></Sign> : <Inert text={summary} />}</p>
       </section>
     );
   }
@@ -133,6 +134,11 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} end={end} />}
       {end && state === "done" ? <EndOf task={task} taskId={task.id} of={of} end={end} heading={heading} chosen={chosen} open={open} to={to} /> : <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>}
+      {of.placeWarning && (
+        <p role="status" className="note">
+          <Inert text={of.placeWarning} />{of.placeReadAt && <> Last read <When at={of.placeReadAt} />.</>}
+        </p>
+      )}
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (

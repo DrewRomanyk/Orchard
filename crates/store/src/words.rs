@@ -179,10 +179,12 @@ pub(crate) async fn cannot_read(
     space: &str,
     source: Source<'_>,
     (project, task): (&str, Option<&str>),
+    point: Option<Point>,
 ) -> Result<()> {
     let (source, name) = named(source);
     sqlx::query(
         "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
+        AND (?6 IS NULL OR point=?6)
         AND source<>'owner' AND task IN (SELECT id FROM tasks
             WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
     )
@@ -191,6 +193,7 @@ pub(crate) async fn cannot_read(
     .bind(name)
     .bind(project)
     .bind(task)
+    .bind(point.map(point_name))
     .execute(tx)
     .await?;
     Ok(())
