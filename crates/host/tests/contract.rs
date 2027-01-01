@@ -873,6 +873,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let updated = kinds().attached.remove(0);
     let new_one = ArtifactSummary {
         review_files: Some(s("files")),
+        review_counts: Some([(s("failed"), 1), (s("passed"), 12)].into()),
         icon: None,
         link: None,
         place: None,

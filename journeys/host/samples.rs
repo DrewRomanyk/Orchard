@@ -3489,6 +3489,7 @@ pub fn found_artifact() -> FoundArtifact {
 pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         review_files: None,
+        review_counts: None,
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
         theirs: s("/home/kim/shop/new-menu.switch.json"),

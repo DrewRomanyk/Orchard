@@ -486,6 +486,8 @@ sent! {
         ;
         /// The allowed files whose declaration gives this reading its meaning.
         review_files: String,
+        /// Outcomes shown in the review and its task card. An absent count proves nothing.
+        review_counts: BTreeMap<String, i64>,
         icon: String,
         link: String,
         /// Where it is, as its kind says it.
