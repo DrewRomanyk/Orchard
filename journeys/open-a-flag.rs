@@ -1856,3 +1856,66 @@ fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
     }
     host.stop();
 }
+
+#[test]
+fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    let mut design = shop.design();
+    for (name, below) in [("data", "nothing"), ("page", "data"), ("help", "nothing")] {
+        design.push_str(&format!(
+            "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
+        ));
+    }
+    let to = format!("/api/tasks/{task}/approve");
+    for (after, needs) in [(1, "this change"), (2, "unknown"), (3, "page")] {
+        let text = design.replace("needs: this change", &format!("needs: {needs}"));
+        host.tap(
+            &format!("/api/tasks/{task}/design"),
+            &json!({"after": after, "text": text}),
+        );
+        let shown = host.task(&task);
+        let mut body = approval(&shown);
+        body["changes"] = read_changes(&shown);
+        if needs != "page" {
+            let why = &shown["rolloutPlans"]["wrong"];
+            assert!(
+                why.as_str()
+                    .is_some_and(|why| why.contains("data, page, help")),
+                "{why}"
+            );
+            let (_, refusal) = host.refused(&to, &body);
+            assert!(
+                refusal.to_string().contains("data, page, help"),
+                "{refusal}"
+            );
+            continue;
+        }
+        body["rollouts"] = read_plans(&shown);
+        let says = body["rollouts"][0]["says"].as_str().unwrap();
+        assert!(
+            says.contains("data, page") && !says.contains("help"),
+            "{says}"
+        );
+        let mut stale = body.clone();
+        stale["rollouts"][0]["says"] = says.replace("data, page", "page").into();
+        assert_eq!(host.refused(&to, &stale).0, 409);
+        host.tap(&to, &body);
+        let now = until_seen(&host, &task, |one| {
+            one["now"]
+                .as_str()
+                .is_some_and(|s| s.contains("data is not merged"))
+        });
+        let waiting = &now["now"];
+        assert!(
+            waiting
+                .as_str()
+                .is_some_and(|why| why.contains("data is not merged")
+                    && why.contains("page is not merged")
+                    && !why.contains("help")),
+            "{now}"
+        );
+    }
+}

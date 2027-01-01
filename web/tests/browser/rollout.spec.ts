@@ -386,3 +386,21 @@ test("turning off from the question announces when this flag is still on", async
   await expect(flag(page)).toContainText(answer);
   expect(moves).toMatchObject([{ does: "off" }]);
 });
+
+test("the approval names the changes of this flag and the card says which ones still wait", async ({ page, orchard }) => {
+  const draft = orchard.mock.task("t-guide");
+  orchard.mock.plans(draft);
+  const plan = draft.rolloutPlans!.plans[0]!;
+  plan.says += " It needs these changes: alarms-in-the-data, alarms-on-the-page.";
+  const task = orchard.mock.task("t-index");
+  orchard.mock.rolls(task);
+  const waiting = "It waits because alarms-in-the-data is not running there, nobody can tell whether alarms-on-the-page runs there.";
+  task.rollouts[0]!.now = waiting;
+  await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("group", { name: "Rollout of who-pays" })).toContainText(plan.says);
+  await (await startLater(page)).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: plan.says }] });
+  await orchard.open("tasks/t-index");
+  await expect(flag(page).getByText(waiting, { exact: true })).toBeVisible();
+  await audit(page);
+});

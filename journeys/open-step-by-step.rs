@@ -221,6 +221,18 @@ impl Menu {
             before,
             ..self.may_move(schedule)
         }];
+        let changes = self
+            .desk
+            .store
+            .changes_named("home", &self.task, revision)
+            .await?
+            .unwrap();
+        let named: Vec<_> = changes
+            .changes
+            .iter()
+            .map(|one| one.name.clone())
+            .zip(changes.lines)
+            .collect();
         let shown = Approve {
             revision,
             newest,
@@ -236,7 +248,10 @@ impl Menu {
             drafts: None,
             optional: &[],
             rollouts: if moves { &rights } else { &[] },
-            changes: ChangesShown::default(),
+            changes: ChangesShown {
+                named: &named,
+                ..ChangesShown::default()
+            },
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
         Ok(match approved {
@@ -250,7 +265,7 @@ impl Menu {
         MayMove {
             schedule,
             flag: &self.flag,
-            place: Some(&self.place),
+            place: (!schedule.contains("runs in: ask me")).then_some(&self.place),
             numbers: std::slice::from_ref(&self.errors),
             logs: self.logs.as_ref().map(with_logs::Reading::chosen),
             says: SAYS,
@@ -1176,6 +1191,107 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         menu.tick().await?,
         Next::Stands(Why::Watching { .. })
     ));
+    Ok(())
+}
+
+/// The first two changes have the same title. Only their names and approved lines distinguish them.
+async fn three_changes(needs: &str) -> Result<Menu> {
+    three_changes_at(needs, "production").await
+}
+
+async fn three_changes_at(needs: &str, place: &str) -> Result<Menu> {
+    let mut text = design(
+        &block(STEPS)
+            .replace("this change", needs)
+            .replace("production", place),
+    );
+    for (name, below) in [("data", "nothing"), ("page", "data"), ("help", "nothing")] {
+        text.push_str(&format!(
+            "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
+        ));
+    }
+    let mut menu = Menu::designed(&text).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let mut results = vec![];
+    for line in 0..2 {
+        let mut result = String::new();
+        for phase in 0..PHASES.len() {
+            result = menu
+                .desk
+                .accept(&menu.task, line * PHASES.len() + phase)
+                .await?;
+        }
+        menu.desk
+            .store
+            .report(repository(&menu.task, &result, true))
+            .await?;
+        results.push(result);
+    }
+    menu.merge_of_change(1, &results[0], "c1").await?;
+    menu.merge_of_change(2, &results[1], "c2").await?;
+    menu.runs = Contains::Yes;
+    menu.second_runs = Some(Contains::Yes);
+    menu.look_at_place().await?;
+    Ok(menu)
+}
+
+#[tokio::test]
+async fn only_the_changes_of_the_flag_let_it_open_but_all_let_it_end() -> Result<()> {
+    let mut menu = three_changes("page").await?;
+    assert!(!menu.desk.store.is_merged("home", &menu.task).await?);
+    let moved = menu.begins().await?;
+    let FlagMove::Now { id, .. } = &moved else {
+        unreachable!()
+    };
+    for answer in [Contains::No, Contains::CannotTell] {
+        for (first, second) in [(answer, Contains::Yes), (Contains::Yes, answer)] {
+            (menu.runs, menu.second_runs) = (first, Some(second));
+            menu.look_at_place().await?;
+            menu.look_at_flag().await?;
+            assert!(!menu.desk.store.may_still_move("home", id, menu.now).await?);
+            (menu.runs, menu.second_runs) = (Contains::Yes, Some(Contains::Yes));
+            menu.look_at_place().await?;
+            menu.look_at_flag().await?;
+            assert!(menu.desk.store.may_still_move("home", id, menu.now).await?);
+        }
+    }
+    menu.write(&moved);
+    menu.ends(&moved, ActionState::Did).await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.later(DAY).await?, watching(0, 2 * DAY));
+    menu.later(2 * DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+    let wait = menu.later(DAY).await?;
+    assert!(
+        matches!(&wait, Next::Stands(Why::NotLive(why)) if why.contains("help")),
+        "{wait:?}"
+    );
+    assert!(menu.view().await?.ended.is_none());
+    assert!(menu.desk.store.open_flag_ends("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_missing_change_is_named_and_none_can_hold_off() -> Result<()> {
+    let mut menu = three_changes("data, page").await?;
+    menu.runs = Contains::No;
+    menu.second_runs = Some(Contains::CannotTell);
+    menu.look_at_place().await?;
+    let wait = menu.tick().await?;
+    assert!(
+        matches!(&wait, Next::Stands(Why::CannotTellLive(why)) if why.contains("data") && why.contains("page")),
+        "{wait:?}"
+    );
+    assert!(menu.wrote.is_empty());
+    menu.runs = Contains::Yes;
+    menu.second_runs = Some(Contains::Yes);
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.runs = Contains::CannotTell;
+    menu.look_at_place().await?;
+    menu.worst = 0.3;
+    menu.later(HOUR).await?;
+    assert_eq!(menu.wrote, [10.0, 0.0]);
     Ok(())
 }
 
@@ -3710,5 +3826,78 @@ async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()
         FlagMove::Stands
     );
     assert_eq!(menu.started().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrading_a_schedule_that_said_this_change_still_waits_for_every_line() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    menu.desk.another_change(&menu.task).await?;
+    sqlx::raw_sql("ALTER TABLE rollouts DROP COLUMN required_lines; PRAGMA user_version=102;")
+        .execute(&menu.desk.raw)
+        .await?;
+    menu.desk.restart().await?;
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    menu.merge_of_change(2, "r2", "c2").await?;
+    menu.second_runs = Some(Contains::No);
+    menu.look_at_place().await?;
+    assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+    assert!(menu.wrote.is_empty());
+    menu.second_runs = Some(Contains::Yes);
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owners_no_to_a_required_merge_stops_an_increase_already_chosen() -> Result<()> {
+    let menu = three_changes("page").await?;
+    let FlagMove::Now { id, .. } = menu.begins().await? else {
+        unreachable!()
+    };
+    let data = menu.desk.phases(&menu.task).await?[PHASES.len() - 1]
+        .3
+        .clone()
+        .unwrap();
+    let plan = menu.desk.plan(&menu.task).await?;
+    let says = orchard_store::Says {
+        result: Some(&data),
+        flag: plan.flag.as_deref(),
+        newest: plan.words.iter().map(|word| word.at).max().unwrap_or(0),
+        point: Point::Merged,
+        reached: false,
+        note: "",
+    };
+    done(menu.desk.store.say(tap(), &menu.task, says).await?.unwrap());
+    menu.look_at_place().await?;
+    menu.look_at_flag().await?;
+    assert!(
+        !menu
+            .desk
+            .store
+            .may_still_move("home", &id, menu.now)
+            .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_confirmation_of_named_changes_is_for_the_merges_on_screen() -> Result<()> {
+    let mut menu = three_changes_at("page", "ask me").await?;
+    let Next::Asks(Ask::IsLive(proof)) = menu.tick().await? else {
+        panic!("the owner must say where they run")
+    };
+    assert_eq!(RolloutView::asked_changes(&proof), ["data", "page"]);
+    let old = menu.asked().await?;
+    let data = menu.desk.phases(&menu.task).await?[PHASES.len() - 1]
+        .3
+        .clone()
+        .unwrap();
+    menu.merge_of_change(1, &data, "changed").await?;
+    assert!(matches!(menu.tick().await?, Next::Asks(Ask::IsLive(_))));
+    assert_eq!(menu.yes(&old).await?, Tapped::Refused(Refusal::Outdated));
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
     Ok(())
 }

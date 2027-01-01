@@ -2026,6 +2026,27 @@ fn going_back_restores_the_rollouts_from_before_missing_numbers() {
 }
 
 #[test]
+fn going_back_restores_the_rollouts_from_before_a_flag_named_its_changes() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    place.rows("ALTER TABLE rollouts DROP COLUMN required_lines");
+    let columns = || place.rows("SELECT name FROM pragma_table_info('rollouts') ORDER BY name");
+    let old = columns();
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert!(columns().iter().any(|name| name == "required_lines"));
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(columns(), old);
+}
+
+#[test]
 fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let place = Place::new();
     let orchard = Orchard::start(&place);
