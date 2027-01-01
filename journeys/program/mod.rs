@@ -1437,6 +1437,23 @@ pub fn approval(task: &Value) -> Value {
     body
 }
 
+pub fn approval_preview(host: &Orchard, task: &str, body: &Value) -> Value {
+    let rollouts: Vec<_> = body["rollouts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|one| &one["reader"])
+        .collect();
+    let choices = json!({"revision":body["revision"], "access":body.get("access").cloned().unwrap_or(json!([])),
+        "optional":body.get("optional").cloned().unwrap_or(json!([])), "rollouts":rollouts});
+    let query: String = choices
+        .to_string()
+        .bytes()
+        .map(|b| format!("%{b:02x}"))
+        .collect();
+    host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"))
+}
+
 /// The same by an owner who wants no review of the design, while none is complete.
 pub fn without_review(task: &Value) -> Value {
     assert!(task["designing"]["needsReview"].is_string(), "{task:#}");

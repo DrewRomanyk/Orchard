@@ -3766,7 +3766,7 @@ fn a_busy_writer_holds_only_the_approval_preview() {
         assert_eq!(now["changes"][1]["out"], true);
         assert!(now["changes"][1].get("afterApproval").is_none());
         let started = Instant::now();
-        let plan = returned::preview(&host, &task, &yes);
+        let plan = approval_preview(&host, &task, &yes);
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(plan.get("effects").is_none(), "{plan}");
         assert_eq!(plan["busy"], true);
