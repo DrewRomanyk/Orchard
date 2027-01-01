@@ -131,6 +131,7 @@ pub enum Kept {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArtifactView {
+    pub source_at: Option<i64>,
     pub details: Option<String>,
     pub id: String,
     pub kind: String,
@@ -1081,6 +1082,7 @@ async fn views(
             false => all,
         });
         Ok(ArtifactView {
+            source_at: row.try_get("source_at")?,
             contains,
             links: links.remove(&id).unwrap_or_default(),
             id,
