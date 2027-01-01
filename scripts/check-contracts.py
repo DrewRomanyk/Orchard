@@ -298,6 +298,22 @@ class ContractTests(unittest.TestCase):
         for bad in [{"mayI": False}, {"mayI": True, "done": True}]:
             self.assertFalse(answer.is_valid(bad))
 
+    def test_discovery(self):
+        fixture = validator("artifact", "discovery/discover.schema.json")
+        question = validator("artifact", "question.schema.json")
+        answer = validator("artifact", "answer.schema.json")
+        for path in (CONTRACTS / "artifact/discovery").glob("*.json"):
+            if path.name.endswith(".schema.json"):
+                continue
+            with self.subTest(path=path.name):
+                case = json.loads(path.read_text())
+                fixture.validate(case)
+                question.validate(case["ask"])
+                answer.validate(case["answer"])
+                answer.validate(case["end"])
+                for change in ({"pages": 0}, {"pages": 11}, {"partial": True}):
+                    self.assertFalse(answer.is_valid({**case["answer"], **change}))
+
     def test_review_recordings(self):
         manifest = validator("artifact", "kind.schema.json")
         question = validator("artifact", "question.schema.json")

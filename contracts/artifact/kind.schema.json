@@ -15,6 +15,25 @@
     "reaches"
   ],
   "properties": {
+    "discover": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/name"
+        },
+        "mode": {
+          "enum": [
+            "now",
+            "since"
+          ]
+        }
+      },
+      "required": [
+        "selector",
+        "mode"
+      ]
+    },
     "supports": {
       "type": "object",
       "additionalProperties": false,

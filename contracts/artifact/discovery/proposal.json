@@ -1,0 +1,29 @@
+{
+  "discover": {
+    "mode": "now",
+    "selector": "proposal_filter"
+  },
+  "ask": {
+    "format": 1,
+    "question": "discover",
+    "mode": "now",
+    "account": "reader7",
+    "scope": "flags.example/env4",
+    "selector": "pending"
+  },
+  "answer": {
+    "account": "reader7",
+    "scope": "flags.example/env4",
+    "selection": "proposal_filter-definition-1",
+    "pages": 1,
+    "matches": [
+      {
+        "id": "flags.example/P31",
+        "title": "Rename two flags"
+      }
+    ]
+  },
+  "end": {
+    "done": true
+  }
+}

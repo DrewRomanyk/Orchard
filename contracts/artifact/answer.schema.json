@@ -568,9 +568,159 @@
     } } },
     { "type": "object", "additionalProperties": false, "required": ["accountChanged"], "properties": { "accountChanged": { "type": "string" } } },
     { "type": "object", "additionalProperties": false, "required": ["prepareMerge"], "properties": { "prepareMerge": { "const": true } } },
-    { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } }
+    { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "matches": {
+          "type": "array",
+          "maxItems": 1000,
+          "minItems": 0,
+          "items": {
+            "$ref": "#/$defs/match"
+          }
+        },
+        "pages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "account": {
+          "$ref": "#/$defs/id"
+        },
+        "scope": {
+          "$ref": "#/$defs/id"
+        },
+        "selection": {
+          "$ref": "#/$defs/id"
+        },
+        "through": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "matches",
+        "pages",
+        "account",
+        "scope",
+        "selection"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "problem": {
+          "enum": [
+            "unknown",
+            "denied",
+            "partial",
+            "expired",
+            "too_many",
+            "changed",
+            "limited"
+          ]
+        },
+        "notBefore": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "required": [
+        "problem"
+      ]
+    }
   ],
   "$defs": {
+    "discoveredEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text",
+          "maxLength": 200
+        },
+        "type": {
+          "$ref": "#/$defs/name"
+        },
+        "by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "description": "As the source knows this account, and never from a text.",
+              "$ref": "#/$defs/text",
+              "maxLength": 200
+            },
+            "name": {
+              "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 200 characters.",
+              "type": "string"
+            }
+          }
+        },
+        "text": {
+          "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 16000 characters.",
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "link": {
+          "$ref": "#/$defs/link"
+        },
+        "about": {
+          "description": "The version that it is about.",
+          "$ref": "#/$defs/text",
+          "maxLength": 200
+        },
+        "where": {
+          "description": "Where in the artifact it stands, such as `src/menu.ts:12`.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "replyTo": {
+          "description": "The ID of the entry that it answers.",
+          "$ref": "#/$defs/text",
+          "maxLength": 200
+        },
+        "for": {
+          "$ref": "#/$defs/subject",
+          "description": "Verified recipient, if known. Omit about when no reviewed version is attached to this entry."
+        }
+      }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text",
+          "maxLength": 500
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "link": {
+          "$ref": "#/$defs/link"
+        },
+        "entry": {
+          "$ref": "#/$defs/discoveredEntry"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ]
+    },
     "details": {
       "type": "object",
       "additionalProperties": false,

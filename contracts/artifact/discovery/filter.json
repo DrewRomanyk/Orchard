@@ -1,0 +1,29 @@
+{
+  "discover": {
+    "mode": "now",
+    "selector": "saved_filter"
+  },
+  "ask": {
+    "format": 1,
+    "question": "discover",
+    "mode": "now",
+    "account": "reader7",
+    "scope": "tickets.example/site9",
+    "selector": "filter = 42"
+  },
+  "answer": {
+    "account": "reader7",
+    "scope": "tickets.example/site9",
+    "selection": "saved_filter-definition-1",
+    "pages": 1,
+    "matches": [
+      {
+        "id": "tickets.example/site9/204",
+        "title": "A label is missing"
+      }
+    ]
+  },
+  "end": {
+    "done": true
+  }
+}

@@ -119,3 +119,9 @@ from dated entries lets a source report a request without guessing which commit 
 concerned. An on-demand comparison stays outside the saved reading so that opening a
 review cannot move a baseline or release a hold. Two readers of the same address keep
 independent histories and rights, even when the owner groups their cards.
+
+## Discovery
+
+An owner can preview a search and then watch it for suggestions. A complete snapshot proves first sight only. Brief changes can be missed and missing rows establish nothing. Only discovery of a resumable history uses a source point. The Host keeps it with the seen keys in the same transaction, so a retry can safely overlap the last page, including ties. An expired interval needs another preview. Ordinary artifact readings still have no cursor.
+
+A watch can neither approve work nor confirm a link. The private suggestion and the task are separate records. Only an owner tap joins them, with the link awaiting confirmation. The review question still needs its own verified checkout and approval.

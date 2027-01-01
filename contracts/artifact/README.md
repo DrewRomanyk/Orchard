@@ -892,3 +892,11 @@ optional question and answers in one object.
   Keep `actsAs` stable and distinct across accounts. Budget the entire answer
   within 256 KiB and report partial if cut.
 * Display data grants no rights. Stage input bindings remain reserved and refused.
+
+## Discovery
+
+The optional top-level `discover` names the native selector syntax and either `now` or `since`. See the [examples and fixture schema](discovery/discover.schema.json). It gives no rights. The owner permits one bounded preview before choosing a baseline. One question covers every page, including empty pages with a continuation. Stop after ten pages of at most 100 matches. Report `too_many` for overflow and `partial` for a loop, missing page or uncertain coverage. Never return a prefix as success. The normal byte, exit, time and final-line rules apply. Reads must be free, without a model or outside write.
+
+Echo the authenticated account and scope. Return a stable `selection` identifying the effective filter, including resolved IDs. Refuse a saved search whose expansion can change invisibly. Each match has the same ID as a find. A review request entry identifies the actual recipient. Never use a pending row as an event or assume a commit. An ordinary look establishes whether the request is still pending.
+
+For `now`, return the entire set. Absence says nothing about the state of an artifact. For `since`, reserve `after: "recent"` for a bounded preview. Otherwise read from the supplied point with overlap, including ties. Return each thread by its root ID and advance `through` only after covering the interval. Report `expired` if that is impossible. A retry starts at the last committed point.

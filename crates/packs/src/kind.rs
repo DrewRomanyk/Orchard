@@ -34,6 +34,8 @@ use crate::{
     program::{Call, Log, Problem, Why, inert},
 };
 
+mod discovery;
+pub use discovery::{Discover, Match, Mode, Scan, ScanProblem, Search};
 mod review;
 pub use review::{State, Supports};
 
@@ -120,6 +122,7 @@ impl Moment {
 
 #[derive(Clone, Debug)]
 pub struct Kind {
+    pub discover: Option<Discover>,
     pub service: Option<String>,
     pub supports: Option<Supports>,
     pub name: String,
@@ -385,6 +388,7 @@ pub struct Proposed {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KindFile {
+    discover: Option<Discover>,
     service: Option<String>,
     supports: Option<Supports>,
     format: u32,
@@ -720,6 +724,9 @@ impl Kind {
 
     fn of(file: KindFile, folder: Folder) -> Result<Self, String> {
         check_format(file.format)?;
+        if let Some(d) = &file.discover {
+            check_kind("selector", &d.selector)?;
+        }
         let (who, what) = file.name.split_once('/').unwrap_or(("", &file.name));
         check_name("name", who).and_then(|()| check_name("name", what)).map_err(|_| {
             "name must be who made it, a slash and what it is, in lowercase letters, digits and hyphens"
@@ -920,6 +927,7 @@ impl Kind {
             "moments has one twice".into()
         })?;
         Ok(Self {
+            discover: file.discover,
             service: file.service,
             supports: file.supports,
             name: file.name,

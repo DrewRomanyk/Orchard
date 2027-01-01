@@ -1,0 +1,44 @@
+{
+  "discover": {
+    "mode": "now",
+    "selector": "review_queue"
+  },
+  "ask": {
+    "format": 1,
+    "question": "discover",
+    "mode": "now",
+    "account": "reader7",
+    "scope": "github.example/r17",
+    "selector": "repo:orchard-example/tea is:pr is:open review-requested:reader7"
+  },
+  "answer": {
+    "account": "reader7",
+    "scope": "github.example/r17",
+    "selection": "review_queue-definition-1",
+    "pages": 1,
+    "matches": [
+      {
+        "id": "github.example/PR82",
+        "title": "Label the tea",
+        "entry": {
+          "id": "team-request-25",
+          "type": "request",
+          "for": {
+            "type": "team",
+            "id": "team8"
+          },
+          "by": {
+            "id": "user3",
+            "name": "Lee"
+          },
+          "text": "Review requested",
+          "at": "2026-12-31T11:24:00Z"
+        },
+        "link": "https://github.example/orchard-example/tea/pull/82"
+      }
+    ]
+  },
+  "end": {
+    "done": true
+  }
+}
