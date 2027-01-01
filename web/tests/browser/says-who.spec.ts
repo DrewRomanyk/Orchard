@@ -159,7 +159,7 @@ const filled = (page: Parameters<typeof standing>[0], name: string) => dock(page
 test("a result that came after its pull request was closed or merged needs the owner, on Home and with a filled button", async ({ page, orchard }) => {
   const task = accepted(orchard);
   opened(task);
-  Object.assign(task.pullRequest!, { stands: "closed", resultId: "an earlier one" });
+  Object.assign(task.pullRequest!, { stands: "closed", resultId: "an earlier one", holdsAccepted: false });
   for (const stands of ["closed", "merged"] as const) {
     task.pullRequest!.stands = stands;
     orchard.mock.changed([task.id], [task.projectId]);
