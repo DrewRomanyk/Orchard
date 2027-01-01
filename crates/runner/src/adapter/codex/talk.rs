@@ -291,7 +291,7 @@ pub(super) struct TalkReader {
     /// Words go to this turn only, and never to a later one.
     turn: Option<String>,
     before: Option<i64>,
-    tokens: Option<i64>,
+    reports: crate::adapter::usage::Reports,
     is_over: bool,
     /// They came before the turn began.
     early: Vec<OwnerWords>,
@@ -316,7 +316,7 @@ impl TalkReader {
         let hello = json!({ "clientInfo": about, "capabilities": null });
         let mut all = Self {
             before: begins.earlier.is_none().then_some(0),
-            tokens: None,
+            reports: Default::default(),
             begins,
             reader: CodexReader::default(),
             says: Vec::new(),
@@ -530,18 +530,24 @@ impl TalkReader {
             "thread/tokenUsage/updated" => {
                 // The total belongs to the whole thread. On a resume only a reading
                 // before this turn can tell how much of it was already counted.
-                if other == Some(&self.thread) && !self.thread.is_empty() && !self.is_over {
+                if other == Some(&self.thread) && !self.thread.is_empty() {
                     let n =
                         crate::adapter::usage::count(&params["tokenUsage"]["total"]["totalTokens"]);
                     if !self.reader.may_have_asked {
+                        self.reports.baseline(n, self.before);
                         self.before = n;
                     } else if self.turn.is_some()
                         && self.turn.as_deref() == params["turnId"].as_str()
                     {
-                        self.tokens = n
+                        self.reports.baseline(n, self.before);
+                        let tokens = n
                             .zip(self.before)
                             .and_then(|(n, b)| n.checked_sub(b))
                             .filter(|n| *n >= 0);
+                        self.reports.report(crate::Usage {
+                            tokens,
+                            cost_micros: None,
+                        });
                     }
                 }
                 return Vec::new();
@@ -724,10 +730,7 @@ fn snake(name: &str) -> String {
 
 impl Reader for TalkReader {
     fn usage(&self) -> crate::Usage {
-        crate::Usage {
-            tokens: self.tokens,
-            cost_micros: None,
-        }
+        self.reports.usage()
     }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let said = match (stream, serde_json::from_slice::<Value>(line)) {
@@ -981,6 +984,41 @@ mod tests {
             agent.told(&report(THREAD_ID, "old", 99));
             assert_eq!(agent.usage().tokens, expected);
         }
+    }
+
+    #[test]
+    fn a_resumed_total_cannot_go_backwards() {
+        let mut agent = reader_of(true, Some(THREAD_ID));
+        agent.thread = THREAD_ID.into();
+        let report = |n| {
+            json!({"method":"thread/tokenUsage/updated","params":{
+                "threadId":THREAD_ID,"turnId":"this","tokenUsage":{"total":{"totalTokens":n}}
+            }})
+        };
+        agent.told(&report(45));
+        agent.reader.may_have_asked = true;
+        agent.turn = Some("this".into());
+        for n in [80, 80, 50] {
+            agent.told(&report(n));
+        }
+        assert_eq!(agent.usage().tokens, None);
+    }
+
+    #[test]
+    fn a_final_total_can_follow_completion() {
+        let mut agent = reader();
+        agent.thread = THREAD_ID.into();
+        agent.reader.may_have_asked = true;
+        agent.turn = Some("this".into());
+        let report = |n| {
+            json!({"method":"thread/tokenUsage/updated","params":{
+                "threadId":THREAD_ID,"turnId":"this","tokenUsage":{"total":{"totalTokens":n}}
+            }})
+        };
+        agent.told(&report(10));
+        agent.told(&json!({"method":"turn/completed","params":{"threadId":THREAD_ID,"turn":{"id":"this","status":"completed"}}}));
+        agent.told(&report(100));
+        assert_eq!(agent.usage().tokens, Some(100));
     }
 
     fn reader() -> TalkReader {

@@ -49,7 +49,54 @@ fn passed(coming: Moments, found: Moments, until: i64) -> (Vec<String>, Moments)
     (tasks.into_iter().collect(), rest)
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum WaitReason {
+    Project { automatic: bool },
+    Other(String),
+}
+
+impl WaitReason {
+    pub(super) fn from_refusal(why: Refusal, automatic: bool) -> Self {
+        if why.project_limit == Some(true) {
+            Self::Project { automatic }
+        } else {
+            Self::Other(why.message)
+        }
+    }
+
+    pub(super) async fn current(self, orchard: &Orchard, task: &str) -> Reply<Option<String>> {
+        match self {
+            Self::Other(why) => Ok(Some(why)),
+            Self::Project { automatic } => {
+                Ok(orchard.store.task_wait(SPACE, task, automatic).await?)
+            }
+        }
+    }
+}
+
 impl Orchard {
+    pub(super) async fn current_stuck(&self) -> Reply<BTreeMap<String, (String, String)>> {
+        let waits = lock(&self.stuck).clone();
+        let mut current = BTreeMap::new();
+        for (phase, (task, wait)) in waits {
+            if let Some(why) = wait.current(self, &task).await? {
+                current.insert(phase, (task, why));
+            }
+        }
+        if !lock(&self.interrupted).is_empty() {
+            for one in self.store.interrupts(SPACE).await? {
+                if one.settled
+                    && !one.is_over
+                    && let orchard_core::RunFor::Task { task, .. } = one.is_for
+                    && let Some(why) = self.store.task_wait(SPACE, &task, false).await?
+                {
+                    current.insert(one.worker.phase, (task, why));
+                }
+            }
+        }
+        Ok(current)
+    }
+
     async fn as_approved(&self, one: &ToStart, account: &AccountView, resume: bool) -> Reply<()> {
         use orchard_core::beforehand::Moment;
         let moment = if one.answers {
@@ -164,7 +211,10 @@ impl Orchard {
             let stuck = stuck.clone();
             self.spawn(|orchard| async move {
                 if let Err(why) = orchard.start_one(&one).await {
-                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                    lock(&stuck).insert(
+                        one.phase,
+                        (one.task, WaitReason::from_refusal(why, !one.answers)),
+                    );
                 }
             })
         });
@@ -172,7 +222,7 @@ impl Orchard {
             let stuck = stuck.clone();
             self.spawn(|orchard| async move {
                 if let Err(why) = orchard.continue_one(&one).await {
-                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                    lock(&stuck).insert(one.phase, (one.task, WaitReason::from_refusal(why, true)));
                 }
             })
         });
@@ -180,7 +230,7 @@ impl Orchard {
             let stuck = stuck.clone();
             self.spawn(|orchard| async move {
                 if let Err(why) = orchard.go_on_one(&one).await {
-                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                    lock(&stuck).insert(one.phase, (one.task, WaitReason::from_refusal(why, true)));
                 }
             })
         });
@@ -197,7 +247,7 @@ impl Orchard {
         }
         let stuck = std::mem::take(&mut *lock(&stuck));
         let before = std::mem::replace(&mut *lock(&self.stuck), stuck.clone());
-        let differs = |(phase, one): &(&String, &(String, String))| {
+        let differs = |(phase, one): &(&String, &(String, WaitReason))| {
             before.get(*phase) != Some(*one) || stuck.get(*phase) != Some(*one)
         };
         let tasks = before.iter().chain(&stuck).filter(differs);
@@ -214,7 +264,10 @@ impl Orchard {
     ) -> Reply<()> {
         let limits = self.store.project_limits(SPACE, project).await?;
         if let Some(wait) = limits.wait(Some(task), automatic) {
-            return Err(Refusal::new(Problem::Blocked, wait.to_string()));
+            return Err(Refusal {
+                project_limit: Some(true),
+                ..Refusal::new(Problem::Blocked, wait.to_string())
+            });
         }
         Ok(())
     }
@@ -231,6 +284,7 @@ impl Orchard {
         }
         self.project_room(&view.summary.project, &one.task, !one.answers)
             .await?;
+        fault::point("project has room");
         // A recent negative list can rule out a start before asking about the
         // login again. Only the resolver can decide what the approval requires.
         if self.is_known_to_have(&account, &one.asks).await.is_err() {

@@ -107,7 +107,9 @@ impl Orchard {
     /// Waits for the end of this run and lets its agent go on. If Orchard closes before that, the next one
     /// does it.
     async fn go_on_after(&self, worker: &Worker) {
-        let until = Until::after(fault::limit("interrupt", PATIENCE));
+        let patience = fault::limit("interrupt", PATIENCE);
+        let mut until = Until::after(patience);
+        let mut changes = self.places_changed.subscribe();
         let mut closing = self.closing.subscribe();
         let mut is_told = false;
         loop {
@@ -115,7 +117,16 @@ impl Orchard {
                 return;
             }
             fault::point("interrupt is looked at");
+            changes.borrow_and_update();
             match self.look_at_interrupt(worker, until).await {
+                // The end was proven in time. A full project leaves the tap outstanding.
+                Err(why) if why.project_limit == Some(true) && !until.is_over() => {
+                    tokio::select! {
+                        _ = changes.changed() => until = Until::after(patience),
+                        _ = closing.wait_for(|closing| *closing) => return,
+                    }
+                    continue;
+                }
                 Ok(true) => return,
                 Ok(false) => {}
                 // Whoever gave up here would leave the right open. So this looks until it can end it.
@@ -155,6 +166,9 @@ impl Orchard {
                 .end_interrupt(worker, Over::NotConfirmed, "")
                 .await?;
         } else if one.settled && !self.live.has(worker) {
+            if let RunFor::Task { project, task } = &one.is_for {
+                self.project_room(project, task, false).await?;
+            }
             self.go_on(&one, until).await?;
         }
         self.changed();

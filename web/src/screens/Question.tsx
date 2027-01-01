@@ -373,7 +373,6 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
   };
   return (
     <>
-      {next === "continues" && <ProjectWait project={view.project} task={view.task.id} />}
       {next === "loads" && view.projectUnread && <Unread />}
       <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} ready{next === "continues" && <>, then <Inert text={phase.name} /> {waits ? "waits" : "goes on"}</>}</span> })}>
         {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
@@ -425,6 +424,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   const goesOn = lastOfAgent(view.task, phase);
   return (
     <>
+      <ProjectWait project={view.project} task={view.task.id} />
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <NotListed account={account} asks={phase.run?.asks} goesOn={goesOn} alone />
@@ -453,10 +453,10 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
   const pause = pauseFor(view.project);
   const who = whoGets(account && terms(account), says, starts, pause);
   const shown = useShown(account && {
-    question: wording(r), lead: terms(account), working: lead.status === "working", waiting: instructions(lead.waiting),
+    warning: starts ? view.project?.limits?.warning : undefined, question: wording(r), lead: terms(account), working: lead.status === "working", waiting: instructions(lead.waiting),
     run: ranAs(run), pause,
   }, {
-    question: questionChanged,
+    warning: "the project’s token limit", question: questionChanged,
     // If it is at work, asking starts nothing, so what a start costs changes nothing here. Another account is another reader.
     lead: (was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now)),
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
@@ -485,7 +485,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act who={who} change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
-          version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
+          ...(was.warning && { warning: was.warning }), version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), ...(done && { done }),

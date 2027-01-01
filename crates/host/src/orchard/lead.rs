@@ -48,7 +48,9 @@ impl Orchard {
             return;
         }
         let blocked = match self.try_wake_lead(project).await {
-            Err(refusal) if refusal.error == Problem::Busy => Some(refusal.message),
+            Err(refusal) if refusal.error == Problem::Busy => {
+                Some(super::beforehand::WaitReason::from_refusal(refusal, true))
+            }
             Err(refusal) => {
                 eprintln!("The Lead of {project} was not started: {}", refusal.message);
                 None
@@ -96,7 +98,10 @@ impl Orchard {
                 && !asked.waiting.is_empty()
                 && let Some(wait) = view.usage.limits.warning()
             {
-                return Err(Refusal::new(Problem::Busy, wait.to_string()));
+                return Err(Refusal {
+                    project_limit: Some(true),
+                    ..Refusal::new(Problem::Busy, wait.to_string())
+                });
             }
             let before = self.account(&asked.account).await?;
             // If it may not start by itself or the project is paused, the store says no in any case.

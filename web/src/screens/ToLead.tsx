@@ -177,7 +177,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
       <ProjectWait project={project} />
-      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
+      <Composer {...field} to={theLead(project, lead)} talk={talk} change={change} without={without} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
         {...rests} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
@@ -318,14 +318,14 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const aim = begins?.aim ?? (named && sentAim(named));
   const pause = pauseFor(project);
   const lead = useShown(accounts && {
-    accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, projectId: project?.id,
+    warning: project?.limits?.warning, accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, projectId: project?.id,
     newest: said?.at(-1)?.n ?? 0, thread: thread && (tapped?.body.thread ?? { threadId: thread.id, newest: thread.newest }),
     context, initiative: initiative && { id: initiative.id, name: initiative.name }, aim,
   }, {
     accounts: (was, now) => (idle ? billChanged(was.find(({ id }) => id === agent?.accountId), now.find(({ id }) => id === agent?.accountId)) : accountsChanged(was, now, agent?.accountId ?? "")),
     // These the owner chooses themselves, right here. A tap here starts only this Lead.
     agent: () => undefined, pause: () => undefined, newest: () => undefined, aim: () => undefined,
-    projectId: () => undefined, context: () => undefined,
+    warning: "the project’s token limit", projectId: () => undefined, context: () => undefined,
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
     initiative: (was, now) => (idle || was?.id !== now?.id || was?.name === now?.name ? undefined : "the name of the initiative"),
   });
@@ -360,7 +360,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       ...(was.projectId !== undefined ? { projectId: was.projectId } : { project: was.target! }),
       ...(text && { text }), ...(was.thread && { thread: was.thread }), ...(draft && { draft: draft.number }),
       ...(was.initiative && { initiative: was.initiative.id }), ...(was.aim && { newInitiative: was.aim }),
-      ...chosenAccount(by), ...sentAsks(was.agent), ...was.pause,
+      ...(was.warning && { warning: was.warning }), ...chosenAccount(by), ...sentAsks(was.agent), ...was.pause,
     } });
   };
   const more = !quiet || !idle;

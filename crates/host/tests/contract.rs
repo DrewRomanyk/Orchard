@@ -913,6 +913,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         [
             all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
             vec![json(&Refusal {
+                project_limit: Some(true),
                 archived_project: Some(s("tide")),
                 archive_blocked: Some(blocked),
                 ..Refusal::new(Problem::Blocked, "No.")

@@ -146,6 +146,22 @@ pub(crate) async fn check(
 }
 
 impl Store {
+    pub async fn task_wait(
+        &self,
+        space: &str,
+        task: &str,
+        automatic: bool,
+    ) -> Result<Option<String>> {
+        let mut tx = self.0.begin().await?;
+        let Some(project) = crate::tasks::project_of(&mut tx, space, task).await? else {
+            return Ok(None);
+        };
+        let limits = read(&mut tx, space, &project, false).await?.limits;
+        Ok(limits
+            .wait(Some(task), automatic)
+            .map(|why| why.to_string()))
+    }
+
     /// A first look before asking the tool. The write checks again.
     pub async fn project_limits(&self, space: &str, project: &str) -> Result<Limits> {
         let mut tx = self.0.begin().await?;

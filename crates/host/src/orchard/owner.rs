@@ -692,7 +692,7 @@ impl Orchard {
             None => None,
         };
         let waits = self.store.news_waits(SPACE, None).await?;
-        let mut stuck = lock(&self.stuck).clone();
+        let mut stuck = self.current_stuck().await?;
         let (accounts, limits) = self.accounts_with_waits().await?;
         for (phase, (task, account)) in &limits.sign_ins {
             if let Some(why) = self.tools.why_not(account) {
@@ -910,7 +910,13 @@ impl Orchard {
             && lead.starts_itself
             && lead.detail.is_none()
         {
-            lead.detail = lock(&self.lead_model_waits).get(&view.id).cloned();
+            lead.detail = match lock(&self.lead_model_waits).get(&view.id) {
+                Some(super::beforehand::WaitReason::Project { .. }) => {
+                    view.usage.limits.warning().map(|why| why.to_string())
+                }
+                Some(super::beforehand::WaitReason::Other(why)) => Some(why.clone()),
+                None => None,
+            };
         }
         if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
             && let Some(run) = &mut shown.run
@@ -1011,6 +1017,10 @@ impl Orchard {
         let account = decision.continues.as_ref().map(|on| on.account_id.as_str());
         let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
         let tap = tap(owner, &decision.request_id).checking(&sign_ins);
+        let tap = decision
+            .continues
+            .as_ref()
+            .map_or(tap, |on| tap.starting(&on.warning));
         let (view, position) = self.phase_in_task(phase).await?;
         let result = view.summary.phases[position].result.as_ref();
         let own = result.is_some_and(|result| result.id == decision.result_id);
@@ -2816,8 +2826,10 @@ impl OwnerDesk for Orchard {
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let account = (!write.working).then_some(write.account_id.as_str());
         let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
-        let tap = tap(owner, &write.request_id).checking(&sign_ins);
         let interrupts = write.interrupt == Some(true);
+        let tap = tap(owner, &write.request_id)
+            .checking(&sign_ins)
+            .when_starting(!write.working || interrupts, &write.warning);
         if interrupts && says.is_none() {
             return Err(interrupts::without_words());
         }
@@ -3589,7 +3601,9 @@ impl OwnerDesk for Orchard {
 
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let sign_ins = self.store.sign_ins(SPACE, &[&start.account_id]).await?;
-        let tap = tap(owner, &start.request_id).checking(&sign_ins);
+        let tap = tap(owner, &start.request_id)
+            .checking(&sign_ins)
+            .starting(&start.warning);
         let asks = asks::asked(start.asks.as_ref());
         let head = if self.store.was_made(tap).await? {
             None
@@ -3641,7 +3655,9 @@ impl OwnerDesk for Orchard {
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let sign_ins = self.store.sign_ins(SPACE, &[&resume.account_id]).await?;
-        let tap = tap(owner, &resume.request_id).checking(&sign_ins);
+        let tap = tap(owner, &resume.request_id)
+            .checking(&sign_ins)
+            .starting(&resume.warning);
         let asks = asks::asked(resume.asks.as_ref());
         let together = if self.store.was_made(tap).await? {
             None
@@ -3704,7 +3720,7 @@ impl OwnerDesk for Orchard {
 
     async fn add_note(&self, owner: &str, phase: &str, note: Note) -> Reply<Task> {
         let interrupts = note.interrupt == Some(true);
-        let tap = tap(owner, &note.request_id);
+        let tap = tap(owner, &note.request_id).when_starting(interrupts, &note.warning);
         if interrupts {
             self.can_interrupt(tap, phase).await?;
         }
@@ -3769,6 +3785,7 @@ impl OwnerDesk for Orchard {
     ) -> Reply<Task> {
         let task = self.task_of(phase).await?;
         let InterruptWithNote {
+            warning,
             request_id,
             message,
             was,
@@ -3777,6 +3794,7 @@ impl OwnerDesk for Orchard {
         } = with;
         let of = OwnWords::Note { phase, publication };
         let with = InterruptWith {
+            warning,
             request_id,
             message,
             was,
@@ -3836,6 +3854,10 @@ impl OwnerDesk for Orchard {
         let account = reopen.continues.as_ref().map(|on| on.account_id.as_str());
         let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
         let tap = tap(owner, &reopen.request_id).checking(&sign_ins);
+        let tap = reopen
+            .continues
+            .as_ref()
+            .map_or(tap, |on| tap.starting(&on.warning));
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let saves = reopen.saves.into_iter();
@@ -3910,6 +3932,10 @@ impl OwnerDesk for Orchard {
         let account = answer.continues.as_ref().map(|on| on.account_id.as_str());
         let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
         let tap = tap(owner, &answer.request_id).checking(&sign_ins);
+        let tap = answer
+            .continues
+            .as_ref()
+            .map_or(tap, |on| tap.starting(&on.warning));
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
         let mut choices = vec![Choice {
@@ -3969,7 +3995,9 @@ impl OwnerDesk for Orchard {
     async fn ask_lead(&self, owner: &str, request: &str, ask: AskLead) -> Reply<Task> {
         let account = (!ask.working).then_some(ask.account_id.as_str());
         let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
-        let tap = tap(owner, &ask.request_id).checking(&sign_ins);
+        let tap = tap(owner, &ask.request_id)
+            .checking(&sign_ins)
+            .when_starting(!ask.working, &ask.warning);
         // A tap that comes again starts nothing, so nobody has to be ready for it.
         if !self.store.was_made(tap).await? {
             self.ask_before_start(&ask.account_id).await?;

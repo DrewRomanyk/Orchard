@@ -79,7 +79,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
       )}
       {phase.run ? <PhaseLog phase={phase} task={task} named={working && account !== undefined} trayed={trayed} /> : <p>Nobody has worked on this yet.</p>}
       {working && <ProjectWait project={project} task={task.id} />}
-      {(field || trayed && (waiting.length > 0 || isLate)) && <Decide above={trayed && <Tray to={{ atWork: working, run: phase.run, rewords }} all={notes} waiting={waiting} account={account} />}>{field && (working ? <Tell phase={phase} task={task} account={account} /> : <Later phase={phase} task={task} account={account} now={now} />)}</Decide>}
+      {(field || trayed && (waiting.length > 0 || isLate)) && <Decide above={trayed && <Tray to={{ atWork: working, run: phase.run, rewords: { ...rewords, warning: project?.limits?.warning } }} all={notes} waiting={waiting} account={account} />}>{field && (working ? <Tell phase={phase} task={task} account={account} /> : <Later phase={phase} task={task} account={account} now={now} />)}</Decide>}
     </>
   );
 }

@@ -150,7 +150,7 @@ export function readChanged(was: Read, now: Read): string {
   return all.length ? list(all) : "what the reviewer is told";
 }
 
-interface Tapped { look: string; read: Read; pause: InThePause | undefined; accounts: Terms[]; takes: Takes | undefined }
+interface Tapped { warning: string | undefined; look: string; read: Read; pause: InThePause | undefined; accounts: Terms[]; takes: Takes | undefined }
 
 /** A start as it was sent, and what the owner read on its button. */
 interface Sent { start: Omit<StartReview, "requestId">; name: string }
@@ -189,8 +189,8 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   const selected = choosing.agent?.accountId;
   const takes = useTakes(choosing.agent, accounts);
   // Up here, so that what the owner read is still known after a refusal in between.
-  const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms), takes }, {
-    look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""), takes: takesChanged,
+  const shown = useShown<Tapped>(value && accounts && { warning: project.limits?.warning, look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms), takes }, {
+    warning: "the project’s token limit", look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""), takes: takesChanged,
   });
   return (
     <section aria-labelledby={FOUND} className={cardVariants()}>
@@ -301,7 +301,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
         const { read } = was;
         const start = {
           look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
-          ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
+          ...(was.warning && { warning: was.warning }), ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
         };
         send({ start, name: on.name });
       }}>

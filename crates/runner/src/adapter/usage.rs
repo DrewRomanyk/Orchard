@@ -9,6 +9,30 @@ pub struct Usage {
     pub cost_micros: Option<i64>,
 }
 
+#[derive(Default)]
+pub(crate) struct Reports {
+    last: Usage,
+    contradicted: bool,
+}
+
+impl Reports {
+    pub(crate) fn baseline(&mut self, reading: Option<i64>, before: Option<i64>) {
+        self.contradicted |= reading < before;
+    }
+
+    pub(crate) fn report(&mut self, next: Usage) {
+        self.baseline(next.tokens, self.last.tokens);
+        self.last = next;
+        if self.contradicted {
+            self.last.tokens = None;
+        }
+    }
+
+    pub(crate) fn usage(&self) -> Usage {
+        self.last
+    }
+}
+
 pub(super) fn count(value: &Value) -> Option<i64> {
     value.as_i64().filter(|n| *n >= 0)
 }
@@ -48,6 +72,25 @@ impl Usage {
 mod tests {
     use super::*;
     use crate::{Adapter, Antigravity, Claude, Codex, Stream};
+
+    #[test]
+    fn a_smaller_total_is_unknown() {
+        let mut codex = Codex::installed("").reader();
+        let mut claude = Claude::installed("").reader();
+        let mut agy = Antigravity::installed("").reader();
+        for n in [125, 1, 130] {
+            let usage = serde_json::json!({"total_tokens": n});
+            let report = serde_json::json!({"type":"turn.completed","usage":usage});
+            codex.line(Stream::Out, report.to_string().as_bytes());
+            let report = serde_json::json!({"type":"result","usage":usage});
+            claude.line(Stream::Out, report.to_string().as_bytes());
+            let report = serde_json::json!({"event":"result","result":{"usage":usage}});
+            agy.line(Stream::Out, report.to_string().as_bytes());
+            for reading in [codex.usage(), claude.usage(), agy.usage()] {
+                assert_eq!(reading.tokens, (n == 125).then_some(n));
+            }
+        }
+    }
 
     #[test]
     fn the_final_report_is_not_a_sum_of_events() {

@@ -244,7 +244,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">You interrupted the worker</h2>
-        <p role="status">{GOES_ON_SOON}</p>
+        {full ? <ProjectWait project={project} task={task.id} /> : <p role="status">{GOES_ON_SOON}</p>}
         <Waiting phase={phase} task={task} title="It gets this first" />
         <Decide><Stop phase={phase} task={task} word /></Decide>
       </section>
@@ -348,7 +348,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { ...chosenAccount(on), ...sentAsks(was.takes), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...(was.reads !== undefined && { design: was.reads }), ...was.pause };
+        const start = { ...(was.warning && { warning: was.warning }), ...chosenAccount(on), ...sentAsks(was.takes), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...(was.reads !== undefined && { design: was.reads }), ...was.pause };
         const then = { say: `${on.name} is working on ${phase.name}.${agent.receipt(on.name)}`, shows: paths.read.task(task.id), sent: agent.draft, next: () => view.open() };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(agent.keeps && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

@@ -2094,7 +2094,7 @@ sent! {
         /// The same agent goes on with them by itself, as soon as the end of this run is certain.
         goes_on: bool,
         ;
-        /// One sentence, once nothing goes on because of it: why.
+        /// What still holds it up, or why it did not go on.
         why: String,
     }
 
@@ -3508,6 +3508,8 @@ sent! {
         error: Problem,
         message: String,
         ;
+        /// A project limit currently holds the start.
+        project_limit: bool,
         /// It is in the way that the owner archived this project. It can be brought back.
         archived_project: Id,
         /// From the transaction that refused an archive, even when its preflight was clear.
@@ -4052,6 +4054,7 @@ received! {
     /// One tap for a review: the task, its design as shown, and its first worker. Everything is
     /// `Incoming` as it was on screen.
     struct StartReview {
+        warning: Option<String>,
         request_id: RequestId,
         look: Id,
         id: VersionOf,
@@ -4371,6 +4374,8 @@ received! {
     struct SeenSave { phase_id: Id, number: i64, }
 
     struct Start {
+        /// The project token warning on screen, if any.
+        warning: Option<String>,
         request_id: RequestId,
         account_id: Id,
         /// `Account.signedIn` on screen.
@@ -4399,6 +4404,8 @@ received! {
     }
 
     struct Continue {
+        /// The project token warning on screen, if any.
+        warning: Option<String>,
         request_id: RequestId,
         account_id: Id,
         /// `Account.signedIn` on screen.
@@ -4432,6 +4439,7 @@ received! {
 
     /// Goes to who is shown. Refused if someone else would get the owner's words now.
     struct Note {
+        warning: Option<String>,
         request_id: RequestId,
         text: String,
         publication: i64,
@@ -4471,6 +4479,7 @@ received! {
     /// The agent at work ends now and goes on with this message of the owner first, which waits already.
     /// Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
     struct InterruptWith {
+        warning: Option<String>,
         request_id: RequestId,
         /// As in `ChangeWords`.
         message: String,
@@ -4482,6 +4491,7 @@ received! {
 
     /// The same with a note to a phase.
     struct InterruptWithNote {
+        warning: Option<String>,
         request_id: RequestId,
         message: Id,
         was: String,
@@ -4751,6 +4761,8 @@ received! {
     /// at work, if another run than this one asked or made the result, or if anything of this is another
     /// one by now.
     struct Continues {
+        /// The project token warning on screen, if any.
+        warning: Option<String>,
         account_id: Id,
         asks: Option<Asks>,
         /// `Account.signedIn` on screen.
@@ -4775,6 +4787,7 @@ received! {
     struct AskTool { request_id: RequestId, }
 
     struct AskLead {
+        warning: Option<String>,
         request_id: RequestId,
         version: i64,
         account_id: Id,
@@ -4803,6 +4816,7 @@ received! {
 
     /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
     struct WriteToLead {
+        warning: Option<String>,
         request_id: RequestId,
         /// Left out, the tap only starts the Lead for the messages that have no answer.
         text: Option<String>,
@@ -4840,6 +4854,7 @@ received! {
     /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
     /// It chooses the Lead, keeps the words and starts it, or does nothing of this.
     struct BeginWithLead {
+        warning: Option<String>,
         request_id: RequestId,
         /// Either this or `project`.
         project_id: Option<Id>,

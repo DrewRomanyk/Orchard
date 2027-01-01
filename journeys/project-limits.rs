@@ -276,3 +276,69 @@ async fn the_backup_keeps_the_choices_and_readings_as_they_were() -> Result<()> 
     assert_eq!(original.limits.used, 83);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_replacement_before_launch_releases_the_place() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("One").await?;
+    set(&desk, Tasks, 1, None).await?;
+    let first = done(desk.start(&task, 0).await?).worker;
+    done(
+        desk.store
+            .stop(tap(), &first.phase, first.generation)
+            .await?,
+    );
+    let next = done(desk.start(&task, 0).await?).worker;
+    end(&desk, &next).await?;
+    assert!(usage(&desk).await?.limits.running.is_empty());
+    // The earlier Host never confirmed an unlaunched worker after it was replaced.
+    sqlx::query("UPDATE workers SET stopped=0 WHERE state='replaced'")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    let read = usage(&desk).await?;
+    assert_eq!(read.ended, 2);
+    assert!(read.limits.running.is_empty());
+    done(desk.start(&desk.ready("Other").await?, 0).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_warning_stays_with_the_tap_and_keeps_its_start_history() -> Result<()> {
+    let desk = Desk::open().await?;
+    set(&desk, Tokens, 1, None).await?;
+    let first = done(desk.start(&desk.ready("First").await?, 0).await?);
+    end(&desk, &first.worker).await?;
+    let task = desk.ready("Next").await?;
+    let phase = &desk.phases(&task).await?[0].0;
+    let warning = Some("Token total unknown".to_string());
+    let tap = tap().starting(&warning);
+    let plan = desk.plan(&task).await?.version;
+    let asks = orchard_store::Asks {
+        model: Some("another".into()),
+        effort: None,
+    };
+    let start = |tap| {
+        desk.store.start(
+            tap,
+            phase,
+            "base",
+            &[],
+            &[],
+            orchard_store::Order {
+                asks: &asks,
+                plan,
+                ..desk::order()
+            },
+        )
+    };
+    done(start(tap).await?);
+    set(&desk, Tokens, 0, Some(1)).await?;
+    assert!(matches!(start(tap).await?, Tapped::Repeat(_)));
+    assert!(matches!(
+        start(tap.starting(&None)).await?,
+        Tapped::Refused(Refusal::Conflict)
+    ));
+    assert_eq!(desk.store.start_taps("home", &task).await?.len(), 1);
+    Ok(())
+}

@@ -955,6 +955,7 @@ export type AskFirst = {
 };
 
 export type AskLead = {
+  warning?: string,
   requestId: string,
   version: number,
   accountId: string,
@@ -1096,6 +1097,7 @@ export type Becomes = {
  * It chooses the Lead, keeps the words and starts it, or does nothing of this.
  */
 export type BeginWithLead = {
+  warning?: string,
   requestId: string,
   /** Either this or `project`. */
   projectId?: string,
@@ -1666,6 +1668,8 @@ export type ConfirmPlace = {
 export type ContainsIt = "yes" | "no" | "cannot_tell";
 
 export type Continue = {
+  /** The project token warning on screen, if any. */
+  warning?: string,
   requestId: string,
   accountId: string,
   /** `Account.signedIn` on screen. */
@@ -1703,6 +1707,8 @@ export type Continue = {
  * one by now.
  */
 export type Continues = {
+  /** The project token warning on screen, if any. */
+  warning?: string,
   accountId: string,
   asks?: Asks,
   /** `Account.signedIn` on screen. */
@@ -2773,6 +2779,7 @@ export type InputValue = {
  * Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
  */
 export type InterruptWith = {
+  warning?: string,
   requestId: string,
   /** As in `ChangeWords`. */
   message: string,
@@ -2784,6 +2791,7 @@ export type InterruptWith = {
 
 /** The same with a note to a phase. */
 export type InterruptWithNote = {
+  warning?: string,
   requestId: string,
   message: string,
   was: string,
@@ -2795,7 +2803,7 @@ export type InterruptWithNote = {
 export type Interrupted = {
   /** The same agent goes on with them by itself, as soon as the end of this run is certain. */
   goesOn: boolean,
-  /** One sentence, once nothing goes on because of it: why. */
+  /** What still holds it up, or why it did not go on. */
   why?: string,
 };
 
@@ -3899,6 +3907,7 @@ export type NotPassed = {
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Note = {
+  warning?: string,
   requestId: string,
   text: string,
   publication: number,
@@ -4899,6 +4908,8 @@ export type RefreshLead = {
 export type Refusal = {
   error: Problem,
   message: string,
+  /** A project limit currently holds the start. */
+  projectLimit?: boolean,
   /** It is in the way that the owner archived this project. It can be brought back. */
   archivedProject?: string,
   /** From the transaction that refused an archive, even when its preflight was clear. */
@@ -6054,6 +6065,8 @@ export type Speaker = "owner" | "agent";
 export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
+  /** The project token warning on screen, if any. */
+  warning?: string,
   requestId: string,
   accountId: string,
   /** `Account.signedIn` on screen. */
@@ -6138,6 +6151,7 @@ export type StartPreview = {
  * `Incoming` as it was on screen.
  */
 export type StartReview = {
+  warning?: string,
   requestId: string,
   look: string,
   id: VersionOf,
@@ -7325,6 +7339,7 @@ export type WriteInThread = {
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
 export type WriteToLead = {
+  warning?: string,
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,

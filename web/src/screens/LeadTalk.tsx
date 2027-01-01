@@ -50,7 +50,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
             <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
               <Wait of={talk} what="what was said">
                 {(talk) => (
-                  <Conversation to={theLead(id, lead)} talk={talk} accounts={accounts} project={id} foot={
+                  <Conversation to={theLead(project, lead)} talk={talk} accounts={accounts} project={id} foot={
                     <>
                       <ListsWait project={id} />
                       {lead ? <Reply project={project} lead={lead} talk={talk} about={about} />
@@ -100,7 +100,7 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
     <>
       {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
       <ProjectWait project={project} />
-      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...rests}
+      <Composer to={theLead(project, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...rests}
         about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );

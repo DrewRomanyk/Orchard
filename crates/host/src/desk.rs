@@ -14,6 +14,7 @@ impl Refusal {
         Self {
             error,
             message: message.into(),
+            project_limit: None,
             archived_project: None,
             archive_blocked: None,
         }

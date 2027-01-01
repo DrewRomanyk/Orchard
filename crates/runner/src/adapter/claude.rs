@@ -568,7 +568,7 @@ fn through(by_use: &ByUse, model: &str, folder: &Path) -> Vec<(String, String)> 
 
 #[derive(Default)]
 struct ClaudeReader {
-    usage: crate::Usage,
+    usage: super::usage::Reports,
     ending: Option<Ending>,
     /// The category Claude Code gave the last failed request.
     category: String,
@@ -590,7 +590,7 @@ struct ClaudeReader {
 
 impl Reader for ClaudeReader {
     fn usage(&self) -> crate::Usage {
-        self.usage
+        self.usage.usage()
     }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
@@ -662,7 +662,7 @@ impl Reader for ClaudeReader {
                 Vec::new()
             }
             ("result", _) => {
-                self.usage = crate::Usage::claude(&event);
+                self.usage.report(crate::Usage::claude(&event));
                 self.ending = Some(self.result(&event));
                 Vec::new()
             }

@@ -733,6 +733,7 @@ impl Visitor {
             let task = self.orchard.task(&task.summary.id).await?;
             let phase = &task.phase_details[position];
             let start = Start {
+                warning: None,
                 request_id: Self::tap(),
                 account_id: account.into(),
                 signed_in: self.orchard.tools.who(account),
@@ -767,6 +768,7 @@ impl Visitor {
     ) -> Reply<()> {
         let run = phase.run.as_ref();
         let resume = Continue {
+            warning: None,
             request_id: Self::tap(),
             account_id: account.into(),
             signed_in: self.orchard.tools.who(account),
@@ -920,6 +922,7 @@ impl Visitor {
             let run = lead.as_ref().and_then(|lead| lead.run.as_ref());
             let talk = desk.lead_talk(project, LogPart::default()).await?;
             let write = WriteToLead {
+                warning: None,
                 request_id: Self::tap(),
                 text: Some(text.into()),
                 thread: None,

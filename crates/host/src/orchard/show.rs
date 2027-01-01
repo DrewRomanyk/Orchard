@@ -1275,7 +1275,14 @@ fn phase(
         },
         limit_is_over: (ask == Some(store::AskAfterLimit::Over)).then_some(true),
         tries: tries(line),
-        run: runs.next(),
+        run: runs.next().map(|mut run| {
+            if let Some(interrupt) = &mut run.interrupted
+                && interrupt.goes_on
+            {
+                interrupt.why = around.stuck(&line.id);
+            }
+            run
+        }),
         history: runs.collect(),
         save: full.save.as_ref().map(|save| Save {
             number: save.number,
@@ -3801,9 +3808,10 @@ fn phase_item(
         return Some(InboxItem {
             section: Section::Working,
             kind: InboxKind::Waiting,
-            detail:
+            detail: around.stuck(&phase.id).unwrap_or_else(|| {
                 "You interrupted it. It goes on with your words as soon as its end is confirmed."
-                    .into(),
+                    .into()
+            }),
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
             ..base
         });

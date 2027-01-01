@@ -1445,7 +1445,10 @@ impl Orchard {
             };
             let starts = ready.iter().any(|one| one.phase == wait.phase);
             let stuck = lock(&self.stuck).get(&wait.phase).cloned();
-            let stuck = stuck.map(|(_, why)| why);
+            let stuck = match stuck {
+                Some((task, why)) => why.current(self, &task).await?,
+                None => None,
+            };
             let came = came(&wait, &task.artifacts);
             phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }

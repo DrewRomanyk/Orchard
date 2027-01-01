@@ -2,7 +2,7 @@
 import type { Page } from "@playwright/test";
 import type { Project, Task } from "../../src/api/types.ts";
 import { dock, newTask, startLater } from "../browser/orchard.ts";
-import { expect, test, toApprove, QUIET_PLAN, type Orchard } from "./orchard.ts";
+import { expect, test, toApprove, toTask, QUIET_PLAN, type Orchard } from "./orchard.ts";
 
 const project = async (orchard: Orchard) => (await orchard.ask<Project[]>("/api/projects"))[0]!;
 const approve = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Stand-in" });
@@ -22,7 +22,7 @@ async function nextTask(page: Page, orchard: Orchard) {
   await approve(page).click();
 }
 
-test("an ended run can cross the limit and a tap can still start the next task", async ({ page, orchard }) => {
+test("an ended run can cross the limit and a tap can still start the next task", async ({ page, orchard, wrong }) => {
   const report = JSON.stringify({ type: "result", usage: { input_tokens: 12300, output_tokens: 50 }, total_cost_usd: 0.5 });
   await toApprove(page, orchard, [`call get_brief {}\nwrite usage.json ${report}\nrepeat claude usage.json\nfinish\n`]);
   const task = page.url();
@@ -44,6 +44,20 @@ test("an ended run can cross the limit and a tap can still start the next task",
   await wait.click();
   await expect(page.getByRole("region", { name: "Tokens used" })).toContainText("12,350");
   await page.goto(waiting);
+  // A tap already on its way when the warning first appeared.
+  await page.route("**/api/phases/*/start", async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.warning).toBe("Token limit reached");
+    delete body.warning;
+    await route.continue({ postData: JSON.stringify(body) });
+  }, { times: 1 });
+  const response = page.waitForResponse("**/api/phases/*/start");
+  await start.click();
+  const refused = await response;
+  expect(refused.status(), await refused.text()).toBe(409);
+  expect(wrong.shift()).toBe("409 " + refused.url());
+  expect((await project(orchard)).limits?.running).toEqual([]);
+  await expect(wait).toBeVisible();
   await start.click();
   await expect.poll(async () => (await project(orchard)).limits?.running.length).toBe(1);
 });
@@ -87,4 +101,32 @@ test("a waiting approval gets the next task place after the limit changes", asyn
   expect((await project(orchard)).limits?.tasks).toBe(1);
   await tasks.fill("2");
   await expect.poll(async () => (await project(orchard)).limits?.running.length).toBe(2);
+});
+
+for (const from of ["Home", "the result"]) test(`the warning stands with a continuation from ${from}`, async ({ page, orchard }) => {
+  if (from === "Home") await toTask(page, orchard, "Small change");
+  else await toApprove(page, orchard, ['call get_brief {}\nwrite quiet.txt Quiet.\ncall finish_phase {"summary":"Quiet","gaps":[],"handled":[]}\nfinish\n', "call get_brief {}\nhang\n"]);
+  const task = page.url();
+  await limit(page, orchard, 1, 20000);
+  await page.goto(task);
+  await (await startLater(page)).click();
+  await dock(page).getByRole("button", { name: /^Start with / }).click();
+  await expect.poll(async () => (await project(orchard)).limits?.review).toBe(1);
+  if (from === "Home") {
+    await page.goto(`${orchard.url}#/home`);
+    const row = page.getByRole("row").filter({ hasText: "Which clock counts?" });
+    await expect(row).toContainText("goes on with");
+    await expect(row).toContainText("Token total unknown");
+    await row.getByRole("button", { name: /The phone/ }).click();
+    await expect.poll(() => orchard.sent().find(({ path }) => path.endsWith("/answer"))?.body).toMatchObject({ continues: { warning: "Token total unknown" } });
+  } else {
+    await expect(page.getByRole("link", { name: "Checks Unit tests failed" })).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Ask for changes" }).click();
+    await expect(page.getByRole("textbox", { name: "What should change?" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Change limit" })).toBeVisible();
+    await page.getByRole("textbox", { name: "What should change?" }).fill("Keep the alarm.");
+    await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
+    await expect.poll(() => orchard.sent().find(({ path }) => path.endsWith("/result"))?.body).toMatchObject({ continues: { warning: "Token total unknown" } });
+  }
 });

@@ -2337,7 +2337,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "StartReview",
-            json!({"requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
+            json!({"warning": "Token limit reached", "requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
             "design": "# d", "checks": ["c"], "accountId": "a", "signedIn": "m1", "pause": 1,
             "asks": asks()}),
         ),
@@ -2399,7 +2399,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
             "BeginWithLead",
-            json!({"requestId": "1", "projectId": "p1", "project": {"name": "Bells", "folder": "/code/bells"},
+            json!({"warning": "Token limit reached", "requestId": "1", "projectId": "p1", "project": {"name": "Bells", "folder": "/code/bells"},
             "text": "Ring only by day", "thread": {"threadId": "h1", "newest": 2}, "draft": 7, "initiative": "i-1",
             "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "accountId": "codex", "signedIn": "m1", "asks": asks(), "pause": 1}),
@@ -2570,13 +2570,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("ThenShown", json!({"id": "p", "about": "yes 4"})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
+            json!({"warning": "Token limit reached", "requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
             "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
-            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
+            json!({"warning": "Token limit reached", "requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
@@ -2624,12 +2624,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Continues",
-            json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
+            json!({"warning": "Token limit reached", "accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
             "pause": 2, "pace": 1, "startsFrom": "main"}),
         ),
         (
             "Note",
-            json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
+            json!({"warning": "Token limit reached", "requestId": "1", "text": "n", "publication": 1, "generation": 1,
             "working": true, "outdates": "r", "interrupt": true, "steer": true}),
         ),
         (
@@ -2642,11 +2642,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "InterruptWith",
-            json!({"requestId": "1", "message": "1", "was": "n", "generation": 1}),
+            json!({"warning": "Token limit reached", "requestId": "1", "message": "1", "was": "n", "generation": 1}),
         ),
         (
             "InterruptWithNote",
-            json!({"requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
+            json!({"warning": "Token limit reached", "requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
         ),
         (
             "AddBranch",
@@ -2666,7 +2666,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "WriteToLead",
-            json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
+            json!({"warning": "Token limit reached", "requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
             "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
@@ -2696,7 +2696,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
             "AskLead",
-            json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
+            json!({"warning": "Token limit reached", "requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
             "working": false, "waiting": ["m1"], "pause": 1}),
         ),
     ])

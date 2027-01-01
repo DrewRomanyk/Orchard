@@ -45,7 +45,7 @@ function Limit({ project, field, label }: { project: Project; field: "tasks" | "
       </div>
     }>
       {saved.status}
-      {field === "tokens" && <p>Stops new runs. One that is going can go over.</p>}
+      {field === "tokens" && <p>Stops automatic starts. You can still start. Runs can go over.</p>}
     </Setting>
   );
 }
@@ -81,7 +81,8 @@ export function fullFor(project: Project | undefined, task: string) {
 }
 
 export function ProjectWait({ project, task }: { project: Project | undefined; task?: string }) {
-  const why = (task !== undefined && fullFor(project, task)) || project?.limits?.warning;
+  const full = task !== undefined && fullFor(project, task);
+  const why = [full, project?.limits?.warning].filter(Boolean).join(" · ");
   if (!project || !why) return null;
   return <p className="note"><Inert text={why} /> · <a href={toSettings(project.id, "work", "limits")}>Change limit</a></p>;
 }

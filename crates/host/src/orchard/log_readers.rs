@@ -122,8 +122,9 @@ impl Orchard {
         if let Err(why) = &ready
             && why.error == Problem::Busy
         {
-            let was = lock(&self.log_model_waits).insert(one.id.clone(), why.message.clone());
-            if was.as_ref() != Some(&why.message) {
+            let reason = super::beforehand::WaitReason::from_refusal(why.clone(), true);
+            let was = lock(&self.log_model_waits).insert(one.id.clone(), reason.clone());
+            if was != Some(reason) {
                 self.tasks_changed(vec![one.task.clone()]);
             }
             return None;
@@ -151,7 +152,10 @@ impl Orchard {
             .await?
             .wait(Some(&one.task), true)
         {
-            return Err(Refusal::new(Problem::Busy, wait.to_string()));
+            return Err(Refusal {
+                project_limit: Some(true),
+                ..Refusal::new(Problem::Busy, wait.to_string())
+            });
         }
         let logs = one.logs.as_ref().ok_or_else(|| nothing_here("log"))?;
         let account = self.account(&logs.agent.account).await?;
