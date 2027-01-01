@@ -2,7 +2,7 @@
 
 Orchard should be able to run its own development while you are away from your desk. Only one Host decides what may happen. Each approval applies to exactly what you saw.
 
-This is the plan agreed on December 29, 2026. See [where Orchard stands](handoff.md) for what works today. The labels below give the current order where an older issue says otherwise.
+See [where Orchard stands](handoff.md) for what works today. The labels below give the current order where an older issue says otherwise.
 
 ## [Version 6](https://github.com/Zulbi-Labs/Orchard/labels/v6) · Take one task from design to merge
 
@@ -12,9 +12,15 @@ Give Orchard one task with one change. From the approved design through review a
 
 One task can cover several pull requests. Orchard follows the rollout you approved. It can open a flag once the changes it needs are merged and live, then clean it up afterward. You can save your own copy of a workflow without changing approved tasks, and grant one task only the actions it needs on an external artifact.
 
+## [Version 6.2](https://github.com/Zulbi-Labs/Orchard/labels/v6.2) · Follow work from the first report
+
+Let the Lead [sort reports](https://github.com/Zulbi-Labs/Orchard/issues/723) from a channel or queue. Choose per source [whether work may start by itself](https://github.com/Zulbi-Labs/Orchard/issues/724). Give each step [a goal and the steps it needs](https://github.com/Zulbi-Labs/Orchard/issues/739). [Adjust one task](https://github.com/Zulbi-Labs/Orchard/issues/740) as its design changes and [build a private prototype](https://github.com/Zulbi-Labs/Orchard/issues/726) while others decide.
+
+Let [artifact types](https://github.com/Zulbi-Labs/Orchard/issues/717) say what they support and [how to show their work](https://github.com/Zulbi-Labs/Orchard/issues/725). Keep [one review task](https://github.com/Zulbi-Labs/Orchard/issues/722) until the pull request closes or merges. Follow [named stages](https://github.com/Zulbi-Labs/Orchard/issues/716), even [in another service](https://github.com/Zulbi-Labs/Orchard/issues/720), and [wake an agent](https://github.com/Zulbi-Labs/Orchard/issues/721) to look into trouble.
+
 ## [Version 7](https://github.com/Zulbi-Labs/Orchard/labels/v7) · Get back to a working state
 
-Go back after a bad update or restore a backup on another disk. Both paths use the same kind of verified copy. One manual backup command waits for a quiet moment to copy saved work. See what the copy includes and which build can use it. Projects and threads come back paused. On a replacement, confirm once that the old installation is off for good. Resume one project at a time.
+Go back after a bad update or restore a backup on another disk. Both paths use the same verified copy format. One manual backup command waits for a quiet moment to copy saved work. See what the copy includes and which build can use it. Projects and threads come back paused. On a replacement, confirm once that the old installation is off for good. Resume one project at a time.
 
 ## [Version 8](https://github.com/Zulbi-Labs/Orchard/labels/v8) · Decide from a phone
 
