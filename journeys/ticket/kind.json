@@ -48,6 +48,7 @@
     },
     {
       "name": "comment",
+      "effect": "comment",
       "title": "Write a comment",
       "says": "Adds a comment.",
       "input": [{ "name": "text", "title": "Text", "type": "long_text" }],

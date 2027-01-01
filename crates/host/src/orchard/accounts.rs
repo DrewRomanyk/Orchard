@@ -86,10 +86,14 @@ pub enum Ask {
     Often,
     /// If it said nothing definite the last time, and it is time to ask again.
     Due,
+    /// An approved start waits for this account to return, even without a page open.
+    Waiting,
     /// In any case. If somebody else is asking it already, that answer can be from before the owner
     /// signed in another way. So it is asked again after that one.
     Now,
 }
+
+type Observation = (bool, Option<orchard_store::SignIn>);
 
 /// What a tool said about itself.
 #[derive(Clone, Default)]
@@ -287,7 +291,11 @@ impl Bill {
         let (server, passing) = (&self.server, false);
         let Some(route) = &self.route else {
             let text = no_place(server);
-            return Some(WhyNot { text, passing });
+            return Some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         };
         let has_proxy = matches!(route, Route::Proxy { .. });
         let Some(Holder {
@@ -297,7 +305,11 @@ impl Bill {
         }) = holder
         else {
             let text = format!("Nothing starts on this account. {NOT_HELD}");
-            return has_proxy.then_some(WhyNot { text, passing });
+            return has_proxy.then_some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         };
         let port = port.get().copied().unwrap_or_default();
         if let Some(why) = OnlyGateway::never(server, route, port) {
@@ -308,7 +320,11 @@ impl Bill {
                 }
             };
             let text = format!("Nothing starts on this account. {why}. {next}");
-            return Some(WhyNot { text, passing });
+            return Some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         }
         if let Some(mut why) = OnlyGateway::why_not_there(server, route, LOOKS) {
             if !why.passing {
@@ -322,7 +338,11 @@ impl Bill {
         let text = format!(
             "Nothing starts on this account, because Orchard has to keep its tool to {server}. {why}"
         );
-        Some(WhyNot { text, passing })
+        Some(WhyNot {
+            signed_out: false,
+            text,
+            passing,
+        })
     }
 }
 
@@ -590,11 +610,17 @@ impl Tools {
         })
     }
 
-    /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
-    /// the answer. `at` is this moment. Blocks.
-    pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
-        self.find(id)
-            .is_some_and(|tool| tool.ask(when, at, self.holder.as_ref()))
+    /// The change and the sign-in that went with it, from one answer. Another call can
+    /// replace that answer as soon as the tool returns.
+    pub fn observe(&self, id: &str, when: Ask, at: &str) -> Observation {
+        self.find(id).map_or((false, None), |tool| {
+            tool.ask(when, at, self.holder.as_ref())
+        })
+    }
+
+    #[cfg(test)]
+    fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
+        self.observe(id, when, at).0
     }
 
     /// Why this account cannot be used now, in plain words. A good answer counts until there is
@@ -734,11 +760,11 @@ impl Tools {
 
     /// Why such a start could not go, from what the tool said last. Asks nobody, but waits for whoever
     /// asks it at this moment. Blocks.
-    pub fn known_misfit(
+    pub fn known_misfit<T>(
         &self,
         id: &str,
-        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
-    ) -> Option<String> {
+        unfit: impl Fn(&[OfferedModel]) -> Option<T>,
+    ) -> Option<T> {
         let tool = self.find(id)?;
         if !tool.named.is_empty() {
             return unfit(&tool.named());
@@ -857,6 +883,7 @@ impl Tools {
         let found = found.unwrap_or_else(|_| {
             let text = format!("Orchard could not read from {} what is left", tool.name);
             Err(WhyNot {
+                signed_out: false,
                 text,
                 passing: true,
             })
@@ -1021,7 +1048,7 @@ impl Tools {
                     program: program.clone(),
                     args: vec!["stand-in".into()],
                     script,
-                    model: says.as_ref().and_then(|says| played(&says.models, asked)),
+                    model: played(says.as_ref().map_or(&[], |s| &s.models), asked),
                 }))
             }
         }
@@ -1343,6 +1370,7 @@ impl Tool {
         };
         match when {
             Ask::Often => asked.elapsed() >= FRESH,
+            Ask::Waiting => asked.elapsed() >= fault::limit("waiting for sign-in", FRESH),
             Ask::Due => known.miss.as_ref().is_some_and(|miss| {
                 let wait = AGAIN[miss.in_a_row.min(AGAIN.len()) - 1];
                 asked.elapsed() >= wait
@@ -1351,7 +1379,7 @@ impl Tool {
         }
     }
 
-    fn ask(&self, when: Ask, at: &str, holder: Option<&Holder>) -> bool {
+    fn ask(&self, when: Ask, at: &str, holder: Option<&Holder>) -> Observation {
         let called = Instant::now();
         let _asking = if when == Ask::Now {
             lock(&self.asking)
@@ -1359,11 +1387,11 @@ impl Tool {
             match self.asking.try_lock() {
                 Ok(asking) => asking,
                 Err(TryLockError::Poisoned(asking)) => asking.into_inner(),
-                Err(TryLockError::WouldBlock) => return false,
+                Err(TryLockError::WouldBlock) => return (false, None),
             }
         };
         if !self.is_asked(when, Some(called)) {
-            return false;
+            return (false, None);
         }
         let began = Instant::now();
         let (mut version, mut who) = (None, None);
@@ -1376,10 +1404,12 @@ impl Tool {
                 found.why_not.or_else(held)
             }
             How::Missing { program, path } => Some(WhyNot {
+                signed_out: false,
                 text: not_found(&self.name, program, path),
                 passing: false,
             }),
             How::Refused(why) => Some(WhyNot {
+                signed_out: false,
                 text: why.clone(),
                 passing: false,
             }),
@@ -1391,13 +1421,19 @@ impl Tool {
             lock(&self.left).forget();
         }
         let was = known.shown();
+        let sign_in = match &why_not {
+            None => Some(orchard_store::SignIn::In(who.clone())),
+            Some(why) if why.signed_out => Some(orchard_store::SignIn::Out),
+            Some(why) if why.passing => Some(orchard_store::SignIn::Uncertain),
+            _ => None,
+        };
         let found = Found {
             version,
             why_not,
             who,
         };
         *known = std::mem::take(&mut *known).after(found, began, at);
-        known.shown() != was
+        (known.shown() != was, sign_in)
     }
 
     fn named(&self) -> Vec<OfferedModel> {
@@ -1943,6 +1979,7 @@ mod tests {
 
     fn says(told: &Told, text: &str, passing: bool) {
         *lock(&told.says) = Some(WhyNot {
+            signed_out: false,
             text: text.into(),
             passing,
         });
@@ -2018,6 +2055,7 @@ mod tests {
         *lock(&tool.left) = Some(Ok(weekly(11)));
         assert_eq!(left(&tools, "first").unwrap(), "first");
         let slow = WhyNot {
+            signed_out: false,
             text: "It is slow".into(),
             passing: true,
         };
@@ -2154,6 +2192,7 @@ mod tests {
         assert_eq!(known(), None, "never an old one");
         lock(&tools.known[0].left).forget();
         let why = WhyNot {
+            signed_out: false,
             text: "It took too long".into(),
             passing: true,
         };
@@ -2225,7 +2264,11 @@ mod tests {
         assert_eq!(left(&tools, "soon").unwrap(), "first");
         let out_and_in = || {
             says(&tool, "It is signed out", false);
-            tools.ask("codex", Ask::Now, AT);
+            lock(&tool.says).as_mut().unwrap().signed_out = true;
+            assert_eq!(
+                tools.observe("codex", Ask::Now, AT),
+                (true, Some(orchard_store::SignIn::Out))
+            );
             *lock(&tool.says) = None;
             tools.ask("codex", Ask::Now, AT);
         };
@@ -2589,6 +2632,7 @@ mod tests {
         }
         for (why, passing) in [(None, false), (Some("It is signed out"), true)] {
             *lock(&tool.says) = why.map(|why: &str| WhyNot {
+                signed_out: false,
                 text: why.into(),
                 passing: !passing,
             });

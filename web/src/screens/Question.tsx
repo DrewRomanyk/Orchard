@@ -425,7 +425,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
-      <NotListed account={account} asks={phase.run?.asks} alone />
+      <NotListed account={account} asks={phase.run?.asks} goesOn={goesOn} alone />
       <DesignWaits view={view} />
       <Bill account={account} />
       <BeforeStart account={account} />

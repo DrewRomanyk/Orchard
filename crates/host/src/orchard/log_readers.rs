@@ -111,14 +111,29 @@ fn whole_text(looked: Reply<Then>) -> Result<String, String> {
 impl Orchard {
     /// Everything that somebody needs who reads the logs since this time, or why it is not there. The owner
     /// has to hear of any failure in the end, so none is only an error.
-    pub(super) async fn fetch_logs(&self, all: &AllKinds, one: &RolloutView, from: i64) -> ToHand {
+    pub(super) async fn fetch_logs(
+        &self,
+        all: &AllKinds,
+        one: &RolloutView,
+        from: i64,
+    ) -> Option<ToHand> {
         let mut until = self.clock();
         let ready = self.logs_for(all, one, from, &mut until).await;
-        ToHand {
+        if let Err(why) = &ready
+            && why.error == Problem::Busy
+        {
+            let was = lock(&self.log_model_waits).insert(one.id.clone(), why.message.clone());
+            if was.as_ref() != Some(&why.message) {
+                self.tasks_changed(vec![one.task.clone()]);
+            }
+            return None;
+        }
+        lock(&self.log_model_waits).remove(&one.id);
+        Some(ToHand {
             from,
             until,
             ready: ready.map_err(|refusal| refusal.message),
-        }
+        })
     }
 
     /// It asks the tool of the agent first, so that a log is read only for an agent that can work.
@@ -136,7 +151,13 @@ impl Orchard {
         // The owner cannot start this one. What they can do is to let the flag go up.
         let too_little =
             |refusal: Refusal| failed(refusal.message.replace(YOURSELF, "").trim_end().into());
-        let mut rest = rest.map_err(too_little)?;
+        let mut rest = rest.map_err(|why| {
+            if why.error == Problem::Busy {
+                why
+            } else {
+                too_little(why)
+            }
+        })?;
         let base = self.no_files().await?;
         let turn = self.artifacts.turn(&logs.artifact).await;
         fault::point("logs are fetched");
@@ -238,6 +259,8 @@ impl Orchard {
             taken_up: vec![],
             told_before: vec![],
             findings: vec![],
+            earlier_review: None,
+            repair: None,
             commands: None,
             project_files: None,
             artifacts: vec![],

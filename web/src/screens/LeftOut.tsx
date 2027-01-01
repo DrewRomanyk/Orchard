@@ -1,3 +1,4 @@
+import { useApprovalLinks } from "./TaskAccess.tsx";
 import { Commit } from "../ui/comparison.tsx";
 import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
@@ -71,13 +72,15 @@ export function BringItBack({ task, left }: { task: Task; left: NonNullable<Task
   const change = useChange();
   const { phases } = leftOut(task)!;
   const it = phases.length === 1 ? "it" : "them";
-  const shown = useShown({ id: left.id }, { id: LEFT_OUT });
+  const links = useApprovalLinks(task);
+  const shown = useShown({ id: left.id, ...links.facts }, { id: LEFT_OUT, ...links.names });
   return (
     <>
+      {links.lines}
       <p>An agent can do {it} then.{task.startsBefore && " Nothing starts by itself with that, also not what you let start before. You can let it start again."}</p>
       {task.waitedForBy.length > 0 && <p>Whatever waits until this task is accepted waits again. A worker that has begun goes on.</p>}
       <Act change={change} shown={shown} onAct={(was) =>
-        void change.send<Task, BringBack>(paths.task(task.id) + "/bring-back", { leftOut: was.id }, {
+        void change.send<Task, BringBack>(paths.task(task.id) + "/bring-back", { leftOut: was.id, ...(was.access.length && { access: was.access }) }, {
           say: `${list(phases)} ${phases.length === 1 ? "is" : "are"} back. Nothing has started.`, shows: paths.read.task(task.id), focus: "title",
         })}><span>Bring {it} back</span></Act>
     </>

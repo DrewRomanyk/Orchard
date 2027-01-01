@@ -14,12 +14,13 @@ use tokio::time::{Duration, Instant};
 use super::{
     Orchard, Reply, SPACE,
     accounts::RestNow,
-    asks::{self, For},
+    asks,
     beforehand::may_spend,
     blocking, fault,
     first::StartedBy,
     lock,
     owner::{did, refused},
+    resolve_start::{Bound, When},
     sentence, show,
 };
 use crate::types::*;
@@ -51,6 +52,7 @@ fn ended_because(why: Over) -> String {
 
 /// What the tools said against a start, so that they are not asked again after every change.
 pub(super) struct InVain {
+    pub account: String,
     generation: i64,
     asked: Instant,
     why: Refusal,
@@ -409,9 +411,6 @@ impl Orchard {
         if let Some(why) = self.was_asked_in_vain(one) {
             return Err(why);
         }
-        if let Err(why) = self.is_known_to_have(&account, &one.asks).await {
-            return self.has_it_no_more(one, why).await;
-        }
         if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
@@ -429,9 +428,23 @@ impl Orchard {
             true => self.leaves_the_rest(&account).await?,
             false => None,
         };
-        let asked = self.ask_for_this_start(one, &account).await;
-        let Some((who, known)) = asked.inspect_err(|why| self.asked_in_vain(one, why))? else {
-            return Ok(());
+        let asked = self.after_reset(one, &account, false).await;
+        let (who, known) = match asked {
+            Ok(answer) => answer,
+            Err(why) if why.error == Problem::Outdated => {
+                self.store
+                    .limit_choice_is_over(one.choice, Over::Person)
+                    .await?;
+                self.changed();
+                return Ok(());
+            }
+            Err(why) if why.error == Problem::Blocked => {
+                return self.has_it_no_more(one, why).await;
+            }
+            Err(why) => {
+                self.asked_in_vain(one, &why);
+                return Err(why);
+            }
         };
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
@@ -470,22 +483,50 @@ impl Orchard {
         Ok(())
     }
 
-    /// Whether the tools let it start, and who is signed in there. `None` if the choice counts no more.
-    async fn ask_for_this_start(
+    pub(super) async fn after_reset(
         &self,
         one: &ToGoOn,
         account: &AccountView,
-    ) -> Reply<Option<(Option<String>, Known)>> {
-        if let Err(why) = self.can_ask(account, &one.asks, For::Start).await {
-            self.has_it_no_more(one, why).await?;
-            return Ok(None);
+        preview: bool,
+    ) -> Reply<(Option<String>, Known)> {
+        use orchard_core::beforehand::Moment;
+        if preview {
+            self.ask_right_now(&one.account).await?;
+            if limit::counts_the_rest(one.step) {
+                self.leaves_the_rest(account).await?;
+            }
+        }
+        let known = self
+            .who_is_at(&one.own, &one.account)
+            .await
+            .map_err(|why| Refusal::new(Problem::Busy, why.message))?;
+        if known != one.known {
+            return Err(Refusal::new(
+                Problem::Outdated,
+                format!("Confirm who may pay for {} again.", account.name),
+            ));
         }
         let who = self.tools.who(&one.account);
-        Ok(Some((who, self.who_is_at(&one.own, &one.account).await?)))
+        let bound = Bound {
+            phase: &one.phase,
+            account,
+            asks: &one.asks,
+            person: who.as_deref(),
+            limited: one.waits,
+            same: false,
+        };
+        let at = if preview {
+            When::Resume(Moment::Start)
+        } else {
+            When::Approved(Moment::Start)
+        };
+        self.resolve_bound(bound, at).await?;
+        Ok((who, known))
     }
 
     fn asked_in_vain(&self, one: &ToGoOn, why: &Refusal) {
         let vain = InVain {
+            account: one.account.clone(),
             generation: one.generation,
             asked: Instant::now(),
             why: why.clone(),

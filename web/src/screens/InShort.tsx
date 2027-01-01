@@ -43,8 +43,8 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
       : item.kind === "rollout" ? <Inert text={item.detail} />
       : item.kind === "wish" ? "Decide whether it is opened"
       : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
-      : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;
-    return { kind: KIND[item.kind] ?? "Task", state: item.kind as State, title, about, ...(STANDALONE.has(item.kind) && { standalone: true }) };
+      : <>{item.kind === "continue" ? "Continue" : "Start"} <Inert text={name} />{item.detail && <>. <Inert text={item.detail} /></>}</>;
+    return { kind: item.kind === "action" && !item.actionId ? "Permission" : KIND[item.kind] ?? "Task", state: item.kind as State, title, about, ...(STANDALONE.has(item.kind) && { standalone: true }) };
   }
   if (line.of === "initiative") return { kind: "Initiative", state: "complete", title: <Inert text={initiative?.name ?? "An initiative"} />, about: "Is it complete?" };
   if (waits) return { kind: "Lead", state: "approve_design", title: <HowMany of={waits} />, about: <TheirTitles of={waits} /> };

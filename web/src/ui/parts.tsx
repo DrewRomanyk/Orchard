@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { TickMark } from "../components/choice.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFailure } from "./failure.ts";
@@ -34,8 +35,9 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who, retry }: {
+export function Act<T extends object>({ checked, children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who, retry }: {
   children: ReactNode;
+  checked?: boolean;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
@@ -92,7 +94,9 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      className={cn(checked !== undefined ? "flex min-h-touch cursor-pointer items-center gap-2 text-sm font-semibold" : buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      role={checked === undefined ? undefined : "checkbox"}
+      aria-checked={checked}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
@@ -119,6 +123,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
         onAct(facts);
       }}
     >
+      {checked !== undefined && <TickMark checked={checked} />}
       {name}
     </button>
   );

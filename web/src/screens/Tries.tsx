@@ -3,7 +3,8 @@ import type { Account, Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
-import { currentTry, isRunning, triesSay } from "../ui/words.ts";
+import { agentFor } from "../ui/phases.ts";
+import { count, currentTry, isRunning, triesSay } from "../ui/words.ts";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { Stuck } from "./Limit.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
@@ -15,13 +16,18 @@ export const MOST = 3;
 const OFTEN = { 0: "Never", 1: "Once", 2: "Twice", 3: "3 times" };
 
 /** Beside a start: how often Orchard may send the work back by itself, and how many runs that can be. */
-export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: number) => void } & Omit<Parameters<typeof triesSay>[0], "tries">) {
+export function HowOften({ tries, set, reviews = [], ...what }: {
+  tries: number; set: (tries: number) => void; reviews?: { reviewers: number; runs: number }[];
+} & Omit<Parameters<typeof triesSay>[0], "tries">) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const reviewers = reviews.reduce((n, group) => n + group.reviewers, 0);
+  const runs = reviews.reduce((n, group) => n + group.runs, 0);
   return (
     <>
+      {reviewers > 0 && <p>{count(reviewers, "reviewer")}, up to {count(runs, "run")}</p>}
       <p className="text-muted-foreground">
-        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch touch:-my-3" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
       </p>
       {open && (
         <fieldset id={id}>
@@ -56,7 +62,7 @@ export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskV
           {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
         </ol>
       )}
-      {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} />}</More>}
+      {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} retry={phase.id} />}</More>}
     </section>
   );
 }
@@ -80,7 +86,7 @@ function Next({ phase, task, accounts, said }: { phase: Phase; task: Task; accou
   return (
     <>
       <p><Inert text={next.says} /></p>
-      {stuck && <Stuck kept={task.kept} what="It could not go back yet:" says={stuck} account={accounts?.find((one) => one.id === yes?.accountId)} />}
+      {stuck && <Stuck kept={task.kept} what="It could not go back yet:" says={stuck} account={accounts?.find((one) => one.id === (yes && agentFor(yes, phase.id).accountId))} />}
       {yes && <AskMeFirst task={task} number={yes.number} focus="title" />}
     </>
   );

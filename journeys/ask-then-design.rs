@@ -199,6 +199,62 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     orchard.stop();
 }
 
+#[test]
+fn a_newer_unsent_brief_does_not_change_the_starts_shown_for_a_design() {
+    let script = DESIGNS_AT_ONCE.replace("\"Quiet from ten.\"", &json!(TWO_CHANGES).to_string());
+    let (place, orchard, id) = begin(&script);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let designed = orchard.until_status(&id, DESIGNS, "done");
+    let plan = || orchard.get(&format!("/api/tasks/{id}/approval-plan"));
+    let before = plan();
+    let brief = json!({"after":2, "text":"What about weekends?", "isDesign":false});
+    let task = orchard.tap(&format!("/api/tasks/{id}/design"), &brief);
+    assert_eq!(task["design"]["latest"]["number"], 3);
+    assert_eq!(task["designing"]["design"]["number"], 2);
+    assert_eq!(task["namesChanges"], designed["namesChanges"]);
+    let shown = plan();
+    assert_eq!(shown, before);
+    let names = [BUILDS, "Verify", "Review"];
+    let ids = names.map(|name| phase(&task, name)["id"].clone());
+    assert_eq!(shown["open"], json!(ids));
+    assert_eq!(
+        shown["copies"],
+        json!([{"title":"Quiet hours on the page", "steps":ids}])
+    );
+    assert_eq!(shown["changes"], 2);
+    assert_eq!(shown["runs"], json!([6, 8, 10, 12]));
+    let mut yes = without_review(&task);
+    yes["revision"] = task["designing"]["design"]["number"].clone();
+    yes["changes"] = read_changes(&task);
+    let mut starts = starts_itself(&orchard, &task, BUILDS);
+    starts["phases"] = seen_phases(&task, &names).into();
+    starts["choices"] =
+        json!(ids.map(|id| json!({"phaseId":id,"accountId":STAND_IN,"source":"task"})));
+    starts["tries"] = 2.into();
+    yes["startsItself"] = starts;
+    let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &yes);
+    assert_eq!(approved["design"]["publication"]["revision"], 2);
+    assert_eq!(approved["startsItself"]["tries"], 2);
+    let lines = approved["changes"].as_array().unwrap();
+    assert_eq!(json!(lines.len()), shown["changes"]);
+    let authorized = place.rows(
+        "SELECT phase FROM beforehand_phases
+        WHERE number=(SELECT max(number) FROM beforehand) ORDER BY phase",
+    );
+    let mut steps: Vec<_> = lines
+        .iter()
+        .flat_map(|line| line["phaseIds"].as_array().unwrap())
+        .map(text)
+        .collect();
+    steps.sort();
+    assert_eq!(authorized, steps);
+    for tries in 0..=3 {
+        assert_eq!(shown["runs"][tries], authorized.len() + lines.len() * tries);
+    }
+    orchard.stop();
+}
+
 /// The owner asks whoever designed for changes, after somebody reviewed it.
 fn sends_back(orchard: &Orchard, read: &Value) {
     let id = text(&read["id"]);

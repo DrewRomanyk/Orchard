@@ -158,6 +158,20 @@ impl Agent {
 /// The same one goes on only inside of its own phase of the workflow, and never into a review or out of
 /// one, so nobody who made something reviews it here. The store looks for `last` only where that holds.
 pub fn next(last: Option<Facts<'_>>) -> Agent {
+    next_with_model(last, false)
+}
+
+/// A repeated request in the same conversation keeps what the tool actually asked for. An
+/// alias may point to a different model today. A different request is still a new choice.
+pub fn kept_model<'a>(
+    (before, now): (Option<&str>, Option<&'a str>),
+    recorded: Option<&'a str>,
+) -> Option<&'a str> {
+    if before == now { recorded.or(now) } else { now }
+}
+
+/// A choice for the retained conversation can supply a name when the tool did not record one.
+pub fn next_with_model(last: Option<Facts<'_>>, keep: bool) -> Agent {
     let Some(last) = last else {
         return Agent::First;
     };
@@ -166,9 +180,12 @@ pub fn next(last: Option<Facts<'_>>) -> Agent {
         (Some(_), Some(_)) => Some(Why::OtherPerson),
         _ => Some(Why::UnknownPerson),
     };
-    let model = match last.chosen {
+    let now = kept_model(last.chosen, last.had);
+    let model = match (last.chosen.0, now) {
         // By itself the tool can take another one today, so the old one has to be named to it.
         (None, None) => last.had.is_none().then_some(Why::UnknownModel),
+        (_, Some(_)) if keep && last.had.is_none() => None,
+        (_, Some(now)) if last.had.is_some() => (last.had != Some(now)).then_some(Why::OtherModel),
         // The page sends the full name, also of what was left to the tool or had a short name then.
         (then, now) => {
             (then != now && (now.is_none() || last.had != now)).then_some(Why::OtherModel)
@@ -244,6 +261,30 @@ mod tests {
             ..GOOD
         };
         assert_eq!(next(Some(by_itself)), Agent::New(Why::UnknownModel));
+        assert_eq!(
+            super::next_with_model(Some(by_itself), true),
+            Agent::New(Why::UnknownModel)
+        );
+        assert_eq!(
+            super::next_with_model(
+                Some(Facts {
+                    had: Some("large"),
+                    ..by_itself
+                }),
+                true
+            ),
+            Agent::Same
+        );
+        assert_eq!(
+            super::next_with_model(
+                Some(Facts {
+                    chosen: (None, Some("large")),
+                    ..by_itself
+                }),
+                true
+            ),
+            Agent::Same
+        );
         let named = Facts {
             had: Some("large"),
             ..by_itself
@@ -265,6 +306,26 @@ mod tests {
             assert_eq!(next(Some("big-2"), Some("big-3")), other);
             assert_eq!(next(None, Some("big-2")), other, "nobody knows it");
         }
+    }
+
+    #[test]
+    fn the_short_name_of_a_conversation_keeps_its_recorded_model() {
+        let original = Some("claude-opus-5-6");
+        let short = Some("opus");
+        assert_eq!(kept_model((short, short), original), original);
+        let last = Facts {
+            chosen: (short, short),
+            had: original,
+            ..GOOD
+        };
+        assert_eq!(next(Some(last)), Agent::Same);
+        assert_eq!(
+            next(Some(Facts {
+                chosen: (short, Some("claude-opus-6")),
+                ..last
+            })),
+            Agent::New(Why::OtherModel)
+        );
     }
 
     #[test]

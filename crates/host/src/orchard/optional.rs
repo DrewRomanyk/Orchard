@@ -14,7 +14,11 @@ pub fn parts(workflow: &Workflow) -> Vec<store::Optional> {
     let mut all: Vec<store::Optional> = Vec::new();
     for step in &workflow.steps {
         let phase = step.phase.as_ref().zip(step.phase_optional.as_ref());
-        let step = step.optional.as_ref().map(|worth| (&step.name, worth));
+        let worth = step
+            .optional
+            .as_ref()
+            .or_else(|| (step.parallel == Some(true)).then_some(&step.purpose));
+        let step = worth.map(|worth| (&step.name, worth));
         let its = [(Part::Phase, phase), (Part::Step, step)];
         for (part, one) in its {
             let Some((name, worth)) = one else { continue };
@@ -130,6 +134,10 @@ pub fn of(
     let shown = parts.iter().map(|one| {
         let says = (advised.iter()).find(|says| (says.part, &says.name) == (one.part, &one.name));
         Optional {
+            review_group: steps
+                .iter()
+                .find(|s| one.part == Part::Step && s.name == one.name && s.parallel == Some(true))
+                .and_then(|s| s.part_of.clone()),
             part: shown(one.part),
             name: one.name.clone(),
             worth: one.worth.clone(),
@@ -190,6 +198,7 @@ pub fn off(task: &store::TaskSummary) -> Option<Vec<OffStep>> {
         let before =
             (task.phases.iter()).filter(|phase| (place(phase.line.as_deref()), phase.number) < own);
         OffStep {
+            shares_agent: step.shares_agent.then_some(true),
             id: step.id.clone(),
             name: step.name.clone(),
             after: before.count(),

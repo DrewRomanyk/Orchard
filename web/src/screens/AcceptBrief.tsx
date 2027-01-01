@@ -9,6 +9,7 @@ import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
+import { StepAgents } from "./StepAgents.tsx";
 import { AgentLine } from "./AgentLine.tsx";
 import { Stops } from "./Approve.tsx";
 import { Plan } from "./Begin.tsx";
@@ -52,7 +53,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const { latest, untouched } = task.design;
   const now = {
     revision: brief.number, text: brief.text, newest: latest.number, accepted: yesFor(task, DESIGNS), plan: task.plan.version,
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.all),
     closes: task.requests.filter(({ state }) => state === "open").map(({ id, version, ask }) => ({ id, version, ask })),
     running: steps.filter(({ status }) => status === "working").map((one) => ({ id: one.id, name: one.name, accountId: one.run!.accountId, generation: one.run!.generation })),
     undoes: steps.filter(({ id }) => undoes.includes(id)).map(({ id, name }) => ({ id, name })),
@@ -76,7 +77,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), undoes: was.undoes.map(({ id }) => id), ...(startsItself && { startsItself }),
     }, {
       say: (now) => `${edit ? "Saved and sent" : "Sent"} brief r${number}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: [draft, ...(edit ? [edit.key] : [])], refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: [draft, `steps ${task.id}`, ...(edit ? [edit.key] : [])], refused: () => setRefused(startsItself !== undefined),
       // Whatever the owner typed meanwhile goes on from the revision that this saved.
       done: () => {
         const more = edit && host.draft<TextDraft>(edit.key);
@@ -92,7 +93,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const button = edit && later ? edit.only : (
     <Act look="go" change={change} shown={shown} about={isUntouched && "untouched"} off={off || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return send(was);
-      const itself = starting(was, chosen);
+      const itself = starting(was, chosen, keeps);
       if (itself) send(was, { ...itself, ...(keeps && { keep: true }) });
     }}>{ways[begins ? "now" : "later"]}</Act>
   );
@@ -113,10 +114,10 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       {now.undoes.length > 0 && !(edit && later) && <p>This is another brief, so <Inert text={list(now.undoes.map(({ name }) => name))} /> {now.undoes.length === 1 ? "is" : "are"} done again.{task.designing?.versions.length ? ` ${nameOf(task, task.designing.versions.at(-1)!.revision)} of the design stays to read.` : ""}</p>}
       <Plan task={task} />
       {projectUnread && <Unread />}
-      <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
+      <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks, mixed: chosen.agents.length > 0 } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
-      {begins && <AgentLine short alone does="Designs it" accounts={accounts} of={itself.agent} whyNot={(a) => whyNotItself(a)} />}
+      {begins && <AgentLine short alone showBill={false} does="Designs it" accounts={accounts} of={itself.agent} whyNot={whyNotItself} steps={<StepAgents inline of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />} />}
       {begins && <HeldBack task={task} held={isHeld(task, project)} chosen={chosen} />}
       <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first." : "It only designs. You approve the design before anything is built."}</p>
       {isUntouched && <p id="untouched" className="note"><Inert text={stillTemplate(isUntouched)} /></p>}

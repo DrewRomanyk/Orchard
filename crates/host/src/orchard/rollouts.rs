@@ -1277,7 +1277,11 @@ impl Orchard {
     fn fetch_soon(&self, all: AllKinds, one: RolloutView, from: i64) {
         if lock(&self.fetching).insert(one.id.clone()) {
             self.spawn(|orchard| async move {
-                let to_hand = orchard.fetch_logs(&all, &one, from).await;
+                let Some(to_hand) = orchard.fetch_logs(&all, &one, from).await else {
+                    // The next pass asks again for the same interval. No logs have been handed over.
+                    lock(&orchard.fetching).remove(&one.id);
+                    return;
+                };
                 fault::point("logs fetched");
                 orchard.move_with(&one.id, Some(to_hand)).await;
             });
@@ -1535,6 +1539,11 @@ impl Orchard {
             let titles = self.titles_of_artifacts().await?;
             for one in &all {
                 let mut shown = shown(one, &titles);
+                if one.ended.is_none()
+                    && let Some(why) = lock(&self.log_model_waits).get(&one.id)
+                {
+                    shown.now = format!("The log reader waits. {why}");
+                }
                 if let Some(logs) = &mut shown.logs {
                     let agents = self.log_agents(&one.project, &logs.artifact_id).await?;
                     let mut own = agents

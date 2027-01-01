@@ -40,6 +40,7 @@
       "properties": {
         "name": { "$ref": "#/$defs/text", "maxLength": 60 },
         "optional": { "$ref": "#/$defs/optional" },
+        "parallel": { "const": true, "description": "Two to four independent reviews of the same commit." },
         "designs": {
           "description": "In this phase an agent designs with the owner. Only the first one can be it, and the workflow then has a brief.md. The next phase begins once the owner approved the design.",
           "const": true
@@ -51,8 +52,18 @@
           "items": { "$ref": "#/$defs/step", "not": { "required": ["review", "ownAgent"] } }
         }
       },
-      "if": { "properties": { "steps": { "prefixItems": [{ "required": ["review"] }] } } },
-      "then": { "properties": { "steps": { "maxItems": 1 } } },
+      "if": { "required": ["parallel"] },
+      "then": { "properties": {
+        "optional": false, "designs": false,
+        "steps": { "minItems": 2, "maxItems": 4, "items": {
+          "required": ["review"],
+          "properties": { "optional": false, "ownAgent": false, "readOnly": { "const": true } }
+        } }
+      } },
+      "else": {
+        "if": { "properties": { "steps": { "prefixItems": [{ "required": ["review"] }] } } },
+        "then": { "properties": { "steps": { "maxItems": 1 } } }
+      },
       "dependentSchemas": { "designs": { "properties": {
         "optional": false,
         "steps": {
@@ -74,6 +85,7 @@
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
         },
         "proof": { "$ref": "#/$defs/text", "maxLength": 1000 },
+        "model": { "type": "string", "pattern": "\\S", "maxLength": 128, "description": "Suggested model for this conversation. Only the owner chooses an account." },
         "ownAgent": {
           "description": "Another agent than the one of the phase does this step. After it, the agent of the phase goes on.",
           "const": true

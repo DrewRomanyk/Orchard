@@ -1,1 +1,1 @@
-{ "format": 1, "name": "shop", "version": "1.0.0", "description": "How the bell shop ships.", "skills": [], "workflows": ["ship"] }
+{ "format": 1, "name": "shop", "version": "1.0.0", "description": "How the bell shop ships.", "skills": [], "workflows": ["ship", "together"] }

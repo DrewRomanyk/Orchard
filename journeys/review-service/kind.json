@@ -49,6 +49,7 @@
     },
     {
       "name": "merge",
+      "effect": "merge",
       "title": "Merge",
       "says": "Takes it into the target branch.",
       "input": [],

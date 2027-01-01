@@ -91,6 +91,7 @@ pub struct OptionalView {
 /// A step that no list of the task shows, because it is off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OffStep {
+    pub shares_agent: bool,
     pub id: String,
     pub name: String,
     pub part_of: Option<String>,
@@ -257,7 +258,32 @@ pub(crate) async fn fits(
         let next = (choices.iter()).find(|next| (next.part, &next.name) == (one.part, &one.name));
         one.fixed.is_none() || next.is_some_and(|next| next.on == one.on.unwrap_or(false))
     };
-    Ok(is_each(choices, parts) && now.iter().all(stays))
+    if !is_each(choices, parts) || !now.iter().all(stays) {
+        return Ok(false);
+    }
+    let groups: Vec<(String, String)> =
+        sqlx::query_as("SELECT part_of, name FROM phases WHERE space=? AND task=? AND parallel=1")
+            .bind(space)
+            .bind(task)
+            .fetch_all(tx)
+            .await?;
+    Ok(keeps_reviews(
+        choices,
+        groups
+            .iter()
+            .map(|(group, name)| (group.as_str(), name.as_str())),
+    ))
+}
+
+pub(crate) fn keeps_reviews<'a>(
+    choices: &[Choice],
+    steps: impl Iterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    let mut groups = BTreeMap::new();
+    for (group, name) in steps {
+        *groups.entry(group).or_insert(false) |= is_on(choices, name, Some(group));
+    }
+    groups.values().all(|on| *on)
 }
 
 /// Those of a task, in the order of its workflow.
@@ -444,7 +470,7 @@ pub(crate) async fn off(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<OffStep>>> {
     let rows = sqlx::query(
-        "SELECT p.task, p.id, p.name, p.part_of, coalesce(p.place,p.position) AS place, p.read_only,
+        "SELECT p.task, p.id, p.name, p.part_of, coalesce(p.place,p.position) AS place, p.read_only, p.shares_agent,
         p.line,
         (SELECT coalesce(max(w.generation),0) FROM workers w
             WHERE w.space=p.space AND w.phase=p.id) AS generation
@@ -458,6 +484,7 @@ pub(crate) async fn off(
     let mut all: BTreeMap<String, Vec<OffStep>> = BTreeMap::new();
     for row in &rows {
         let step = OffStep {
+            shares_agent: row.try_get("shares_agent")?,
             id: row.try_get("id")?,
             name: row.try_get("name")?,
             part_of: row.try_get("part_of")?,

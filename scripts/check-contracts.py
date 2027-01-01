@@ -347,7 +347,11 @@ class ContractTests(unittest.TestCase):
                 override.validate(load("artifact", f"overrides/{name}.json"))
         override.validate(json.loads((ROOT / "crates/host/demo/overrides/pull-request.json").read_text(encoding="utf-8")))
         kind = json.loads((ROOT / "journeys/ticket/kind.json").read_text(encoding="utf-8"))
-        validator("artifact", "kind.schema.json").validate(kind)
+        schema = validator("artifact", "kind.schema.json")
+        schema.validate(kind)
+        for effect in ["comment", "change", "merge"]:
+            schema.validate({**kind, "actions": [{**kind["actions"][2], "effect": effect}]})
+        self.assertFalse(schema.is_valid({**kind, "actions": [{**kind["actions"][2], "effect": True}]}))
         whole = {"format": 1, "kind": "orchard/pull-request", "defaults": {"actions": {"close": {"hide": True}}}}
         for case in load("artifact", "overrides/refused.json"):
             with self.subTest(why=case["why"]):

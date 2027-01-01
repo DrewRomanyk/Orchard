@@ -1,5 +1,6 @@
 mod action_rules;
 mod archives;
+mod artifact_access;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -78,6 +79,9 @@ pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
 };
+pub use artifact_access::{
+    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, RuleAccess, WaitingForAccess,
+};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
     Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
@@ -91,7 +95,10 @@ pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
-pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{
+    ByItself, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown, StartsView, StepAgent,
+    ToStart,
+};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
@@ -578,6 +585,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
+        ("runs", "approved_by", "INTEGER"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),
@@ -587,6 +595,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "because",
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
+        ("beforehand", "exact_models", "INTEGER NOT NULL DEFAULT 0 CHECK (exact_models IN (0, 1))"),
+        ("beforehand", "lost_phase", "TEXT"),
+        ("beforehand_phases", "unidentified", "INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1, 2))"),
+        ("beforehand_phases", "keep_model", "INTEGER"),
+        ("beforehand_phases", "retired", "INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1))"),
+        ("beforehand_phases", "agent", "TEXT"),
+        ("beforehand_phases", "person", "TEXT"),
+        ("beforehand_phases", "model", "TEXT"),
+        ("beforehand_phases", "effort", "TEXT"),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
         (
             "beforehand",
@@ -721,6 +738,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("artifact_actions", "runs", "TEXT"),
         ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
@@ -812,6 +830,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
+        ("sendings", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "receipt", "TEXT"),
@@ -848,6 +867,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
         ),
         ("phases", "rollout", "TEXT"),
+        ("beforehand_phases", "review_rounds", "INTEGER NOT NULL DEFAULT 0 CHECK (review_rounds >= 0)"),
+        ("results", "finished_review", "INTEGER NOT NULL DEFAULT 0"),
+        ("phases", "parallel", "INTEGER NOT NULL DEFAULT 0
+            CHECK (parallel = 0 OR (parallel = 1 AND review = 1 AND read_only = 1 AND designs = 0 AND part_of IS NOT NULL))"),
         ("rollouts", "found", "TEXT"),
         ("tasks", "number", "INTEGER"),
         ("artifacts", "source_at", "INTEGER"),
@@ -926,6 +949,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_access = known
+        .get("sendings")
+        .is_some_and(|columns| !columns.contains("created"));
     let only_one_text = known
         .get("beforehand")
         .is_some_and(|columns| !columns.contains("checks_accept"));
@@ -1084,9 +1110,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let made: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
         WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
-            'task_results','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
+            'task_results','step_results','unfinished_reviews','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
             'artifacts_of_tasks')
-        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -1109,6 +1135,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if before_access {
+        artifact_access::upgrade(&mut tx).await?;
+    }
     if only_one_text {
         lead_accepts::before_both_texts(&mut tx).await?;
     }
@@ -1192,6 +1221,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute(
             "UPDATE workers SET undone_after=p.redo_after FROM phases p
             WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
+    if version < 105 {
+        // Apply the same settlement rule to grants from before approvals could end them.
+        tx.execute(
+            "UPDATE plans SET done=done WHERE (space,task) IN (
+                SELECT l.space,l.task FROM artifact_links l JOIN link_access a
+                ON a.space=l.space AND a.link=l.id WHERE a.active)",
         )
         .await?;
     }

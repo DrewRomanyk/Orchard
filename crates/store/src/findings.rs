@@ -54,6 +54,10 @@ pub struct FindingChosen {
 pub struct Sends<'a> {
     /// The result of the review, and each finding that they chose something for.
     pub findings: Option<(&'a str, &'a [FindingChosen])>,
+    /// Even a clear review has its own entry, with no choices.
+    pub others: &'a [(String, Vec<FindingChosen>)],
+    /// The approval whose shared try the owner saw.
+    pub round: Option<i64>,
     pub goes_on: Option<GoesOn<'a>>,
 }
 
@@ -80,6 +84,10 @@ pub struct ChangeReview {
     pub gaps: Vec<String>,
     /// The heaviest first.
     pub findings: Vec<ReviewedFinding>,
+    /// The whole approved group in workflow order. An absent word makes the round incomplete.
+    pub reviewers: Vec<String>,
+    pub complete: bool,
+    pub round: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +154,16 @@ impl Sends<'_> {
                 what + &json(&("findings", review, all.collect::<Vec<_>>()))
             }
         };
+        let mut what = what;
+        if !self.others.is_empty() || self.round.is_some() {
+            what += &json(&("round", self.round));
+            for (review, all) in self.others {
+                let all = all
+                    .iter()
+                    .map(|one| (one.finding, one.choice.name(), one.words.trim()));
+                what += &json(&(review, all.collect::<Vec<_>>()));
+            }
+        }
         match self.goes_on {
             None => what,
             Some(on) => on.told(&what),
@@ -227,6 +245,49 @@ pub(crate) async fn answer(
     Ok(())
 }
 
+pub(crate) struct Member {
+    pub phase: String,
+    pub result: Option<String>,
+    pub word: Option<Word>,
+}
+
+/// Never fall back to an older word if a reviewer is working again, was sent back or lost its result.
+pub(crate) async fn group_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    commit: &str,
+) -> Result<Vec<Member>> {
+    let rows = sqlx::query(
+        "SELECT p.id, r.id AS result, r.review
+        FROM phases a JOIN phases p ON p.space=a.space AND p.task=a.task AND p.line IS a.line AND p.part_of=a.part_of
+        JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+        LEFT JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=?3 AND f.base=?3
+            AND (r.publication=f.publication OR r.decision='accepted')
+            AND r.generation=f.generation AND f.active=0
+            AND r.superseded=0 AND r.decision IS NOT 'sent_back' AND r.review IS NOT NULL
+            AND r.rowid=(SELECT max(o.rowid) FROM results o WHERE o.space=p.space AND o.phase=p.id)
+        WHERE a.space=?1 AND a.id=?2 AND a.parallel=1 AND p.parallel=1
+        ORDER BY p.position",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(commit)
+    .fetch_all(tx)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(Member {
+                phase: row.try_get("id")?,
+                result: row.try_get("result")?,
+                word: row
+                    .try_get::<Option<&str>, _>("review")?
+                    .and_then(Word::named),
+            })
+        })
+        .collect()
+}
+
 /// The newest review of each step that reviews what others of this task made. The review of somebody
 /// else's pull request is the work of its task and no such step.
 pub(crate) async fn of_change(
@@ -236,8 +297,8 @@ pub(crate) async fn of_change(
 ) -> Result<Vec<ChangeReview>> {
     let rows = sqlx::query(
         "SELECT r.id, r.phase, r.files, n.account, r.generation, r.at, r.review, r.outside, r.summary,
-            r.gaps, r.findings, (SELECT c.id FROM phases c WHERE c.space=p.space AND c.task=p.task
-                AND c.position<p.position AND c.read_only=0
+            r.gaps, r.findings, p.parallel, (SELECT c.id FROM phases c WHERE c.space=p.space AND c.task=p.task
+                AND c.line IS p.line AND c.position<p.position AND c.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=c.space AND x.phase=c.id)
                 ORDER BY c.position DESC LIMIT 1) made
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -265,7 +326,34 @@ pub(crate) async fn of_change(
             chosen: chosen.remove(&at),
             answer: said.remove(&at),
         });
+        let phase = row.try_get::<String, _>("phase")?;
+        let group = if row.try_get::<bool, _>("parallel")? {
+            group_at(tx, space, &phase, row.try_get("files")?).await?
+        } else {
+            vec![]
+        };
+        let complete = group.iter().all(|one| one.result.is_some())
+            && (group.is_empty() || group.iter().any(|one| one.result.as_ref() == Some(&result)));
+        let round = if !group.is_empty() && complete {
+            let approvals = crate::beforehand::read(tx, space, Some(task)).await?;
+            approvals
+                .get(task)
+                .filter(|yes| {
+                    yes.ended.is_none()
+                        && group.iter().all(|one| {
+                            yes.begun.iter().any(|step| {
+                                step.id == one.phase && !step.unidentified && step.used < yes.tries
+                            })
+                        })
+                })
+                .map(|yes| yes.number)
+        } else {
+            None
+        };
         all.push(ChangeReview {
+            complete,
+            round,
+            reviewers: group.into_iter().map(|one| one.phase).collect(),
             findings: findings.collect(),
             phase: row.try_get("phase")?,
             of: row.try_get("made")?,
@@ -358,12 +446,77 @@ pub(crate) async fn choose(
     tx: &mut SqliteConnection,
     space: &str,
     (task, phase, after): (&str, &str, &str),
-    (review, all): (&str, &[FindingChosen]),
+    sends: Sends<'_>,
 ) -> Result<bool> {
+    let Some((review, first)) = sends.findings else {
+        return Ok(sends.others.is_empty() && sends.round.is_none());
+    };
     let reviews = of_change(tx, space, task).await?;
-    let Some(newest) = reviews.iter().find(|one| one.result == review) else {
+    let Some(anchor) = reviews.iter().find(|one| one.result == review) else {
         return Ok(false);
     };
+    let mut members: BTreeSet<&str> = anchor.reviewers.iter().map(String::as_str).collect();
+    if members.is_empty() {
+        members.insert(&anchor.phase);
+    } else {
+        let current: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM results WHERE space=? AND id=? AND files=? AND superseded=0 AND decision='accepted')")
+            .bind(space).bind(after).bind(&anchor.commit).fetch_one(&mut *tx).await?;
+        if !current || !anchor.complete || anchor.round != sends.round {
+            return Ok(false);
+        }
+    }
+    let others = sends
+        .others
+        .iter()
+        .map(|(id, all)| (id.as_str(), all.as_slice()));
+    for (review, all) in std::iter::once((review, first)).chain(others) {
+        let Some(newest) = reviews.iter().find(|one| one.result == review) else {
+            return Ok(false);
+        };
+        if !members.remove(newest.phase.as_str())
+            || newest.commit != anchor.commit
+            || !newest.complete
+            || !choose_one(tx, space, phase, after, newest, all).await?
+        {
+            return Ok(false);
+        }
+    }
+    if !members.is_empty() {
+        return Ok(false);
+    }
+    if let Some(number) = sends.round {
+        if anchor.reviewers.is_empty() {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE beforehand_phases SET review_rounds=review_rounds+1 WHERE space=? AND number=? AND phase=?",
+        )
+        .bind(space)
+        .bind(number)
+        .bind(&anchor.phase)
+        .execute(&mut *tx)
+        .await?;
+        for id in &anchor.reviewers {
+            let changed = sqlx::query("UPDATE beforehand_phases SET follows=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2)
+                WHERE space=?1 AND phase=?2 AND number=?3 AND retired=0 AND unidentified=0")
+                .bind(space).bind(id).bind(number).execute(&mut *tx).await?;
+            if changed.rows_affected() != 1 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+async fn choose_one(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    after: &str,
+    newest: &ChangeReview,
+    all: &[FindingChosen],
+) -> Result<bool> {
+    let review = &newest.result;
     let mut named = BTreeSet::new();
     let fits = |one: &FindingChosen| {
         (1..=newest.findings.len() as i64).contains(&one.finding)

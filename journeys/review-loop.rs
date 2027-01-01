@@ -215,14 +215,28 @@ fn finds_it(orchard: &Orchard, page: &str) {
 
 #[test]
 fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
+    review_loop(false);
+}
+
+#[test]
+fn after_losing_the_opening_receipt_only_the_owner_can_request_the_review() {
+    review_loop(true);
+}
+
+fn review_loop(lost_receipt: bool) {
     let place = Place::new();
     let service = Service::new(&place);
     let workflow = one_step(&place);
     place.script("implement", WORKER);
     // The test makes the calls of the Lead.
     place.script("lead", "hang\n");
-    // It dies once the change is open and before it wrote that down.
-    let orchard = Orchard::start_and_die_at(&place, Some("sending ended"));
+    // Both lose the answer on the third commit. One also loses the receipt for opening the draft.
+    let point = if lost_receipt {
+        "sending ended"
+    } else {
+        "sending ended:3"
+    };
+    let orchard = Orchard::start_and_die_at(&place, Some(point));
     let files = json!({ "shown": kind(&orchard)["shown"] });
     orchard.tap("/api/kinds/cafe%2Freview/agree", &files);
     let project = orchard.add_project_with(&place, &json!([]));
@@ -246,22 +260,30 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     // 6. The Host is killed while the draft is published. The service shows it only later, and until then the
     // next Host asks for no second one, although the owner wants it finished. This Host dies at the third
     // commit.
-    orchard.died();
+    let orchard = if lost_receipt {
+        orchard.died();
+        let all = service.folder.join("all");
+        let there = fs::read(&all).unwrap();
+        fs::write(&all, "[]").unwrap();
+        let orchard = Orchard::start_and_die_at(&place, Some("sending ended:2"));
+        let cut = orchard.task(task)["pullRequest"].clone();
+        // #386 concerns intermediate steps. The draft opens before the owner accepts this last one.
+        assert_eq!(cut["beforeYes"], true);
+        let finish = json!({ "shown": cut["shown"], "byItself": cut["becomes"]["byItself"] });
+        let (_, why) = orchard.refused(&format!("{page}/finish"), &finish);
+        let arrives =
+            "The pull request can still arrive, and asking again could open a second one.";
+        assert!(why.starts_with(arrives), "{why}");
+        fs::write(&all, there).unwrap();
+        orchard
+    } else {
+        let opened = sent(&orchard, &service, task);
+        assert_eq!(opened["beforeYes"], true);
+        orchard
+    };
     let created = service.questions("create");
     assert_eq!(created.len(), 1);
     assert_eq!(created[0]["input"]["draft"], true);
-    let all = service.folder.join("all");
-    let there = fs::read(&all).unwrap();
-    fs::write(&all, "[]").unwrap();
-    let orchard = Orchard::start_and_die_at(&place, Some("sending ended:2"));
-    let cut = orchard.task(task)["pullRequest"].clone();
-    // #386 concerns intermediate steps. The draft opens before the owner accepts this last one.
-    assert_eq!(cut["beforeYes"], true);
-    let finish = json!({ "shown": cut["shown"], "byItself": cut["becomes"]["byItself"] });
-    let (_, why) = orchard.refused(&format!("{page}/finish"), &finish);
-    let arrives = "The pull request can still arrive, and asking again could open a second one.";
-    assert!(why.starts_with(arrives), "{why}");
-    fs::write(&all, there).unwrap();
     orchard.until_status(task, STEP, "result");
     orchard.accept(task, STEP, true);
     finds_it(&orchard, page);
@@ -271,6 +293,10 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
         (&json!(7), &json!(true))
     );
     assert_eq!(first["commit"], created[0]["commit"]["id"]);
+    assert_eq!(
+        place.number("SELECT created FROM sendings WHERE onto IS NULL"),
+        Some(i64::from(!lost_receipt))
+    );
     let change = &*format!("/api/artifacts/{}", text(&first["artifactId"]));
     let there = look(&orchard, change);
     assert_eq!(there["afterDraft"]["still"], true, "{there:#}");
@@ -297,9 +323,14 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     assert_eq!(phase(&now, STEP)["result"].get("review"), None);
     assert_eq!(phase(&now, STEP)["status"], "done");
     assert_eq!(*generation(&now), 1);
-    better(&orchard, task, "Sam asks whether an alarm still rings.");
-    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
+    reopen(&orchard, task, "Sam asks whether an alarm still rings.");
+    orchard.resume(task, STEP);
+    orchard.until_status(task, STEP, "result");
+    // A push that finishes between reading Accept and tapping it changes what that tap would send.
     let second = sent(&orchard, &service, task);
+    assert_eq!(second["beforeYes"], true);
+    orchard.accept(task, STEP, true);
+    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
     assert_ne!(second["commit"], first["commit"]);
     assert_eq!(second["artifactId"], first["artifactId"]);
 
@@ -451,6 +482,41 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let there = look(&orchard, change);
     assert_eq!(*field(&there, "checks"), "passed");
     let third = text(&third["commit"]).to_owned();
+    if lost_receipt {
+        // A later match on the branch, author and words is no creation receipt.
+        let asks = || {
+            let inbox = orchard.get("/api/inbox");
+            inbox["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|one| {
+                    one["kind"] == "action"
+                        && one["taskId"] == task
+                        && one["artifactId"] == first["artifactId"]
+                        && one["why"].as_str().is_some_and(|why| {
+                            why.contains("Change ended when the task was accepted")
+                        })
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        until("the owner gets the review request", || !asks().is_empty());
+        let once = asks();
+        assert_eq!(once.len(), 1, "{once:#?}");
+        let proposal = &once[0]["actionId"];
+        assert!(proposal.is_string(), "{once:#?}");
+        assert_eq!(service.acts(), [("make_ready".into(), third.clone())]);
+        let there = orchard.get(change);
+        let yes = json!({
+            "action": "request_review", "input": [], "proposal": proposal,
+            "version": there["version"], "reading": there["reading"],
+            "shown": named(&there["can"], "request_review")["shown"],
+        });
+        let did = orchard.tap(&format!("{change}/act"), &yes);
+        assert_eq!(did["state"], "did", "{did:#}");
+        assert!(asks().is_empty());
+    }
     until("a review is asked for", || {
         let acts = service.acts();
         assert!(

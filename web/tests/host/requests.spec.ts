@@ -16,8 +16,8 @@ async function add(page: Page, link: string) {
   if (!await field.isVisible()) await more(page, "Add an artifact…");
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
-  // The owner's rules count as soon as it is there, so this stands before the tap.
-  await expect(page.getByText("Merge with the bot and Run CI can then happen by themselves, by your rules, also right away.")).toBeVisible();
+  // Only the merge rule can run on the new link without another tap.
+  await expect(page.getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 
@@ -62,6 +62,10 @@ test("a job that is missing is asked for first, and then the bot merges at the f
   const { added, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/43");
   await expect(added.getByRole("heading", { name: "Read a pass without a network", exact: true })).toBeVisible();
+  const change = added.getByRole("region", { name: "Access for this task" }).getByRole("checkbox", { name: "Change" });
+  await expect(change).not.toBeChecked();
+  await change.click();
+  await expect(change).toBeChecked();
   await added.getByText(/^What happened/).click();
   const happened = added.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);

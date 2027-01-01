@@ -160,7 +160,9 @@ impl Desk {
     }
 
     async fn go_on(&self, old: &Worker) -> Result<std::result::Result<Worker, Refusal>> {
-        let went = self.continue_awaited(old, order(CHATGPT, HostOnly)).await?;
+        let went = self
+            .continue_awaited(old, order(CHATGPT, HostOnly), None)
+            .await?;
         Ok(went.map(|handed| handed.worker))
     }
 }
@@ -224,6 +226,7 @@ async fn merge(desk: &Desk, id: &str, number: i64, commit: &str) -> Result<()> {
         merged_as: Some(commit.into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     desk.stands("home", id, &merged).await
 }
@@ -993,9 +996,14 @@ async fn an_agent_goes_on_once_when_its_news_came() -> Result<()> {
     assert_eq!((&*ready[0].phase, ready[0].generation), ("write", 1));
 
     let two = Host::open(&desk.dir.path().join("orchard.db")).await?;
+    assert_eq!(
+        two.continue_awaited(&worker, order(CHATGPT, HostOnly), Some("somebody else"))
+            .await?,
+        Err(Refusal::Outdated)
+    );
     let (a, b) = tokio::try_join!(
         desk.go_on(&worker),
-        two.continue_awaited(&worker, order(CHATGPT, HostOnly))
+        two.continue_awaited(&worker, order(CHATGPT, HostOnly), None)
     )?;
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
     let next = desk.holder("home", "write").await?.unwrap();
@@ -1040,7 +1048,7 @@ async fn nothing_goes_on_by_itself_that_the_owner_did_not_allow() -> Result<()> 
             ..CHATGPT
         },
     ] {
-        let went = desk.continue_awaited(&worker, order(policy, HostOnly));
+        let went = desk.continue_awaited(&worker, order(policy, HostOnly), None);
         assert_eq!(
             went.await?.unwrap_err(),
             Refusal::Handoff(Blocked::AskOwner)
@@ -1974,6 +1982,7 @@ async fn a_merge_found_after_a_lost_reply_gets_its_number_once() -> Result<()> {
         merged_as: Some("c2".into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     let there = orchard_store::There {
         branch: Some(true),
