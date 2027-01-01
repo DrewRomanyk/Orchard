@@ -167,6 +167,10 @@ struct World {
 
 impl World {
     async fn open() -> Result<Self> {
+        Self::at_place(Some("github.com/acme/site")).await
+    }
+
+    async fn at_place(place: Option<&'static str>) -> Result<Self> {
         let desk = Desk::open().await?;
         let task = desk.ready("New menu").await?;
         let mut new = outside::letter("one", &task);
@@ -182,7 +186,7 @@ impl World {
             version: Cell::new(1),
             state: Cell::new("open"),
             checks: Cell::new("passed"),
-            place: Cell::new(Some("github.com/acme/site")),
+            place: Cell::new(place),
             changed: Cell::new(None),
             runs: Some(vec![]).into(),
             unasked: Cell::new(""),
@@ -1063,9 +1067,18 @@ async fn one_at_a_time_and_a_next_try_needs_what_allowed_it() -> Result<()> {
     assert_eq!(world.asks(MERGE).await?, None);
     assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Place));
 
+    // A place that disappears blocks even the first attempt until it returns.
+    let world = World::by_itself().await?;
+    let known = world.place.replace(None);
+    assert_eq!(world.asks(MERGE).await?, None);
+    world.place.set(known);
+    assert!(world.asks(MERGE).await?.is_some());
+
     // Nobody ever knew the place, and now the owner changed the action somewhere.
-    let mut world = World::by_itself().await?;
-    world.place.set(None);
+    let mut world = World::at_place(None).await?;
+    world
+        .rule(MERGE, vec![is(field("checks"), text("passed"))], None)
+        .await?;
     world.look().await?;
     let id = world.asks(MERGE).await?.unwrap();
     world.job("1", PartState::Failed, None).await?;
