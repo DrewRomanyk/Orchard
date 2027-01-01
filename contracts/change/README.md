@@ -28,3 +28,20 @@ stands on: alarms-in-the-data
 - **A design that names none** is refused if the task has several, because nobody could say which of them the work is for.
 
 [cases.json](cases.json) has designs with what Orchard understands, and designs that it refuses, with why.
+
+## A change behind an existing flag
+
+Link the flag and the place where the change runs to the task. Confirm both links. In the design, write
+
+```behind
+change: alarms-on-the-page
+flag: menu
+variant: new
+runs in: production
+```
+
+Use each artifact’s external ID or address. Omit `change` for a single change and `variant` if the flag has none. A change has at most one such block. A new design can replace it. An earlier approval keeps what it had.
+
+The artifact type can report a sentence in the text field `audience` and whether the flag is off for everyone in the yes-or-no field `off_for_everyone`. For example, “Staff, and 5% in Europe”. For a named variant, report its name in `variant`. The artifact’s version must change whenever the targeting rules change. A type with only `share` still reports a percentage. Schedules keep their own steps.
+
+The owner sees who could receive this change once it runs there. If Orchard cannot tell, it says so. The owner can accept, wait or propose a separate flag in another design. This declaration grants no permission to move the flag, deploy or merge.
