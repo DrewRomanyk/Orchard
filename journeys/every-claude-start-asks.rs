@@ -7,8 +7,14 @@
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
 
+#[allow(dead_code)]
+mod opening;
 mod places;
 mod program;
+#[allow(dead_code)]
+mod reviewed;
+#[allow(dead_code)]
+mod sending;
 mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
@@ -55,6 +61,7 @@ enum Way {
 use Way::*;
 
 const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
+const REVIEWS: Way = ByItself("a_yes_to_build_does_not_let_a_review_start_a_claude_plan");
 const LOGS: Way = ByItself("allowing_a_provider_to_read_logs_does_not_start_a_claude_plan");
 const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
@@ -84,6 +91,10 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/beforehand::continue_one", NEWS),
     ("host/orchard/limits::go_on_one", LIMIT),
     ("host/orchard/log_readers::begin_to_read", LOGS),
+    (
+        "host/orchard/review_requests::start_reading_reviews",
+        REVIEWS,
+    ),
     ("host/orchard/lead::try_wake_lead", LEAD),
     ("host/orchard/interrupts::go_on", INTERRUPT),
     (
@@ -118,6 +129,9 @@ const WAYS: &[(&str, Way)] = &[
     ("store/log_readers::may_ever", LOGS),
     ("store/log_readers::may_begin", LOGS),
     ("store/log_readers::begin", LOGS),
+    ("store/review_requests::approve", REVIEWS),
+    ("store/review_requests::may_start", REVIEWS),
+    ("store/review_requests::begin_review", REVIEWS),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),
     ("store/leads::start_or_not", LEAD),
@@ -491,6 +505,46 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
                 assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
             }
         }
+    }
+}
+
+#[test]
+fn a_yes_to_build_does_not_let_a_review_start_a_claude_plan() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        sending::made_up_github(world.place());
+        world.again();
+        let host = world.host();
+        opening::agree_to(host, "orchard/pull-request");
+        host.tap(
+            "/api/kinds/orchard%2Fpull-request/people",
+            &json!({"person":"github.com/102","name":"Sam","choose":true}),
+        );
+        let project = &world.project;
+        host.tap(
+            &format!("/api/projects/{project}/upstream"),
+            &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
+        );
+        let task = host.draft_task(project, "Quiet hours", SMALL_CHANGE, DESIGN);
+        let shown = host.task(&task);
+        let mut yes = reviewed::yes(host, &task);
+        yes["startsItself"] = starts_itself(host, &shown, BUILD);
+        host.choose(&mut yes["startsItself"], account);
+        yes["reviews"] = json!({"phaseId":phase(&shown,BUILD)["id"],"accountId":account,
+            "reviewers":["github.com/102"],"starts":1,"rounds":1,"answer":false});
+        let path = reviewed::approve(&task);
+        if starts {
+            host.tap(&path, &yes);
+        } else {
+            host.refused(&path, &yes);
+            assert_eq!(world.runs(), Some(0));
+            yes.as_object_mut().unwrap().remove("reviews");
+            host.tap(&path, &yes);
+        }
+        assert_eq!(
+            world.place().number("SELECT count(*) FROM review_rights"),
+            Some(i64::from(starts))
+        );
     }
 }
 
