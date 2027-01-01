@@ -164,7 +164,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const itself = useStarting(view, phases.filter(({ id }) => selectedIds.has(id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, open, copies, plan });
   const builder = selected.findLast((step) => "readOnly" in step && !step.readOnly);
   const step = itself.chosen.all.find((one) => one.phaseId === builder?.id && itself.chosen.phaseIds.includes(one.phaseId));
-  const reviews = useReviewRequests(!later && !again && !copies.length && lines.length === 1 && drafts.on && !drafts.kept ? drafts.can : undefined, project?.upstream, step, accounts, itself.chosen.tries);
+  const reviews = useReviewRequests(!later && !again && !copies.length && (task.changes?.length ?? 1) === 1 && drafts.on && !drafts.kept ? drafts.can : undefined, project?.upstream, step, accounts, itself.chosen.tries);
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
