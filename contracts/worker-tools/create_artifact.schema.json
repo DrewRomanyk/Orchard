@@ -12,6 +12,10 @@
       "$ref": "#/$defs/ref",
       "description": "Only for a Lead, and required then: the task."
     },
+    "change": {
+      "$ref": "#/$defs/ref",
+      "description": "Only for a Lead, and only if the design of the task names several changes: the name of one."
+    },
     "input": {
       "description": "What should be different from what Orchard proposes. An empty list takes all of it.",
       "type": "array",

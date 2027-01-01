@@ -42,10 +42,16 @@ const COUNT: &str = "a.ended_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space AND t.project=p.project
         WHERE t.space=a.space AND t.id=a.task AND p.number>a.pause)";
 
+/// Only accept reserves the rest of this change under this approval, including a draft already on its way.
+const RESERVED: &str = "SELECT h.line FROM result_decisions d
+    JOIN results r ON r.space=d.space AND r.id=d.result
+    JOIN phases h ON h.space=r.space AND h.id=r.phase
+    WHERE d.space=a.space AND h.task=a.task AND r.publication=a.publication
+        AND d.only_accept=1 AND h.line IS NOT NULL";
 // The owner's acceptance can be for a later phase than the draft, even when the files are the same.
 const OWNER_SENDS: &str =
     "EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
-    WHERE t.space=a.space AND t.task=a.task AND d.pending_send IS NOT NULL)";
+    WHERE t.space=a.space AND t.task=a.task AND t.line=p.line AND d.pending_send IS NOT NULL)";
 
 /// The project is paused since before the right was given, so it waits until the project goes on.
 const PAUSED: &str = "EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space
@@ -129,41 +135,67 @@ pub(crate) async fn due(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
+    after_pause: bool,
+) -> Result<Vec<(ToCreate, String)>> {
+    find(tx, space, task, "s.state<>'opened'", after_pause).await
+}
+
+/// What will be due once the draft that is on its way now is open.
+pub(crate) async fn due_then(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<(ToCreate, String)>> {
+    find(tx, space, Some(task), "0", false).await
+}
+
+/// `keeps` says which states of a sending keep the next one away.
+async fn find(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    keeps: &str,
+    after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.project, p.task, r.id AS result, r.files, a.number
+        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number
         FROM draft_rights a
         JOIN phases p ON p.space=a.space AND p.task=a.task AND p.read_only=0
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
-                AND l.position>p.position AND l.read_only=0
+                AND l.line=p.line AND l.position>p.position AND l.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
-        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND (?3 OR NOT {PAUSED})
         AND NOT {OWNER_SENDS}
-        AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
-            AND f.is_first=1 AND f.started_from IS r.files)
-        AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=a.space AND n.task=a.task
+        AND p.line NOT IN ({RESERVED})
+        AND NOT EXISTS (SELECT 1 FROM phase_facts f JOIN phases b ON b.space=f.space AND b.id=f.phase
+            WHERE f.space=p.space AND f.task=p.task AND f.is_first AND b.line=p.line
+            AND f.started_from IS r.files)
+        AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=p.space AND n.line=p.line
             AND n.state='declined' AND n.back IS NULL)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=a.space AND d.task=a.task
             AND d.taken_up IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=a.space AND s.task=a.task
+        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=p.space AND s.line=p.line
             AND s.state<>'set_aside' AND s.later IS NULL
-            AND (s.by_design IS NULL OR s.state<>'opened' OR s.stood<>'open' OR s.as_sent=0
-                OR s.files=r.files))
+            AND (s.by_design IS NULL OR {keeps} OR s.files=r.files
+                OR s.state='opened' AND (s.stood<>'open' OR s.as_sent=0)))
         ORDER BY r.rowid"
     ))
     .bind(space)
     .bind(task)
+    .bind(after_pause)
     .fetch_all(tx)
     .await?;
     let one = |row: &sqlx::sqlite::SqliteRow| {
         let one = ToCreate {
             project: row.try_get("project")?,
+            line: row.try_get("line")?,
             task: row.try_get("task")?,
             result: row.try_get("result")?,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
+            required_how: None,
             is_new: true,
             came_back: None,
             needs: None,
@@ -179,14 +211,16 @@ pub(crate) async fn rests(
     space: &str,
     task: &str,
     number: i64,
+    result: &str,
 ) -> Result<Option<Stops>> {
     let found: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT {COUNT} AND NOT {OWNER_SENDS}, {PAUSED} FROM draft_rights a
-        WHERE a.space=? AND a.task=? AND a.number=?"
+        "SELECT {COUNT} AND NOT {OWNER_SENDS} AND p.line NOT IN ({RESERVED}), {PAUSED} FROM draft_rights a JOIN phases p ON p.space=a.space AND p.task=a.task JOIN results r ON r.space=p.space AND r.phase=p.id AND r.id=?4
+        WHERE a.space=?1 AND a.task=?2 AND a.number=?3"
     ))
     .bind(space)
     .bind(task)
     .bind(number)
+    .bind(result)
     .fetch_optional(tx)
     .await?;
     Ok(match found {
@@ -201,13 +235,16 @@ pub(crate) async fn rule(
     space: &str,
     task: &str,
     number: i64,
+    line: Option<&str>,
 ) -> Result<Option<CreateRule>> {
     let row = sqlx::query(&format!(
-        "SELECT a.* FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=? AND {COUNT}"
+        "SELECT a.* FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=? AND {COUNT}
+            AND (?4 IS NULL OR ?4 NOT IN ({RESERVED}))"
     ))
     .bind(space)
     .bind(task)
     .bind(number)
+    .bind(line)
     .fetch_optional(tx)
     .await?;
     let Some(row) = row else { return Ok(None) };

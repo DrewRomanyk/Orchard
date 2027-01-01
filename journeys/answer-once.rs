@@ -25,10 +25,10 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
-    Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry, LeadShown,
-    LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN,
-    MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
+    Answered, Approve, Asked, Asking, Attached, Begun, Call, ChangesShown, CheckOn, CheckState,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
+    LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
+    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
     PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
     Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
     Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote,
@@ -404,6 +404,7 @@ impl Team {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         self.one.approve(tap, task, shown).await
     }
@@ -1002,6 +1003,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
@@ -1215,6 +1217,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -1439,7 +1442,7 @@ async fn evidence_of_number_55_stays_and_new_one_can_show_a_file() -> Result<()>
 #[tokio::test]
 async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {
     evidence_stays_from(
-        "DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN review_rounds;
+        "DROP TABLE went_on; ALTER TABLE beforehand_phases DROP COLUMN review_rounds;
         ALTER TABLE beforehand DROP COLUMN tries;
         ALTER TABLE runs DROP COLUMN reason; PRAGMA user_version = 54;",
     )
@@ -2317,7 +2320,9 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
 
 /// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
 /// counts for a while first.
-async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+async fn slow_team() -> Result<Team> {
+    let team = Team::open().await?;
+    let raw = &team.raw;
     let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
     for table in sqlx::query_scalar::<_, String>(tables)
         .fetch_all(raw)
@@ -2332,7 +2337,7 @@ async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
             sqlx::raw_sql(&slow).execute(raw).await?;
         }
     }
-    Ok(())
+    Ok(team)
 }
 
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
@@ -2342,9 +2347,12 @@ async fn cuts(
     work: impl AsyncFn(&Team, &Store, &str, Option<&Worker>, &str) -> Result<bool>,
     count: &'static str,
 ) -> Result<()> {
-    let team = Team::open().await?;
-    writes_take_a_moment(&team.raw).await?;
-    for pauses in 0..400 {
+    let mut team = slow_team().await?;
+    for pauses in 0usize..400 {
+        // Reading the board of all earlier tasks can add pauses faster than we advance the cut.
+        if pauses > 0 && pauses.is_multiple_of(20) {
+            team = slow_team().await?;
+        }
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {
             sqlx::query_scalar::<_, i64>(count)
@@ -2461,6 +2469,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 drafts: None,
                 optional: &[],
                 rollouts: &[],
+                changes: ChangesShown::default(),
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -5019,6 +5028,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -5066,6 +5076,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

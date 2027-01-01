@@ -12,8 +12,8 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RoomTools, RunFile, Settings, Tool, by_use::Token,
-    desk::*, hash, own_name, types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, by_use::Token, desk::*,
+    hash, own_name, types::*,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -187,10 +187,17 @@ impl OwnerDesk for Desk {
         }
     }
 
-    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
+    async fn pull_request(
+        &self,
+        task: &str,
+        accepting: Option<&str>,
+        change: Option<&str>,
+    ) -> Reply<PullRequest> {
+        let of = change.map(|change| format!(" of {change}"));
         self.note(format!(
-            "pull_request {task} {}",
-            accepting.unwrap_or("accepted")
+            "pull_request {task} {}{}",
+            accepting.unwrap_or("accepted"),
+            of.unwrap_or_default()
         ));
         Ok(samples::pull_request())
     }
@@ -337,17 +344,21 @@ impl OwnerDesk for Desk {
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
         tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap look_at_rule(LookAtRule) -> RuleLook = samples::rule_look();
         tap look_at_override(LookAtOverride) -> OverrideLook = samples::override_look();
         tap set_override(SetOverride) -> Kinds = samples::kinds();
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
+        tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
         tap see_news(SeeNews) -> Artifact = samples::artifact();
         tap look_again(LookAgain) -> Artifact = samples::artifact();
         tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap set_task_access(SetTaskAccess) -> Artifact = samples::artifact();
         tap change_link(ChangeLink) -> Artifact = samples::artifact();
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
@@ -378,6 +389,7 @@ impl OwnerDesk for Desk {
         tap let_move(LetMove) -> Task = samples::full_task();
         tap let_logs_go(LetLogsGo) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
+        tap end_flag(EndFlag) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
@@ -465,6 +477,11 @@ impl OwnerDesk for Desk {
             no.request_id.as_str()
         ));
         Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        self.note(format!("{owner} allow_earlier {}", new.request_id.as_str()));
+        Ok(AccessResult { skipped: vec![] })
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
@@ -648,6 +665,7 @@ impl WorkerDesk for Desk {
             goes_on: None,
             project: Some("Orchard".into()),
             task: None,
+            change: None,
             phase: "Build".into(),
             purpose: "Make it work".into(),
             proof: "The parser's cases".into(),
@@ -972,7 +990,6 @@ pub struct Running {
     pub desk: Arc<Desk>,
     pub door: Arc<Door>,
     pub feed: Arc<Feed>,
-    pub room_tools: RoomTools,
     stop: Option<oneshot::Sender<()>>,
     stopped: mpsc::Receiver<bool>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -1009,8 +1026,7 @@ impl Running {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
-            tell.send((host.port(), host.door(), host.feed(), host.room_tools()))
-                .unwrap();
+            tell.send((host.port(), host.door(), host.feed())).unwrap();
             let told = async {
                 if stopping.await.is_err() {
                     std::future::pending().await
@@ -1018,13 +1034,12 @@ impl Running {
             };
             let _ = done.send(host.run(told).await);
         });
-        let (port, door, feed, room_tools) = started.recv().unwrap();
+        let (port, door, feed) = started.recv().unwrap();
         Self {
             port,
             desk,
             door,
             feed,
-            room_tools,
             stop: Some(stop),
             stopped,
             runtime: Some(runtime),

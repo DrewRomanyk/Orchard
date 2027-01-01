@@ -19,8 +19,8 @@ use orchard_core::{
     wait,
 };
 use orchard_store::{
-    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
-    FindingAnswer, FindingBecame, Finished, First, Handed, Impossible, KnownAs, MayMove,
+    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, ChangesShown, Designed, Ending,
+    Finding, FindingAnswer, FindingBecame, Finished, First, Handed, Impossible, KnownAs, MayMove,
     NewLimitChoice, NewPhase, NewTask, NewWait, NextAfterLimit, Optional, Order, Part, PauseShown,
     Published, Refusal, Reviewed, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped,
     TaskView, Undoes, Weight, WhyAsks, Wording, Worker,
@@ -245,6 +245,7 @@ impl Work {
             optional: &[],
             drafts: None,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         self.desk.store.approve(tap, &self.task, shown).await
     }
@@ -416,6 +417,7 @@ fn by_itself<'a>(phases: &'a [(String, i64)], from: &'a str) -> ByItself<'a> {
         starts_from: from,
         tries: 0,
         checks_accept: None,
+        request_checks: false,
     }
 }
 
@@ -1007,6 +1009,14 @@ async fn a_design_goes_back_to_its_agent_until_building_began_from_it() -> Resul
         left_out: None,
         design: Some((2, None)),
     };
+    let stale = Undoes {
+        left_out: Some("not a design step"),
+        ..undoes
+    };
+    assert_eq!(
+        store.reopen(named("stale"), &result, stale, note).await?,
+        no(Refusal::Outdated)
+    );
     let back = async |name: &str| store.reopen(named(name), &result, undoes, note).await;
     done(back("back").await?);
     assert_eq!(back("back").await?, Tapped::Repeat(result.clone()));
@@ -1570,6 +1580,7 @@ async fn a_design_goes_without_a_review_only_by_a_word_of_the_owner() -> Result<
         starts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let store = &work.desk.store;
     let bound = orchard_core::may_create::Bound::default();
@@ -1692,7 +1703,7 @@ async fn nobody_goes_on_with_a_design_and_without_the_rest() -> Result<()> {
     sqlx::query("UPDATE phases SET read_only=1")
         .execute(&work.desk.raw)
         .await?;
-    assert_eq!(work.view().await?.rest, None);
+    assert_eq!(work.view().await?.lines[0].rest, None);
     Ok(())
 }
 
@@ -1777,6 +1788,7 @@ async fn a_late_tap_never_counts_for_another_brief() -> Result<()> {
             optional: &[],
             drafts: None,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         store.approve(tap, &work.task, shown).await
     };

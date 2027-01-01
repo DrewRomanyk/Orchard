@@ -3,7 +3,8 @@ import { cn } from "cn";
 import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { useColors, type Parts } from "../text/colors.ts";
-import { ChangedLine, Inert, OneName } from "../text/Text.tsx";
+import { ChangedLine, Inert } from "../text/Text.tsx";
+import { FileLink, type Comparison } from "../ui/comparison.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 import { linesOf } from "./pullRequestView.ts";
@@ -21,7 +22,11 @@ const isBinary = ({ patch, added, removed }: FileChange) => patch === undefined 
 export function Size({ of: { files, more } }: { of: Pick<Changes, "files" | "more"> }) {
   const all = [...files, ...more];
   const sum = (of: "added" | "removed") => all.reduce((n, file) => n + file[of], 0);
-  return <>{count(all.length, "file")} <span className="text-done"><span aria-hidden="true">+{sum("added")}</span><span className="sr-only">, {sum("added")} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{sum("removed")}</span><span className="sr-only">, {sum("removed")} removed</span></span></>;
+  return <Totals files={all.length} added={sum("added")} removed={sum("removed")} />;
+}
+
+export function Totals({ files, added, removed }: { files: number; added: number; removed: number }) {
+  return <>{count(files, "file")} <span className="text-done"><span aria-hidden="true">+{added}</span><span className="sr-only">, {added} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{removed}</span><span className="sr-only">, {removed} removed</span></span></>;
 }
 
 /** What stands at the lines of a file, by the number that a line has now. */
@@ -35,14 +40,15 @@ export interface Marks {
  * `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner.
  * With `marks` each line has its number, and a file that has one is open.
  */
-export function Files({ changes: { files, more }, closed = false, reviewed = false, marks }: { changes: Pick<Changes, "files" | "more">; closed?: boolean; reviewed?: boolean; marks?: Map<string, Marks> }) {
+export function Files({ changes, at, closed = false, reviewed = false, marks }: { changes: Changes; at?: Comparison | undefined; closed?: boolean; reviewed?: boolean; marks?: Map<string, Marks> }) {
+  const { files, more } = changes;
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-sm text-muted-foreground"><Size of={{ files, more }} /></p>
-      {files.map((file) => (
-        <details key={file.path} open={!closed && files.length <= 4 || marks?.has(file.path) === true} className="overflow-clip rounded-md border border-border">
+      {files.map((file, i) => (
+        <details key={marks ? file.path : i} open={!closed && files.length <= 4 || marks?.has(file.path) === true} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-            <OneName text={file.path} />
+            <FileLink path={file.path} at={at} changes={changes} />
             <Much of={file} binary={isBinary(file)} />
           </Summary>
           {marks?.get(file.path)?.top}
@@ -53,26 +59,26 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
             : marks ? <MarkedPatch text={file.patch} path={file.path} marks={marks.get(file.path)?.lines} /> : <Patch text={file.patch} path={file.path} />}
         </details>
       ))}
-      {more.length > 0 && <More all={more} />}
+      {more.length > 0 && <More changes={changes} at={at} />}
     </div>
   );
 }
 
 function Much({ of, binary = false }: { of: ChangedName; binary?: boolean }) {
-  return <span className="ml-2.5 text-sm font-normal">{binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
+  return <span className="ml-1.5 text-sm font-normal"> {binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
 }
 
 /** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */
-function More({ all }: { all: ChangedName[] }) {
+function More({ changes, at }: { changes: Changes; at: Comparison | undefined }) {
+  const all = changes.more;
   const [open, setOpen] = useState(false);
   const become = all.filter((file) => file.becomes).length;
   return (
     <details className="overflow-clip rounded-md border border-border" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-        {count(all.length, "more file")} changed
-        <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
+        {count(all.length, "more file")} changed <span className="ml-1.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
       </Summary>
-      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><OneName text={file.path} /><Much of={file} /></li>)}</ul>}
+      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file, i) => <li key={i}><FileLink path={file.path} at={at} changes={changes} /><Much of={file} /></li>)}</ul>}
     </details>
   );
 }

@@ -104,6 +104,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
  * POST   /api/tasks/:id/log-readers LetLogsGo → Task  Lets the provider of an account have the words of a log, or takes that back
  * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
+ * POST   /api/rollouts/:id/end   EndFlag → Task      Take it out of the code, keep it, say that this is live, or delete it for good
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
@@ -175,6 +176,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/artifacts/:id/rule LookAtRule → RuleLook   Reads one choice. Keeps nothing
  * POST   /api/kinds/:kind/override/look LookAtOverride → OverrideLook   What this text would change. Keeps nothing
  * POST   /api/kinds/:kind/override SetOverride → Kinds   This is different for the owner from now on
  * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The kind is as its maker made it again
@@ -188,7 +190,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
+ * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
+ * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
+ * POST   /api/links/earlier      AllowEarlier → AccessResult
+ * POST   /api/links/:id/access   SetTaskAccess → Artifact
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact
  * POST   /api/links/:id/news     HandleNews → Artifact   Held news goes to the next agent, or to nobody

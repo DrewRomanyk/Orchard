@@ -127,7 +127,9 @@ export function noteOf({ commit }: Pick<ChangeReview, "commit">, sent: FindingCh
 export function wentOnSince(task: Task, phaseId: string, commit: string): (Phase & { save: NonNullable<Phase["save"]> }) | undefined {
   const at = task.phaseDetails.findIndex(({ id }) => id === phaseId);
   const reviewer = task.phaseDetails[at];
-  const work = task.phaseDetails.slice(0, Math.max(at, 0)).findLast((one) => !isReviewer(task, one) && one.save);
+  const change = task.changes?.find((one) => one.phaseIds.includes(phaseId));
+  const work = task.phaseDetails.slice(0, Math.max(at, 0)).findLast((one) =>
+    (!change || change.phaseIds.includes(one.id)) && !isReviewer(task, one) && one.save);
   if (!reviewer || !work?.save || work.save.commit === commit) return undefined;
   // One that also saved something itself looked at that, unless the work went on since.
   const own = reviewer.save?.commit === commit && work.save.at <= reviewer.save.at;

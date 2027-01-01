@@ -5,6 +5,10 @@ import { test } from "node:test";
 import type { Page } from "@playwright/test";
 import { tapsLikeAPerson, test as browser } from "../browser/orchard.ts";
 
+function notices(count: () => Promise<number>) {
+  return () => ({ or: () => ({ count }) });
+}
+
 test("a tap that hangs in the count afterwards reports even a silent page and keeps its failure", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(browser, "info", () => ({ file: "private/path/optional.spec.ts", line: 239, project: { name: "desktop" }, repeatEachIndex: 13 }));
@@ -26,7 +30,7 @@ test("a tap that hangs in the count afterwards reports even a silent page and ke
   const page = {
     keyboard: {},
     locator: () => new Button(),
-    getByText: () => ({ count: async () => taps === 2 ? stuck.promise : 0 }),
+    getByText: notices(async () => taps === 2 ? stuck.promise : 0),
     evaluate: () => { probes++; return new Promise(() => {}); },
     context: () => ({
       on: () => {},
@@ -72,7 +76,7 @@ test("a stalled keyboard reports once on the right page without repeating or dis
     page() { return other; }
     async press(key: string) { sent.push([key]); }
   }
-  const page = { keyboard: {}, context: () => context, locator: () => new Field(), getByText: () => ({ count: async () => 0 }) } as unknown as Page;
+  const page = { keyboard: {}, context: () => context, locator: () => new Field(), getByText: notices(async () => 0) } as unknown as Page;
   let probes = 0;
   const other = {
     ...page,

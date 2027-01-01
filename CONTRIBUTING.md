@@ -32,7 +32,7 @@ A number such as `old-593` in a document or a commit message is an issue or a pu
 | [core](crates/core/src/lib.rs) | The rules, without storage or network |
 | [store](crates/store/src/lib.rs) | The data, in SQLite |
 | [runner](crates/runner/README.md) | Git, processes, sandboxes and the agent tools |
-| [packs](crates/packs/src/lib.rs) | Loads workflows, skills, artifact types and plugins |
+| [packs](crates/packs/src/lib.rs) | Loads workflows, skills, artifact types and extensions |
 | [host](crates/host/src/lib.rs) | Joins them. Only here is anything allowed or refused. |
 | [web](web/AGENTS.md) | The page |
 | [journeys](journeys/README.md) | Tests of whole user goals |

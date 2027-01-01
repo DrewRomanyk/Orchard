@@ -13,3 +13,11 @@ export const Opens = ({ icon, title, end }: { icon: ReactNode; title: ReactNode;
     <ChevronRight className="text-muted-foreground" />
   </>
 );
+
+/** A title with a whole sentence beside it, which goes below it where both have no room. */
+export const Says = ({ title, end }: { title: ReactNode; end: ReactNode }) => (
+  <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+    <span className="min-w-0 flex-[1_1_12rem] wrap-anywhere">{title}</span>
+    <span className="min-w-0 text-sm font-normal wrap-anywhere text-muted-foreground">{end}</span>
+  </span>
+);

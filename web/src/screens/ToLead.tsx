@@ -13,7 +13,7 @@ import { Act, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
 import { both, useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
 import { NotListed } from "./AgentLine.tsx";
@@ -128,7 +128,15 @@ export function ToTheLead(goes: Goes) {
 /** Once the Lead is there, its field takes the place of the one in here, and the owner can be writing in that. */
 function Hands({ to, children }: { to: string; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, to);
+  useLayoutEffect(() => {
+    const own = box.current;
+    return () => {
+      // useGoesOnTyping already hands the field over before the next key. A second focus
+      // after the next frame would reopen a keyboard the owner just dismissed.
+      const active = document.activeElement;
+      if (active && active.id !== to && own?.contains(active)) focusOn(to, undefined, active);
+    };
+  }, [to]);
   return <section ref={box} aria-label="Write to the Lead" className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">{children}</section>;
 }
 
@@ -372,7 +380,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
-            <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
+            <ModelPicker quiet setting called="Model for the Lead" none="Lead model" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
         {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>

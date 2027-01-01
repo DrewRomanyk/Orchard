@@ -151,6 +151,7 @@ impl Trial {
             };
             done(self.store().accept_brief(tap(), &task, later).await?);
             let approval = orchard_store::Approve {
+                changes: orchard_store::ChangesShown::default(),
                 revision,
                 newest,
                 publication: 0,
@@ -201,6 +202,7 @@ impl Trial {
                 starts_from: &from,
                 tries,
                 checks_accept: checks.then_some(&shown),
+                request_checks: false,
             },
             publication: 1,
             newest: self
@@ -541,6 +543,7 @@ async fn a_step_that_passed_leads_to_the_next_one_and_the_review_to_the_owner() 
         assert_eq!(decision.rested_on.unwrap().checks.len(), 1);
         let looked = CheckLook {
             incomplete: false,
+            uncertain: false,
             because: None,
             tests: vec!["tests/loud.rs".into()],
         };
@@ -572,6 +575,59 @@ async fn a_step_that_passed_leads_to_the_next_one_and_the_review_to_the_owner() 
     assert_eq!(trial.view(&review).await?.looked, None);
     trial.decide(&review, ACCEPT).await?;
     assert_eq!(trial.status(&task, REVIEW).await?, Status::Done);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_change_never_lets_checks_accept_the_last_step() -> Result<()> {
+    for stacked in [false, true] {
+        next_change(stacked).await?;
+    }
+    Ok(())
+}
+
+async fn next_change(stacked: bool) -> Result<()> {
+    let trial = Trial::open().await?;
+    let task = trial.task(DESIGN).await?;
+    trial.0.another_change(&task).await?;
+    if stacked {
+        sqlx::query("UPDATE lines SET stands_on=?1||'-1' WHERE id=?1||'-2'")
+            .bind(&task)
+            .execute(&trial.0.raw)
+            .await?;
+    }
+    sqlx::query("UPDATE phases SET review=0 WHERE task=?")
+        .bind(&task)
+        .execute(&trial.0.raw)
+        .await?;
+    trial.yes(&task, &[0, 1, 2, 3], true, 0).await?;
+    let page = trial.store().task("home", &task).await?.unwrap();
+    let phases = &page.summary.phases;
+    assert_eq!(
+        page.checks_under,
+        [phases[0].id.clone(), phases[1].id.clone()]
+    );
+    for at in ALL {
+        let (_, handed) = trial.starts().await?;
+        let result = trial.hands_in(&handed, &task, &[], None).await?;
+        if at == BUILD {
+            trial.check(CheckState::Pass).await?;
+        }
+        if at == REVIEW {
+            assert!(trial.found().await?.is_empty());
+            assert!(!trial.checks_first(&task, at).await?);
+            assert_eq!(trial.view(&result).await?.decision, None);
+            if stacked {
+                assert!(trial.store().to_start("home").await?.is_empty());
+                trial.decide(&result, ACCEPT).await?;
+            }
+            let ready = trial.store().to_start("home").await?;
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].phase, phases[3].id);
+        } else {
+            assert!(trial.look(&trial.one().await?, &nothing()).await?);
+        }
+    }
     Ok(())
 }
 
@@ -612,6 +668,18 @@ async fn without_that_yes_and_at_its_last_step_the_owner_accepts() -> Result<()>
 async fn a_doubt_gives_the_step_to_the_owner() -> Result<()> {
     let trial = Trial::open().await?;
     for (touched, why) in [
+        (
+            nothing().with_modes(vec!["sample.py".into()], vec![], vec![]),
+            "This change touches a file that can be run: sample.py.",
+        ),
+        (
+            nothing().with_modes(vec![], vec!["entry".into()], vec![]),
+            "This change touches a link to another file: entry.",
+        ),
+        (
+            nothing().with_modes(vec![], vec![], vec!["other".into()]),
+            "This change touches a submodule: other.",
+        ),
         (
             Touched {
                 steering: vec!["AGENTS.md".into()],
@@ -669,6 +737,7 @@ async fn a_doubt_gives_the_step_to_the_owner() -> Result<()> {
     let unread = trial.store().accept_by_checks("home", &one, None);
     assert!(!unread.await?);
     let looked = trial.view(&result).await?.looked.unwrap();
+    assert!(looked.incomplete && looked.tests.is_empty());
     assert!(looked.because.unwrap().contains("could not read"));
     let (_, result) = trial.built(DESIGN, true).await?;
     trial.check(CheckState::Pass).await?;
@@ -1301,11 +1370,14 @@ async fn a_check_that_ran_again_or_a_new_commit_is_looked_at_anew() -> Result<()
     assert_eq!(trial.found().await?, []);
     trial.stays_open(&result).await?;
 
-    let other = ToAccept {
-        commit: "another".into(),
-        ..one
-    };
-    assert!(!trial.look(&other, &nothing()).await?);
+    let trial = Trial::open().await?;
+    trial.built(DESIGN, true).await?;
+    trial.check(CheckState::Pass).await?;
+    let mut fresh = trial.one().await?;
+    let commit = std::mem::replace(&mut fresh.commit, "another".into());
+    assert!(!trial.look(&fresh, &nothing()).await?);
+    fresh.commit = commit;
+    assert!(trial.look(&fresh, &nothing()).await?);
     Ok(())
 }
 

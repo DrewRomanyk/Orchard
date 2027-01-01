@@ -260,7 +260,7 @@ pub(crate) async fn group_at(
 ) -> Result<Vec<Member>> {
     let rows = sqlx::query(
         "SELECT p.id, r.id AS result, r.review
-        FROM phases a JOIN phases p ON p.space=a.space AND p.task=a.task AND p.part_of=a.part_of
+        FROM phases a JOIN phases p ON p.space=a.space AND p.task=a.task AND p.line IS a.line AND p.part_of=a.part_of
         JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
         LEFT JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=?3 AND f.base=?3
             AND (r.publication=f.publication OR r.decision='accepted')
@@ -298,7 +298,7 @@ pub(crate) async fn of_change(
     let rows = sqlx::query(
         "SELECT r.id, r.phase, r.files, n.account, r.generation, r.at, r.review, r.outside, r.summary,
             r.gaps, r.findings, p.parallel, (SELECT c.id FROM phases c WHERE c.space=p.space AND c.task=p.task
-                AND c.position<p.position AND c.read_only=0
+                AND c.line IS p.line AND c.position<p.position AND c.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=c.space AND x.phase=c.id)
                 ORDER BY c.position DESC LIMIT 1) made
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -340,11 +340,10 @@ pub(crate) async fn of_change(
                 .get(task)
                 .filter(|yes| {
                     yes.ended.is_none()
-                        && yes.used < yes.tries
                         && group.iter().all(|one| {
-                            yes.begun
-                                .iter()
-                                .any(|step| step.id == one.phase && !step.unidentified)
+                            yes.begun.iter().any(|step| {
+                                step.id == one.phase && !step.unidentified && step.used < yes.tries
+                            })
                         })
                 })
                 .map(|yes| yes.number)
@@ -490,10 +489,11 @@ pub(crate) async fn choose(
             return Ok(false);
         }
         sqlx::query(
-            "UPDATE beforehand SET review_rounds=review_rounds+1 WHERE space=? AND number=?",
+            "UPDATE beforehand_phases SET review_rounds=review_rounds+1 WHERE space=? AND number=? AND phase=?",
         )
         .bind(space)
         .bind(number)
+        .bind(&anchor.phase)
         .execute(&mut *tx)
         .await?;
         for id in &anchor.reviewers {

@@ -14,7 +14,8 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
+    beforehand::{self, Beforehand, GoesOnView, Named, StartsShown, StartsView, note_rests},
+    flag_ends,
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -34,6 +35,8 @@ pub struct PlanView {
     pub words: Vec<WordView>,
     /// The results that stand as merged, also an earlier one, see [`point::Task::is_merged`].
     pub merged: Vec<String>,
+    /// The changes that the design has now, in order.
+    pub changes: Vec<ChangeLine>,
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
@@ -55,6 +58,19 @@ pub struct PlanView {
     /// Goes up whenever the owner lets the task go on in a paused project or holds it again, and
     /// whenever such an approval is saved or ends. A tap that lets it go on names it.
     pub pace: i64,
+}
+
+/// One change of a task, as a list shows it. See [`crate::LineView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeLine {
+    pub id: String,
+    /// `None` if no design names changes.
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub is_merged: bool,
+    /// GitHub merged another head and nobody has confirmed the accepted work in the branch.
+    pub needs_settling: bool,
+    pub result: Option<String>,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -226,8 +242,10 @@ impl Store {
 }
 
 pub(crate) struct Phase {
-    /// Its place among all steps of the workflow, from 1.
+    /// Its place among all steps of the workflow, from 1. The same step of each change has the same one.
     number: u32,
+    /// The change that it builds. `None` if an agent designs in it.
+    line: Option<String>,
     name: String,
     parallel: Option<String>,
     accepted: Option<String>,
@@ -273,6 +291,42 @@ impl Heard {
     }
 }
 
+/// The last look at the pull request that counts for a change.
+struct Pull {
+    result: String,
+    commit: String,
+    merged: bool,
+    as_sent: bool,
+    same_files: bool,
+}
+
+/// Whether the accepted work is accounted for when the pull request alone cannot prove that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Work {
+    Current,
+    Unconfirmed,
+    Reopened,
+}
+
+/// A report from the branch can arrive before the next look at the pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Merge<'a> {
+    Open,
+    Unread,
+    Otherwise(Work),
+    Accepted(&'a str),
+}
+
+impl Merge<'_> {
+    pub fn settled(self) -> bool {
+        self != Self::Open
+    }
+
+    pub fn current(self) -> bool {
+        !matches!(self, Self::Open | Self::Otherwise(Work::Reopened))
+    }
+}
+
 pub(crate) struct Known {
     pub id: String,
     pub project: String,
@@ -300,43 +354,134 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
-    /// How the newest pull request that Orchard sent stood at the last look, if it has exactly a
-    /// result of this task, and that result.
-    sent: Option<(String, Sent)>,
+    pulls: BTreeMap<String, Pull>,
+    /// The changes of the design, in order.
+    lines: Vec<String>,
+    /// What the design calls each of them.
+    names: Vec<(Option<String>, Option<String>)>,
+    /// Of each of them, the result of its last phase that was not left out.
+    results: Vec<Option<String>>,
+    /// The other changes, on which nobody works, with the same.
+    left_out: Vec<(String, Option<String>)>,
+    pub rollout: Option<f64>,
+    ends: Ends,
 }
 
 impl Known {
+    /// The result of the last change, if every change has one.
     pub fn result(&self) -> Option<&str> {
-        let builds = self.phases.iter().filter(|phase| !phase.designs);
-        let done = builds.take_while(|phase| !phase.left_out);
-        let results: Option<Vec<_>> = done.map(|phase| phase.accepted.as_deref()).collect();
+        let results: Option<Vec<_>> = self.results.iter().map(Option::as_deref).collect();
         results?.pop()
     }
 
-    /// `words` are its own, in the form that the rules take.
-    pub fn task<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
+    /// The accepted result of this change, also if the design left it out.
+    pub fn result_of(&self, line: &str) -> Option<&str> {
+        let named = self.lines.iter().zip(&self.results);
+        let out = self.left_out.iter().map(|(line, result)| (line, result));
+        let its = named.chain(out).find(|(one, _)| *one == line);
+        its.and_then(|(_, result)| result.as_deref())
+    }
+
+    /// The accepted result of this change, if the design left it out. `None` for one that it has.
+    pub fn left_out(&self, line: &str) -> Option<Option<&str>> {
+        let mut out = self.left_out.iter();
+        out.find(|(one, _)| one == line)
+            .map(|(_, result)| result.as_deref())
+    }
+
+    /// The results that the task has now, one for each change that has one, in order.
+    pub fn results(&self) -> impl Iterator<Item = &str> {
+        self.results.iter().flatten().map(String::as_str)
+    }
+
+    pub fn counted_results(&self) -> impl Iterator<Item = &str> {
+        self.also().into_iter().chain(self.counted())
+    }
+
+    /// The results beside [`Known::result`], for [`Known::task`].
+    pub fn also(&self) -> Vec<&str> {
+        let whole = self.result().is_some();
+        let mut all: Vec<_> = self.results().collect();
+        if whole {
+            all.pop();
+        }
+        all
+    }
+
+    /// Also if the design left out all but one of them. What was said until then was about each.
+    pub fn has_several(&self) -> bool {
+        self.lines.len() + self.left_out.len() > 1
+    }
+
+    /// The flag of several changes is about all of them, and another version of the design can put them into
+    /// another order. So what was said about it is about [`Known::result`], whichever that was then, as long as
+    /// nobody accepted one of the results of now later. `accepted` has when that was.
+    fn heard_of_the_task(&mut self, accepted: &BTreeMap<String, i64>) {
+        let Some(result) = self.result().map(str::to_owned) else {
+            return;
+        };
+        let newest = self.results().filter_map(|one| accepted.get(one)).max();
+        let newest = newest.copied().unwrap_or(0);
+        self.heard.retain_mut(|heard| {
+            let word = &mut heard.view;
+            if word.flag.is_none() {
+                return true;
+            }
+            word.result.clone_from(&result);
+            word.read_at >= newest
+        });
+    }
+
+    /// The result that the points of the task are about. The change that takes a flag out of the code
+    /// is none of what others wait for, so until that one is the work of the task, and while it is, the
+    /// one from before stands for it.
+    pub fn counted(&self) -> Option<&str> {
+        let now = self.result();
+        let stands = self.ends.was.as_ref().filter(|(_, by)| match by {
+            None => true,
+            Some(merged) => now == Some(merged),
+        });
+        stands.map_or(now, |(was, _)| Some(was))
+    }
+
+    /// The task as its points read it, see [`Known::counted`].
+    pub fn counts<'a>(&'a self, words: &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
+        point::Task {
+            result: self.counted(),
+            ..self.task(words)
+        }
+    }
+
+    /// `words` are its own, in the form that the rules take, and `also` is what [`Known::also`] gives.
+    pub fn task<'a>(&'a self, (words, also): &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
         point::Task {
             approved: self.approved(),
             result: self.result(),
+            also,
+            several: self.has_several(),
             flag: self.flag.as_deref(),
             new_flag: false,
             dropped: self.dropped.is_some(),
             only_reads: self.only_reads,
+            clean_up: self.ends.clean_up,
             words,
         }
     }
 
-    fn waits_for_acceptance(&self, position: u32) -> Option<&str> {
-        let current = self.phases.iter().find(|step| step.number == position)?;
+    fn waits_for_acceptance(&self, position: u32, line: &Option<String>) -> Option<&str> {
+        let current = self
+            .phases
+            .iter()
+            .find(|step| step.number == position && step.line == *line)?;
         let before = self.phases.iter().rev().find(|step| {
             step.number < position
+                && step.line == *line
                 && (current.parallel.is_none() || step.parallel != current.parallel)
         })?;
         if let Some(group) = &before.parallel {
-            let pending = self
-                .phases
-                .iter()
-                .any(|step| step.parallel == before.parallel && !self.is_over(step));
+            let pending = self.phases.iter().any(|step| {
+                step.line == *line && step.parallel == before.parallel && !self.is_over(step)
+            });
             return pending.then_some(group);
         }
         (!self.is_over(before)).then_some(&before.name)
@@ -363,28 +508,51 @@ impl Known {
 
     /// Everything that was said about it, in the form that the rules take.
     pub fn words(&self) -> Vec<Word<'_>> {
-        let words = self.heard.iter().map(|heard| Word {
-            old: Some(heard.view.read_at) < self.flag_at,
-            ..heard.word()
+        let was = self.ends.was.as_ref().map(|(was, _)| &**was);
+        let words = self.heard.iter().map(|heard| {
+            let word = heard.word();
+            // Nobody asks about these any more: that work gave way to the change that takes the flag
+            // out, and no code asks for the flag.
+            let rests = Some(word.result) == was && word.reached && word.point == Point::Merged;
+            Word {
+                old: Some(heard.view.read_at) < self.flag_at,
+                fresh: word.fresh || rests,
+                ..word
+            }
         });
         words.collect()
     }
 
-    /// The base branch of its project has the accepted commit, as far as the repository said.
+    /// The base branch of its project has the accepted commit of each change, as far as the repository
+    /// said.
     fn in_base(&self) -> bool {
-        let words = self.heard.iter().map(|heard| &heard.view);
-        let merged = words
-            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.result());
-        merged
-            .max_by_key(|word| word.at)
-            .is_some_and(|word| word.reached)
+        let has = |result: &str| {
+            let words = self.heard.iter().map(|heard| &heard.view);
+            let merged =
+                words.filter(|word| word.by == Speaker::Repository && word.result == result);
+            merged
+                .max_by_key(|word| word.at)
+                .is_some_and(|word| word.reached)
+        };
+        self.counted().is_some() && self.counted_results().all(has)
     }
 
-    /// What GitHub said last about the accepted result, for a wait that only a merge ends.
+    /// What GitHub said last about the accepted result of each change, for a wait that only a merge ends.
+    /// One that is open is what is missing, whatever is merged beside it.
     fn sent(&self, until: Point) -> Option<Sent> {
         let is_merge = until == Point::Merged || until == Point::Done && self.flag.is_none();
-        let (result, sent) = self.sent.as_ref().filter(|_| is_merge)?;
-        (Some(&**result) == self.result()).then_some(*sent)
+        self.counted().filter(|_| is_merge)?;
+        let mut sent = Sent::Merged;
+        for (line, result) in self.lines.iter().zip(self.counted_results()) {
+            let pull = self.pulls.get(line)?;
+            if !pull.as_sent || result != pull.result {
+                return None;
+            }
+            if !pull.merged {
+                sent = Sent::Open;
+            }
+        }
+        Some(sent)
     }
 
     pub fn list(&self) -> Vec<Wait<String>> {
@@ -407,8 +575,17 @@ impl Known {
     }
 }
 
-/// The task, the number, the name, the accepted result, whether it was left out and whether a worker
-/// was there, and the name of its group of parallel reviewers, if any.
+/// How far the flags of a task are on their way out, see [`crate::flag_ends`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ends {
+    pub clean_up: point::CleanUp,
+    /// The result that was accepted before the newest change that takes one out, and the result of that
+    /// change once it is merged.
+    pub was: Option<(String, Option<String>)>,
+}
+
+/// The task, the place in the workflow, the name, the accepted result, whether it was left out, whether a
+/// worker was there, its reviewer group and the change that it builds.
 pub(crate) type PhaseRow = (
     String,
     u32,
@@ -416,6 +593,7 @@ pub(crate) type PhaseRow = (
     Option<String>,
     bool,
     bool,
+    Option<String>,
     Option<String>,
 );
 
@@ -431,11 +609,11 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let phases: Vec<PhaseRow> = sqlx::query_as(
-            "SELECT p.task, p.position, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
-                WHERE o.space=p.space AND o.task=p.task AND o.position<p.position),
+            "SELECT p.task, coalesce(p.place,p.position), p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
+                WHERE o.space=p.space AND o.task=p.task AND o.line=p.line AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id),
-            CASE WHEN p.parallel THEN p.part_of END
+            CASE WHEN p.parallel THEN p.part_of END, p.line
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
             WHERE p.space=? AND p.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps_off x
@@ -505,7 +683,13 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
-                sent: None,
+                pulls: BTreeMap::new(),
+                lines: Vec::new(),
+                names: Vec::new(),
+                results: Vec::new(),
+                left_out: Vec::new(),
+                rollout: None,
+                ends: Ends::default(),
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -514,9 +698,10 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, number, name, accepted, left_out, begun, parallel) in phases {
+        for (task, number, name, accepted, left_out, begun, parallel, line) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 number,
+                line,
                 name,
                 parallel,
                 accepted,
@@ -567,18 +752,57 @@ impl Board {
             tasks[place(&task)?].waits.push((listed, why));
         }
 
-        let sent: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT task, result, stood='merged' FROM sendings
-            WHERE space=? AND state='opened' AND later IS NULL AND as_sent=1 AND stood<>'closed'",
+        let lines = sqlx::query(
+            "SELECT l.task, l.id, l.out_by IS NOT NULL AS is_out, l.name, l.title, r.result
+            FROM lines l LEFT JOIN task_results r ON r.space=l.space AND r.line=l.id
+            WHERE l.space=? ORDER BY l.number",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        for (task, result, merged) in sent {
-            let sent = if merged { Sent::Merged } else { Sent::Open };
-            tasks[place(&task)?].sent = Some((result, sent));
+        for row in &lines {
+            let task: &str = row.try_get("task")?;
+            let known = &mut tasks[place(task)?];
+            let line = row.try_get("id")?;
+            let result = row.try_get("result")?;
+            if row.try_get("is_out")? {
+                known.left_out.push((line, result));
+            } else {
+                let name = row.try_get("name")?;
+                let title = row.try_get("title")?;
+                known.results.push(result);
+                known.lines.push(line);
+                known.names.push((name, title));
+            }
         }
 
+        let as_sent = crate::holds::AS_SENT;
+        let pulls = sqlx::query(&format!(
+            "SELECT s.task,s.line,s.result,s.commit_id,s.stood='merged' AS merged,
+                ({as_sent}) AS as_sent,r.files=s.files AS same_files
+            FROM sendings s JOIN results r ON r.space=s.space AND r.id=s.result
+            WHERE s.space=? AND s.later IS NULL AND s.stood IN ('open','merged')"
+        ))
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in pulls {
+            let known = &mut tasks[place(row.try_get("task")?)?];
+            known.pulls.insert(
+                row.try_get("line")?,
+                Pull {
+                    result: row.try_get("result")?,
+                    commit: row.try_get("commit_id")?,
+                    merged: row.try_get("merged")?,
+                    as_sent: row.try_get("as_sent")?,
+                    same_files: row.try_get("same_files")?,
+                },
+            );
+        }
+
+        for (task, ends) in flag_ends::of_tasks(tx, space).await? {
+            tasks[place(&task)?].ends = ends;
+        }
         for (task, one) in beforehand::read(tx, space, None).await? {
             tasks[place(&task)?].beforehand = Some(one);
         }
@@ -588,7 +812,7 @@ impl Board {
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
             .bind(space)
-            .fetch_all(tx)
+            .fetch_all(&mut *tx)
             .await?;
         for row in &words {
             let name: String = row.try_get("name")?;
@@ -613,6 +837,27 @@ impl Board {
                 .heard
                 .push(Heard { id, view });
         }
+        let flags = |known: &Known| {
+            known.has_several() && known.heard.iter().any(|heard| heard.view.flag.is_some())
+        };
+        if tasks.iter().any(flags) {
+            // Of a result from before Orchard kept that nobody knows it.
+            let accepted: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT d.result, max(d.turn) FROM result_decisions d
+                JOIN results r ON r.space=d.space AND r.id=d.result
+                JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE d.space=?1 AND d.turn IS NOT NULL AND r.decision='accepted' AND r.superseded=0
+                AND EXISTS (SELECT 1 FROM words w WHERE w.space=?1 AND w.task=p.task AND w.flag IS NOT NULL)
+                GROUP BY d.result",
+            )
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+            let accepted = accepted.into_iter().collect();
+            for known in tasks.iter_mut().filter(|known| flags(known)) {
+                known.heard_of_the_task(&accepted);
+            }
+        }
         let mut waiting: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (at, known) in tasks.iter().enumerate() {
             for (listed, _) in &known.waits {
@@ -623,11 +868,51 @@ impl Board {
                 }
             }
         }
-        Ok(Self {
+        let mut board = Self {
             tasks,
             places,
             waiting,
-        })
+        };
+        let current = crate::rollouts::current(tx, space, &board).await?;
+        for task in &mut board.tasks {
+            task.rollout = current.get(&task.id).copied().flatten();
+            for heard in &mut task.heard {
+                let word = &mut heard.view;
+                if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
+                {
+                    word.fresh &= task.rollout.is_some_and(|share| {
+                        let reached = match word.point {
+                            Point::FlagEveryone => orchard_core::rollout::is(share, 100.0),
+                            Point::FlagSome => share > 0.0,
+                            _ => return false,
+                        };
+                        reached == word.reached
+                    });
+                }
+            }
+        }
+        Ok(board)
+    }
+
+    /// `None` if nothing about this task needs it: it waits for no other one, and none of its changes stands
+    /// on another. So it is for most.
+    pub async fn if_asked(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+    ) -> Result<Option<Self>> {
+        let stands: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM lines
+            WHERE space=? AND task=? AND stands_on IS NOT NULL AND out_by IS NULL)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        match stands {
+            true => Ok(Some(Self::read(tx, space).await?)),
+            false => Self::if_waiting(tx, space, Some(task)).await,
+        }
     }
 
     /// `None` if no task, or not this one, waits for anything. Most do not.
@@ -654,6 +939,14 @@ impl Board {
         self.places.get(task).map(|at| &self.tasks[*at])
     }
 
+    /// Each task of this project with the result that its points are about, see [`Known::counted`].
+    pub fn counted_of(&self, project: &str) -> Vec<(&str, &str)> {
+        let tasks = self.tasks.iter().filter(|known| known.project == project);
+        tasks
+            .flat_map(|known| known.counted_results().map(|result| (&*known.id, result)))
+            .collect()
+    }
+
     /// How many of its first phases design.
     pub fn designs(&self, task: &str) -> u32 {
         let phases = self.find(task).into_iter().flat_map(|known| &known.phases);
@@ -666,13 +959,30 @@ impl Board {
         places.map(|at| &self.tasks[*at])
     }
 
-    /// The words of each task, for [`Board::look`].
-    pub fn words(&self) -> BTreeMap<&str, Vec<Word<'_>>> {
+    /// The words of each task and the results of its other changes, for [`Board::look`].
+    pub fn words(&self) -> Words<'_> {
         let tasks = self.tasks.iter();
-        tasks.map(|known| (&*known.id, known.words())).collect()
+        let words = tasks.map(|known| (&*known.id, (known.words(), known.also())));
+        words.collect()
     }
 
-    pub fn look<'a>(&'a self, words: &'a BTreeMap<&'a str, Vec<Word<'a>>>) -> Look<'a> {
+    /// The changes of this task that are merged, by their lines. Also if the design left one out.
+    pub fn merged_lines(&self, task: &str) -> BTreeSet<String> {
+        let words = self.words();
+        let look = self.look(&words);
+        let Some(known) = self.find(task) else {
+            return BTreeSet::new();
+        };
+        let all = known
+            .lines
+            .iter()
+            .chain(known.left_out.iter().map(|(line, _)| line));
+        all.filter(|line| look.merge(task, line).current())
+            .cloned()
+            .collect()
+    }
+
+    pub fn look<'a>(&'a self, words: &'a Words<'a>) -> Look<'a> {
         Look {
             board: self,
             words,
@@ -681,10 +991,12 @@ impl Board {
     }
 }
 
+pub(crate) type Words<'a> = BTreeMap<&'a str, (Vec<Word<'a>>, Vec<&'a str>)>;
+
 /// The board as the rules see it.
 pub(crate) struct Look<'a> {
     board: &'a Board,
-    words: &'a BTreeMap<&'a str, Vec<Word<'a>>>,
+    words: &'a Words<'a>,
     /// The task whose flag this change added, renamed or removed.
     new_flag: Option<&'a str>,
 }
@@ -694,8 +1006,61 @@ impl<'a> Look<'a> {
         let known = self.board.find(id)?;
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
-            ..known.task(&self.words[&*known.id])
+            ..known.counts(&self.words[&*known.id])
         })
+    }
+
+    /// What is known about the change below, even if its work has since been opened again.
+    /// A word can settle the order. Only GitHub can say which head it merged.
+    pub fn merge(&self, task: &str, line: &str) -> Merge<'_> {
+        let (Some(known), Some(now)) = (self.board.find(task), self.find(task)) else {
+            return Merge::Open;
+        };
+        let current = known.result_of(line);
+        let pull = known.pulls.get(line);
+        let Some(result) = current.or_else(|| pull.map(|one| one.result.as_str())) else {
+            return Merge::Open;
+        };
+        if now.owner_says_not_merged(result) {
+            return Merge::Open;
+        }
+        let work_merged = now.is_merged(result);
+        let pull = pull.filter(|one| one.result == result);
+        let otherwise = Merge::Otherwise(match current {
+            None => Work::Reopened,
+            Some(_) if !work_merged && pull.is_some_and(|one| !one.as_sent) => Work::Unconfirmed,
+            Some(_) => Work::Current,
+        });
+        if let Some(one) = pull.filter(|one| one.merged) {
+            return if current.is_some() && one.as_sent && one.same_files {
+                Merge::Accepted(&one.commit)
+            } else {
+                otherwise
+            };
+        }
+        if !work_merged || current.is_none() {
+            return Merge::Open;
+        }
+        let by_owner = now.words.iter().any(|word| {
+            word.source == Source::Owner
+                && word.point == Point::Merged
+                && word.result == result
+                && word.reached
+        });
+        if pull.is_some() && !by_owner {
+            Merge::Unread
+        } else {
+            otherwise
+        }
+    }
+
+    /// Whether what stands on this change can begin on the base branch: somebody who can tell says now that
+    /// it is in there. GitHub alone cannot, because a pull request can go into another branch.
+    pub fn has_the_code_of(&self, task: &str, line: &str) -> bool {
+        let known = self.board.find(task);
+        let result = known.and_then(|known| known.result_of(line));
+        let now = self.find(task).zip(result);
+        now.is_some_and(|(now, result)| now.is_merged_now(result))
     }
 
     fn reads(&self, id: &str, point: Point) -> Reading {
@@ -713,17 +1078,17 @@ impl<'a> Look<'a> {
         }
     }
 
-    /// Whether another task holds this phase back now.
-    pub fn holds(&self, task: &str, position: i64) -> bool {
+    /// Whether another task holds back the phase that has this place in the workflow.
+    pub fn holds(&self, task: &str, place: i64) -> bool {
         let known = self
             .board
             .find(task)
             .filter(|known| !known.waits.is_empty());
-        let (Some(known), Ok(position)) = (known, u32::try_from(position)) else {
+        let (Some(known), Ok(place)) = (known, u32::try_from(place)) else {
             return false;
         };
         let reads = |on: &String, point| self.reads(on, point);
-        !holding(&known.list(), Step::Phase(position), reads).is_empty()
+        !holding(&known.list(), Step::Phase(place), reads).is_empty()
     }
 
     /// The tasks that wait for this one and are not finished, without those of an archived project.
@@ -744,8 +1109,13 @@ impl<'a> Look<'a> {
     }
 
     pub fn stage(&self, known: &Known) -> Stage {
-        let task = known.task(&self.words[&*known.id]);
-        task.stage(known.said.done.is_some())
+        let task = known.counts(&self.words[&*known.id]);
+        // What others wait for is accepted, and its own work goes on: a flag is taken out of the code.
+        let works = !task.dropped && known.result().is_none() && known.counted().is_some();
+        match works {
+            true => Stage::Open,
+            false => task.stage(known.said.done.is_some()),
+        }
     }
 
     fn sent(&self, wait: &Wait<String>) -> Option<Sent> {
@@ -813,9 +1183,16 @@ impl<'a> Look<'a> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
         let (first, agent, retry) = one.upcoming().next()?;
-        let position = next.unwrap_or(first).position;
         let waiting = one.ended.is_none() && one.lost.is_some();
+        let Named {
+            place: position,
+            line: next_line,
+            used,
+            ..
+        } = next.or(one.may_try())?;
+        let (position, used) = (*position, one.tries_for().map_or(*used, |phase| phase.used));
         let says = match one.ended {
+            Some(_) if one.request_stop.is_some() => one.request_stop.clone().unwrap(),
             Some(why) => {
                 let what = match next {
                     Some(_) => "It does not start by itself any more",
@@ -827,7 +1204,7 @@ impl<'a> Look<'a> {
                     && let Some(step) = one.phases.iter().chain(&one.begun).find(|s| &s.id == lost)
                     && matches!(why, Ended::Account | Ended::SignedIn | Ended::Budget)
                 {
-                    let name = known.name_of(Step::Phase(step.position));
+                    let name = known.name_of(Step::Phase(step.place));
                     let account = &one.on(lost).name;
                     let reason = match why {
                         Ended::Account => "account changed",
@@ -846,7 +1223,7 @@ impl<'a> Look<'a> {
                 let step = one
                     .upcoming()
                     .find(|(step, ..)| step.id == lost)
-                    .map(|(step, ..)| known.name_of(Step::Phase(step.position)));
+                    .map(|(step, ..)| known.name_of(Step::Phase(step.place)));
                 one.waiting(
                     orchard_core::beforehand::Moment::Start,
                     step.unwrap_or("the start"),
@@ -856,20 +1233,25 @@ impl<'a> Look<'a> {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
                 let holding = holding(&list, Step::Phase(position), reads);
-                let before = known.waits_for_acceptance(position);
+                let before = known.waits_for_acceptance(position, next_line);
                 let title = |id: &String| self.title(id);
                 let mixed = retry && !one.agents.is_empty();
                 let starts = next
                     .filter(|step| !mixed || one.on(&step.id).may_spend)
                     .map(|step| {
-                        let later: Vec<_> = one
+                        let mut later = Vec::new();
+                        for name in one
                             .phases
                             .iter()
                             .skip(1)
-                            .map(|at| known.name_of(Step::Phase(at.position)))
-                            .collect();
+                            .map(|at| known.name_of(Step::Phase(at.place)))
+                        {
+                            if name != step.name && !later.contains(&name) {
+                                later.push(name);
+                            }
+                        }
                         wait::starts(
-                            known.name_of(Step::Phase(step.position)),
+                            known.name_of(Step::Phase(step.place)),
                             &one.on(&step.id).name,
                             before,
                             &holding,
@@ -879,14 +1261,14 @@ impl<'a> Look<'a> {
                     });
                 let mut parts = Vec::new();
                 if mixed && agent.may_spend {
-                    let name = known.name_of(Step::Phase(first.position));
+                    let name = known.name_of(Step::Phase(first.place));
                     parts.push(format!("If {name} fails, {} tries again.", agent.name));
                 }
                 parts.extend(starts);
                 parts.extend(one.says_checks());
                 if mixed {
                     for (step, on, _) in one.upcoming().filter(|(_, on, _)| !on.may_spend) {
-                        let name = known.name_of(Step::Phase(step.position));
+                        let name = known.name_of(Step::Phase(step.place));
                         parts.push(format!(
                             "{name} waits until you decide what {} may spend.",
                             on.name
@@ -895,7 +1277,12 @@ impl<'a> Look<'a> {
                 } else {
                     parts.extend(one.says_tries());
                 }
+                parts.extend(one.says_request_checks());
                 let mut says = parts.join(" ");
+                let its: BTreeSet<_> = one.phases.iter().map(|at| &at.line).collect();
+                if its.len() > 1 {
+                    says += &format!(" So it is for {} changes, one after the other.", its.len());
+                }
                 if agent.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&agent.name));
                 }
@@ -952,7 +1339,7 @@ impl<'a> Look<'a> {
             asks: one.default.asks.clone(),
             ended: one.ended,
             tries: one.tries,
-            used: one.used,
+            used,
             says,
         })
     }
@@ -960,6 +1347,22 @@ impl<'a> Look<'a> {
     /// The newest yes to its design, also if it has ended.
     pub fn beforehand(&self, task: &str) -> Option<&Beforehand> {
         self.board.find(task)?.beforehand.as_ref()
+    }
+
+    pub fn changes(&self, known: &Known) -> Vec<ChangeLine> {
+        let named = known.lines.iter().zip(&known.names);
+        let changes = named.map(|(id, (name, title))| {
+            let merge = self.merge(&known.id, id);
+            ChangeLine {
+                id: id.clone(),
+                name: name.clone(),
+                title: title.clone(),
+                is_merged: merge.current(),
+                needs_settling: merge == Merge::Otherwise(Work::Unconfirmed),
+                result: known.result_of(id).map(str::to_owned),
+            }
+        });
+        changes.collect()
     }
 
     pub fn view(&self, known: &Known) -> PlanView {
@@ -991,6 +1394,7 @@ impl<'a> Look<'a> {
         let merged: BTreeSet<_> = results.filter(|result| task.is_merged(result)).collect();
         PlanView {
             merged: merged.into_iter().map(Into::into).collect(),
+            changes: self.changes(known),
             version: known.version,
             flag: known.flag.clone(),
             flag_by_owner: known.flag_by_owner,

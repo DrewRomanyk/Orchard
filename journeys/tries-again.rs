@@ -689,7 +689,7 @@ fn a_yes_from_before_has_no_tries() {
     orchard.stop();
     for back in [
         "DROP TABLE went_on",
-        "ALTER TABLE beforehand DROP COLUMN review_rounds",
+        "ALTER TABLE beforehand_phases DROP COLUMN review_rounds",
         "ALTER TABLE beforehand DROP COLUMN tries",
         "ALTER TABLE runs DROP COLUMN reason",
         "PRAGMA user_version = 54",
@@ -1028,5 +1028,40 @@ fn a_try_of_number_63_ends_where_its_phase_began_anew() {
     orchard.resume(interrupted, "Fix");
     let after = hands_in_run(&orchard, interrupted, "Fix", 3);
     assert_eq!(tries(phase(&after, "Fix"))[0]["summary"], "Wrote two");
+    orchard.stop();
+}
+
+#[test]
+fn a_result_is_ready_while_its_retry_waits_for_the_account() {
+    let (world, orchard, check) = world_held_at("check started");
+    runs(&world.place, &[hands_in("one")]);
+    check.on();
+    let task = begun(&orchard, &world, 1);
+    orchard.until(&task, "Implement", |phase| next(phase).0 == "later");
+    check.until_there();
+
+    // Another run reaches the limit before the failed check sends this result back.
+    world.place.script("implement", "limit 3600\n");
+    let other = orchard.add_task(&world.project, "Bells");
+    orchard.start_phase(&other, "Implement");
+    orchard.until_status(&other, "Implement", "stopped");
+    check.go_on();
+
+    let shown = orchard.until(&task, "Implement", |phase| next(phase).0 == "again");
+    assert_eq!(phase(&shown, "Implement")["status"], "result");
+    let inbox = orchard.get("/api/inbox");
+    let mut rows = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["taskId"] == task);
+    let row = rows.next().unwrap();
+    assert_eq!(rows.next(), None);
+    assert_eq!(row["section"], "waiting", "{row}");
+    assert_eq!(
+        row["detail"],
+        "A result is ready. Stand-in has reached its limit for now."
+    );
+    assert_eq!(ran(&orchard, &task), 1);
     orchard.stop();
 }

@@ -80,6 +80,10 @@ name = "checks-accept"
 path = "../../journeys/checks-accept.rs"
 
 [[test]]
+name = "request-checks"
+path = "../../journeys/request-checks.rs"
+
+[[test]]
 name = "who-accepts"
 path = "../../journeys/who-accepts.rs"
 
@@ -136,6 +140,14 @@ name = "interrupt-an-agent"
 path = "../../journeys/interrupt-an-agent.rs"
 
 [[test]]
+name = "hold-a-merge"
+path = "../../journeys/hold-a-merge.rs"
+
+[[test]]
+name = "several-changes"
+path = "../../journeys/several-changes.rs"
+
+[[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"
 
@@ -146,3 +158,7 @@ path = "../../journeys/at-a-limit.rs"
 [[test]]
 name = "open-step-by-step"
 path = "../../journeys/open-step-by-step.rs"
+
+[[test]]
+name = "end-of-a-flag"
+path = "../../journeys/end-of-a-flag.rs"

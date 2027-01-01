@@ -41,6 +41,11 @@
     ]
   },
   {
+    "access": {
+      "change": true,
+      "comment": false,
+      "shown": "link-1"
+    },
     "by": "agent",
     "confirmEndsYes": true,
     "confirmed": false,

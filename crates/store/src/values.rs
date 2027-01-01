@@ -1,13 +1,13 @@
 use orchard_core::{
     RunFor,
-    phase::{Facts, Outcome, Status, Worker, status, went_ahead},
+    phase::{Below, Facts, Outcome, Status, Worker, status, went_ahead},
     point::Point,
     wait::Step,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
-use crate::board::{Board, Look};
+use crate::board::{Board, Look, Merge, Work};
 
 const POINTS: [(Point, &str); 6] = [
     (Point::DesignApproved, "design_approved"),
@@ -103,8 +103,8 @@ pub(crate) fn is_for((project, task, rollout): Whose) -> RunFor {
 pub(crate) struct PhaseFacts {
     pub is_for: RunFor,
     pub publication: i64,
-    /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
-    /// any other first phase.
+    /// The commit the previous phase was accepted at, or the one that a review is about, or the work of
+    /// the change that this one stands on. `None` for any other first phase.
     pub base: Option<String>,
     /// Where the work on the task began, if this one is the first step now and what it was built on was
     /// undone. That can be the work of a step that is off since.
@@ -123,9 +123,41 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str =
-    "f.task, f.position, f.is_first, f.publication, f.base, f.generation,
+    "f.task, f.line, f.place, f.stands_on, f.below, f.began_here, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
+
+/// A reported merge and an accepted but unmerged result are two different starting points.
+fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool) -> Result<Below> {
+    let Some(line) = row.try_get::<Option<&str>, _>("stands_on")? else {
+        return Ok(Below::Usual);
+    };
+    let task: &str = row.try_get("task")?;
+    if row.try_get("began_here")? {
+        return Ok(Below::Usual);
+    }
+    let Some(look) = look else {
+        return Ok(Below::WaitForBranch);
+    };
+    let merge = look.merge(task, line);
+    if merge == Merge::Otherwise(Work::Unconfirmed) {
+        // The Host checks the actual merge against the chosen base before starting.
+        return Ok(Below::Usual);
+    }
+    if merge.current() {
+        return Ok(if look.has_the_code_of(task, line) {
+            Below::Usual
+        } else {
+            Below::WaitForBranch
+        });
+    }
+    Ok(if row.try_get::<Option<&str>, _>("below")?.is_some() {
+        // Later steps still build on the work already accepted on their own change.
+        if first { Below::Accepted } else { Below::Usual }
+    } else {
+        Below::WaitForWork
+    })
+}
 
 impl PhaseFacts {
     pub async fn read(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<Self>> {
@@ -137,7 +169,7 @@ impl PhaseFacts {
         let Some(row) = row else { return Ok(None) };
         let task: Option<&str> = row.try_get("task")?;
         let board = match task {
-            Some(task) => Board::if_waiting(tx, space, Some(task)).await?,
+            Some(task) => Board::if_asked(tx, space, task).await?,
             None => None,
         };
         let words = board.as_ref().map(Board::words).unwrap_or_default();
@@ -149,19 +181,21 @@ impl PhaseFacts {
     /// task, unless that waits for nothing.
     pub fn rules(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Facts> {
         let task: Option<&str> = row.try_get("task")?;
-        let position: i64 = row.try_get("position")?;
-        let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, position));
+        let place: i64 = row.try_get("place")?;
+        let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
+        let is_first: bool = row.try_get("is_first")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: row.try_get("is_first")?
-                || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: is_first || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
+            below: below(row, look, is_first)?,
+            elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
             } else if row.try_get("active")? {
@@ -186,8 +220,12 @@ impl PhaseFacts {
 
     pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let facts = Self::rules(row, look)?;
-        let base: Option<String> = row.try_get("base")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        let base: Option<String> = row.try_get(if facts.below == Below::Accepted {
+            "below"
+        } else {
+            "base"
+        })?;
         let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         let begins_again = match is_anew && row.try_get("is_first")? {
             true => row.try_get("task_began")?,

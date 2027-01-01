@@ -9,6 +9,7 @@ import { GROUPS, groupOf, phaseEdge, phaseInk, type State } from "../frame/state
 import { modelName } from "../talk/models.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
+import { wholeOf, type OneChange } from "../ui/changes.ts";
 import { agentFor, asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
 import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
@@ -49,7 +50,7 @@ function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
 }
 
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
-export function Timeline({ task, phases, accounts, parts }: { task: Task; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
+export function Timeline({ task, phases, accounts, parts }: { task: OneChange; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
   const now = useStanding(task);
   const agentLine = (step: PhaseStep) => {
     const phase = step.phase;
@@ -70,7 +71,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
     const key = asksAt(task, item);
     if (key !== undefined && !asks.has(key)) asks.set(key, item.kind as State);
   }
-  return (
+  const cards = (
     <PhaseCards label="The way of this task" count={phases.length}>
       {phases.map(({ key, part, word, steps, talk }) => {
         const all = steps.map((step) => ({ step, at: task.stage === "dropped" && step.is === "now" ? { is: "left", state: "dropped" } as const : atOf(step, asks, now) }));
@@ -95,6 +96,14 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
         );
       })}
     </PhaseCards>
+  );
+  if (!task.change) return cards;
+  const { changes, changesMerged } = wholeOf(task);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <p className="text-sm text-muted-foreground">{task.change.out ? "Not in the design any more" : `Change ${changes!.findIndex(({ id }) => id === task.change!.id) + 1} of ${changesMerged?.of ?? changes!.length}`}: <span className="text-foreground"><Inert text={task.change.title} /></span></p>
+      {cards}
+    </div>
   );
 }
 

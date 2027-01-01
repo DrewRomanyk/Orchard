@@ -32,11 +32,11 @@ interface Plan {
 function conversations(steps: Step[]) {
   const groups = new Map<string, Group>();
   for (const step of steps) {
-    const id = step.sharesAgent ? `phase ${step.partOf}` : `step ${step.id}`;
-    const group = groups.get(id) ?? { id, ids: [], names: [], label: step.name };
+    const id = step.sharesAgent ? `phase ${step.partOf}` : `step ${step.name}`;
+    const group = groups.get(id) ?? { id: step.sharesAgent ? id : `step ${step.id}`, ids: [], names: [], label: step.name };
     group.ids.push(step.id);
-    group.names.push(step.name);
-    if (group.ids.length > 1) group.label = step.partOf!;
+    if (!group.names.includes(step.name)) group.names.push(step.name);
+    if (group.names.length > 1) group.label = step.partOf!;
     groups.set(id, group);
   }
   return [...groups.values()];

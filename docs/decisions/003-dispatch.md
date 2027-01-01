@@ -125,6 +125,7 @@ A workflow may put two to four read-only reviews in a phase marked `parallel`. E
 | What ended | Then |
 |---|---|
 | A required check of a result failed, and all of them have ended | A try: the same phase goes on from its save, and reads what the check printed |
+| A check of its pull request failed on the commit that Orchard sent, and all of them have ended | The same, if the yes says that [they count](012-who-decides.md#the-checks-of-the-pull-request-count-too) |
 | The agent ended without a result or a question | A try of the same phase |
 | The tries are used up, a check failed twice with the same words, or a try changed no file | The owner decides, and reads what failed each time and what each try changed |
 | A limit, a refusal, a sign-in, a stop, a crash, a lost run or a closed Orchard | Nothing. It is no try and says nothing about the work. |
@@ -198,7 +199,7 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **What a person wrote ends a wait only if the owner chose that person,** or let this one through. A state that changed, such as a failed check, needs no choice.
 - **After ten starts in a row** the phase asks the owner again. So does a link after ten batches.
 - **It starts like every other start,** with the same checks and the budget of that moment. The run before has to be confirmed stopped.
-- **It ends if the owner puts the work aside,** by dropping the task or going on without the phase. [Taking it up again starts nothing](009-waiting.md#a-task-that-others-wait-for-is-dropped), whether the news came before, meanwhile or later. The news stays, and the next agent that the owner starts reads it. That also holds for a phase that comes back because earlier work or the design was opened again.
+- **It ends if the owner puts the work aside,** by dropping the task or going on without the phase. [Taking it up again starts nothing](009-waiting.md#a-task-that-others-wait-for-is-dropped), whether the news came before, meanwhile or later. The news stays, and the next agent that the owner starts reads it. That also holds for a phase that comes back because earlier work or the design was opened again, or because a flag is taken out of the code.
 
 ### When the limit of a plan is reached
 
@@ -273,7 +274,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 - **A command from the owner's own setup is only for the address there.** Otherwise a gateway's token could go to somebody else.
 - **Each run gets an empty settings folder,** so a plan that the owner is signed in with never pays. Only the chosen model works, also for the small work on the side.
 - **The owner confirms where the address is:** on the internet, in their own network or on this computer. A name can be made to lead elsewhere. Whoever moves with a laptop makes two accounts.
-- **On Linux the tool reaches only that address,** through the [way out of a closed room](008-runner-contract.md). If a computer cannot build this, nothing starts, and there is no switch. What stays open are other programs on this computer, such as Docker or systemd, and that the gateway gets whatever the tool can read.
+- **On Linux the tool reaches only that address,** through [a network of its own](../../crates/runner/README.md#only-the-gateway). If a computer cannot build this, nothing starts, and there is no switch. What stays open are other programs on this computer, such as Docker or systemd, and that the gateway gets whatever the tool can read.
 - **On a Mac a test shows it and nothing enforces it.** macOS refuses a sandbox inside another one, and Codex starts one for each command. If Orchard's took its place, commands would reach the gateway too, which is worse. [The test](../../journeys/paid-by-use.rs) runs each real tool where every other address is a trap.
 - **A company's proxy is confirmed itself, with its place** (old-328), on Linux only. Behind it only the proxy knows where the gateway is, so the account keeps no place for it, and Orchard never looks up that name. The owner reads what the proxy's operator could do.
 - **Settings that an organization manages win over the account.** If they lead elsewhere or bring a token of their own, nothing starts, because somebody else would pay.

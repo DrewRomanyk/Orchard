@@ -59,6 +59,16 @@ restored the flag, so the program answers `unsure` and the increase waits for th
 
 Task completion offers to remove a fully allocated split and make its winner
 the default. Static flags need no cleanup. Orchard deduplicates cards.
+
+**Deleting a flag** takes it with its rule out of the file and changes no other
+byte. Shared rules in `$evaluators` stay, because another flag may use them.
+Only the owner's tap for [the end of a flag](../../contracts/rollout/README.md#the-end-of-a-flag)
+asks for it. The file does not say whether an app still reads the flag, so the
+card says that this is unknown.
+
+**A file that is absent says nothing about its flags,** because somebody can have moved it. So the
+flag counts as unknown and not as gone, which would end the work on it for good.
+
 The panel compares consecutive readings while open. No history, operation
 receipts or annotations are written to flagd. An uncertain write stays uncertain.
 

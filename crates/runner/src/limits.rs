@@ -11,7 +11,6 @@ use std::{
 };
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use serde::{Deserialize, Serialize};
 
 use crate::group::Table;
 
@@ -27,8 +26,6 @@ const MORE_PROCESSES: u64 = if cfg!(target_os = "linux") {
 } else {
     1000
 };
-/// How many processes and threads may run in a room at the same time.
-const MOST_IN_ROOM: u64 = 1000;
 /// Left for the owner, and for finding and stopping what runs away.
 const SPARE: u64 = 200;
 /// With less than this an agent would only fail in ways that nobody understands.
@@ -42,16 +39,10 @@ const SOONER: i32 = 500;
 /// The highest that Linux knows.
 const FIRST_OF_ALL: i32 = 1000;
 
-/// Started so that neither the program nor its children can undo the limits. `counts_apart` is for
-/// a room that sets its own limit with [`InRoom::set`]. The one from here then holds for all of the
-/// owner's processes together, so it has to be as high as theirs.
-pub(crate) fn limited(program: &Path, args: &[String], counts_apart: bool) -> io::Result<Command> {
+/// Started so that neither the program nor its children can undo the limits.
+pub(crate) fn limited(program: &Path, args: &[String]) -> io::Result<Command> {
     let file = LARGEST_FILE.min(allowed(Resource::Fsize));
-    let (_, now) = running_and_most()?;
-    let processes = match counts_apart {
-        true => allowed(Resource::Nproc).saturating_sub(SPARE),
-        false => now,
-    };
+    let processes = running_and_most()?;
     let mut command = Command::new(this_program()?);
     command
         .args([LIMITED, &file.to_string(), &processes.to_string()])
@@ -60,67 +51,11 @@ pub(crate) fn limited(program: &Path, args: &[String], counts_apart: bool) -> io
     Ok(command)
 }
 
-fn running_and_most() -> io::Result<(u64, u64)> {
+fn running_and_most() -> io::Result<u64> {
     let running = Table::read()?.tasks();
     let room = room(Path::new("/sys/fs/cgroup"), &own_cgroup());
     let allowed = allowed(Resource::Nproc).min(running.saturating_add(room));
-    Ok((running, processes(running, allowed)?))
-}
-
-/// Made outside of the room and set inside.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct InRoom {
-    /// If only what runs in the room counts.
-    own: u64,
-    /// If everything of the owner counts.
-    all: u64,
-}
-
-impl InRoom {
-    pub fn now() -> io::Result<Self> {
-        let (running, all) = running_and_most()?;
-        let own = MOST_IN_ROOM.min(all - running);
-        Ok(Self { own, all })
-    }
-
-    /// For this process and everything that it starts from here on. Nothing in the room can raise
-    /// it again, also not in a user namespace of its own.
-    #[cfg(target_os = "linux")]
-    pub fn set(&self) -> io::Result<()> {
-        self.set_beside(Table::read()?.tasks())
-    }
-
-    /// `inside` is how many run in this room now.
-    #[cfg(target_os = "linux")]
-    fn set_beside(&self, inside: u64) -> io::Result<()> {
-        let hard = getrlimit(Resource::Nproc).maximum;
-        let most = match counts_apart(hard, inside)? {
-            true => self.own,
-            false => self.all,
-        };
-        let most = Some(most.min(hard.unwrap_or(u64::MAX)));
-        let limit = Rlimit {
-            current: most,
-            maximum: most,
-        };
-        Ok(setrlimit(Resource::Nproc, limit)?)
-    }
-}
-
-/// Whether Linux counts the processes of this room by themselves, which it does since 5.14. Others of
-/// the same account always run outside, so if they count too, there is no place for one more than
-/// run in here. **This needs a process list of its own.** With that of the computer, "in here" is
-/// everything of the owner, and the try succeeds although all of it counts together.
-#[cfg(target_os = "linux")]
-fn counts_apart(hard: Option<u64>, inside: u64) -> io::Result<bool> {
-    let limit = |current| Rlimit {
-        current,
-        maximum: hard,
-    };
-    setrlimit(Resource::Nproc, limit(Some(inside + 1)))?;
-    let one_more = std::thread::Builder::new().spawn(|| ());
-    setrlimit(Resource::Nproc, limit(hard))?;
-    Ok(one_more.is_ok_and(|one| one.join().is_ok()))
+    processes(running, allowed)
 }
 
 /// `args` come from [`limited`], after the first one.
@@ -254,41 +189,5 @@ mod tests {
         assert_eq!(room(), 100);
         limit(&inner, "5", "6");
         assert_eq!(room(), 0);
-    }
-
-    /// Only this can be shown everywhere: whoever has no user namespace of its own is not taken for
-    /// one that counts apart. In a process of its own, because the limit holds for all of its threads.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn without_a_namespace_everything_of_the_owner_counts() {
-        const INSIDE: &str = "ORCHARD_TEST_LIMITS";
-        if std::env::var_os(INSIDE).is_some() {
-            let limits = InRoom {
-                own: 7,
-                all: 77_777,
-            };
-            // In a container it can be that nothing of the owner runs outside. So these stand for that:
-            // the system counts them, and the room does not.
-            let outside = 50;
-            for _ in 0..outside {
-                std::thread::spawn(|| {
-                    loop {
-                        std::thread::park();
-                    }
-                });
-            }
-            let all = Table::read().unwrap().tasks();
-            limits.set_beside(all - outside).unwrap();
-            let own = getrlimit(Resource::Nproc);
-            assert_eq!(own.current, own.maximum);
-            assert_ne!(own.maximum, Some(7));
-            return;
-        }
-        let name = "limits::tests::without_a_namespace_everything_of_the_owner_counts";
-        let mut again = Command::new(std::env::current_exe().unwrap());
-        again.args([name, "--exact", "--test-threads", "1"]);
-        let done = again.env(INSIDE, "yes").output().unwrap();
-        let said = String::from_utf8_lossy(&done.stdout);
-        assert!(done.status.success() && said.contains("1 passed"), "{said}");
     }
 }

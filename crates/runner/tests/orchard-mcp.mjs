@@ -14,10 +14,8 @@ const answers = {
     serverInfo: { name: "orchard", version: "0" },
   }),
   "tools/list": () => ({ tools: names.map(name => ({ name, inputSchema: { type: "object" } })) }),
-  "tools/call": ({ name, arguments: input, _meta: about }) => {
+  "tools/call": ({ name, arguments: input }) => {
     appendFileSync(log, `${name} ${JSON.stringify(input)}\n`);
-    // Only Codex names its session.
-    if (about?.sessionId) appendFileSync(log, `session ${about.sessionId} in ${process.pid}\n`);
     const known = names.includes(name);
     const text = name === "take_messages"
       ? JSON.stringify({ messages: [{ id: "m1", text: "Yes" }, { id: "m2", text: "Go on" }] })

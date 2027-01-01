@@ -59,6 +59,12 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
+pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n\
+## Approach\n\nCheck the time before ringing.\n\n## Scope\n\nChange the clock and its page.\n\n\
+## Acceptance\n\n- An alarm still rings.\n\n## Changes\n\n\
+```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
+```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
+
 /// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
@@ -288,10 +294,10 @@ impl Place {
             let merged = format!(
                 "PRAGMA foreign_keys=OFF;
                 INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,files,
-                    author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
+                    author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,line)
                 VALUES((SELECT space FROM tasks LIMIT 1),'{commit}','{task}','r','github','github.com',
                     'cafe/shop',0,'main','b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,
-                    'merged','{commit}')"
+                    'merged','{commit}','{task}-1')"
             );
             sqlx::raw_sql(&merged).execute(database).await.unwrap();
         });
@@ -341,7 +347,10 @@ impl Place {
         })
     }
 
-    fn in_database<T>(&self, work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T) -> T {
+    pub(crate) fn in_database<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T,
+    ) -> T {
         use sqlx::{ConnectOptions, Connection};
         let database = self.data().join("private/orchard.db");
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1042,9 +1051,13 @@ impl Orchard {
     }
 
     /// As on the page, once it is known which commit it starts at.
-    pub fn start_phase(&self, task: &str, name: &str) -> Value {
+    fn start_when_known(&self, task: &str, name: &str) -> (String, Value) {
         let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
-        let (path, body) = start(&task, name);
+        start(&task, name)
+    }
+
+    pub fn start_phase(&self, task: &str, name: &str) -> Value {
+        let (path, body) = self.start_when_known(task, name);
         self.tap(&path, &body)
     }
 
@@ -1062,13 +1075,33 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    // During setup only, retry the same decision if the Host is still reading the repository.
+    // A different base, an unknown outcome or any other refusal must still fail the journey.
+    fn start_for_setup(&self, task: &str, name: &str) {
+        let (path, body) = self.start_when_known(task, name);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let (status, answer) = self.try_tap(&path, &body).expect("Orchard answers");
+            let reading = status == 422
+                && answer["error"] == "blocked"
+                && answer["message"].as_str().is_some_and(|message| {
+                    message.starts_with("The repository of ")
+                        && message.ends_with("Nothing was started. Orchard goes on reading it. Try again in a moment.")
+                });
+            if !reading || Instant::now() >= deadline {
+                assert_eq!(status, 200, "POST {path} {body}: {answer}");
+                return;
+            }
+        }
+    }
+
     /// Runs and accepts each phase that is left. The scripts have to finish.
     pub fn accept_all(&self, task: &str) -> Value {
         let phases = self.task(task)["phases"].clone();
         for phase in phases.as_array().unwrap() {
             if phase["status"] != "done" {
                 let name = text(&phase["name"]);
-                self.start_phase(task, name);
+                self.start_for_setup(task, name);
                 self.until_status(task, name, "result");
                 self.accept(task, name, true);
             }
@@ -1302,6 +1335,31 @@ pub fn waiting(phase: &Value) -> Vec<&Value> {
     waiting.map(|message| &message["id"]).collect()
 }
 
+/// The task as if it had only this change, counted from 0. So every tap is made as for any other task.
+pub fn of(task: &Value, change: usize) -> Value {
+    let mine = task["changes"][change]["phaseIds"].as_array().unwrap();
+    let mut one = task.clone();
+    let phases = one["phaseDetails"].as_array_mut().unwrap();
+    phases.retain(|phase| mine.contains(&phase["id"]));
+    for name in ["afterAcceptance", "afterEnding"] {
+        if let Some(value) = task["changes"][change].get(name) {
+            one[name] = value.clone();
+        }
+    }
+    one
+}
+
+/// What the page sends back about the changes that it showed.
+pub fn read_changes(task: &Value) -> Value {
+    let names = &task["namesChanges"];
+    let named = names["changes"].as_array().unwrap().iter();
+    let named =
+        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
+    let out = names["out"].as_array().unwrap().iter();
+    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
+    json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
+}
+
 /// The newest design on screen, with the review that says the most about it.
 pub fn seen_design(task: &Value) -> Value {
     let versions = task["designing"]["versions"].as_array();
@@ -1337,6 +1395,19 @@ pub fn approval(task: &Value) -> Value {
             .collect::<Vec<_>>(),
         "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
     });
+    let links: Vec<_> = task["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let mut proposal = one.get("proposal")?.clone();
+            proposal["linkId"] = one["linkId"].clone();
+            Some(proposal)
+        })
+        .collect();
+    if !links.is_empty() {
+        body["access"] = links.into();
+    }
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
@@ -1403,6 +1474,17 @@ pub fn seen_checks(phase: &Value) -> Vec<Value> {
     checks.map(seen).collect()
 }
 
+pub fn effects(task: &Value, choice: &str) -> Value {
+    Value::Array(
+        task["afterAcceptance"][choice]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|one| one["fact"].clone())
+            .collect(),
+    )
+}
+
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
     let body = json!({
@@ -1410,6 +1492,7 @@ pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });
     (format!("/api/phases/{}/result", text(&phase["id"])), body)
@@ -1447,17 +1530,13 @@ pub fn told_as(
 ) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
     let run = format!("private/runs/{id}-{generation}");
-    // A run in a closed room has the second one.
-    let paths = ["secret/token", "for-room/token"].map(|token| place.data().join(&run).join(token));
+    let path = place.data().join(run).join("secret/token");
     let began = Instant::now();
-    let path = loop {
-        if let Some(path) = paths.iter().find(|path| path.is_file()) {
-            break path;
-        }
+    while !path.is_file() {
         assert!(began.elapsed().as_secs() < 20, "no run");
         sleep(Duration::from_millis(30));
-    };
-    let run = orchard_host::RunFile::read(path).unwrap();
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
     tool_reply(&run, "worker", tool, given, call)
 }
 

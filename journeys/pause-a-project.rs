@@ -268,6 +268,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             starts_from: &from,
             tries: 0,
             checks_accept: None,
+            request_checks: false,
         },
         publication: 1,
         newest: 1,

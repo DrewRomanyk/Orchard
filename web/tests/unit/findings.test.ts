@@ -82,6 +82,8 @@ const task = (build: object, review: object = {}, more: object = {}) => ({
 const save = (commit: string, at = "2026-01-01T00:00:00Z") => ({ save: { commit, at, number: 1, note: "" } });
 
 test("a review counts for exactly the commit it looked at", () => {
+  const other = task(save("c1"), {}, { changes: [{ phaseIds: ["b"] }, { phaseIds: ["v", "r"] }] });
+  assert.equal(wentOnSince(other, "r", "c2"), undefined);
   assert.equal(wentOnSince(task(save("c1")), "r", "c1"), undefined);
   assert.equal(wentOnSince(task(save("c2")), "r", "c1")?.save.commit, "c2");
   assert.equal(wentOnSince(task(save("c1"), save("c9", "2026-01-02T00:00:00Z")), "r", "c9"), undefined, "it saved that itself, after the work");

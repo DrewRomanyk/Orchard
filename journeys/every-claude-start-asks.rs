@@ -140,7 +140,10 @@ const WAYS: &[(&str, Way)] = &[
     ("store/workers::follow", Helps),
     ("store/workers::hand_over", Helps),
     ("store/workers::replace", Helps),
+    // Asker here names the caller of an artifact action. No agent starts.
     ("store/action_rules::allowed", Unrelated),
+    ("store/action_rules::merge_when_after", Unrelated),
+    ("store/action_rules::rules_here", Unrelated),
     // There `follow` finds the pull request that a later commit goes onto.
     ("store/sendings::send", Unrelated),
     ("store/sendings::send_by_rule", Unrelated),
@@ -1045,10 +1048,10 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
         for (table, columns) in [
             ("phases", "parallel"),
             ("runs", "approved_by"),
-            ("beforehand", "exact_models lost_phase review_rounds"),
+            ("beforehand", "exact_models lost_phase"),
             (
                 "beforehand_phases",
-                "retired unidentified keep_model agent person model effort",
+                "review_rounds retired unidentified keep_model agent person model effort",
             ),
         ] {
             for column in columns.split_whitespace() {

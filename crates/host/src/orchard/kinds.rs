@@ -234,6 +234,11 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether this merges, with what the owner said already.
+    pub fn merges(&self, kind: (&str, &OfKind), action: &Effective) -> bool {
+        orchard_store::merges(kind, &action.name, &action.fixed_at(None))
+    }
+
     /// Whether it is or was a draft, so that the owner's rules rest there.
     pub fn drafted(&self, there: &ArtifactView) -> Drafted {
         let nothing = Values::new();
@@ -277,18 +282,30 @@ impl Known {
             .collect()
     }
 
-    /// As it is for this artifact.
+    /// As it is for this artifact and its version now. What the owner fixed can name the version, and only
+    /// the words that are sent tell what they do.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
-        self.of_kind_in(self.place(there))
+        self.of_kind_at(self.place(there), Some(&there.version))
     }
 
     pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
+        self.of_kind_at(place, None)
+    }
+
+    fn of_kind_at(&self, place: Place<'_>, version: Option<&str>) -> OfKind {
         let here = self.at(place);
         let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {
             (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
             _ => Reach::Everywhere,
         };
+        let rollout_inputs = self.kind.share.as_ref().map(|share| {
+            here.actions
+                .iter()
+                .find(|one| one.name == share.set)
+                .map(|one| one.inputs.clone())
+                .unwrap_or_default()
+        });
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
@@ -298,9 +315,32 @@ impl Known {
                 by: different.view.by.clone(),
                 at: different.view.at,
             });
+            use orchard_core::effective::Effect;
+            let effect_of = |name: &str| {
+                self.kind
+                    .action(name)
+                    .and_then(|one| one.effect)
+                    .or_else(|| {
+                        self.own
+                            .then(|| bundled_effect(&self.kind.name, &self.digest, name))
+                            .flatten()
+                    })
+                    .unwrap_or_default()
+            };
+            let effect = effect_of(&one.runs);
+            let replaces_merge = effect_of(&one.name) == Effect::Merge;
             let act = CanAct {
+                accepts_words: one
+                    .inputs
+                    .iter()
+                    .any(|i| matches!(i.of, Type::Text | Type::LongText)),
+                effect: if replaces_merge {
+                    Effect::Merge
+                } else {
+                    effect
+                },
                 digest: self.shown(&one),
-                fixed: said_by_owner(&one),
+                fixed: one.fixed_at(version),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -326,12 +366,15 @@ impl Known {
                 .collect(),
             events: events.collect(),
             draft: self.kind.draft.clone(),
+            checks: self.kind.checks.clone(),
+            merge: self.kind.merge.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
             acts: acts.collect(),
             settings: here.settings,
             share: self.kind.share.clone(),
+            rollout_inputs,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -413,9 +456,59 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn for_access(&self) -> BTreeMap<String, OfKind> {
+        self.artifacts
+            .iter()
+            .filter_map(|one| {
+                let known = self.kinds.as_ref()?.named(&one.kind)?;
+                known
+                    .may_run()
+                    .then(|| (one.id.clone(), known.of_kind(one)))
+            })
+            .collect()
+    }
+
+    pub fn unavailable(&self) -> impl Iterator<Item = (&ArtifactView, BTreeMap<String, String>)> {
+        self.artifacts.iter().filter_map(|there| {
+            let known = self.kinds.as_ref()?.named(&there.kind)?;
+            if !known.may_run() || there.why.is_some() && !there.gone {
+                return None;
+            }
+            let actions: BTreeMap<_, _> = known
+                .actions_at(there)
+                .into_iter()
+                .filter_map(|action| {
+                    let why = if there.gone {
+                        "It is gone.".into()
+                    } else {
+                        known
+                            .impossible(there, &action)
+                            .or_else(|| action.rests.clone())?
+                    };
+                    Some((
+                        action.name,
+                        format!("“{}” cannot be done now. {why}", action.title),
+                    ))
+                })
+                .collect();
+            (!actions.is_empty()).then_some((there, actions))
+        })
+    }
+
+    pub fn title(&self, artifact: &str) -> Option<&str> {
+        self.artifacts
+            .iter()
+            .find(|one| one.id == artifact)
+            .map(|one| one.title.as_str())
+    }
+
+    pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
+        self.kinds.as_ref()?.named(name)
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
-            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            let known = self.known(&one.kind);
             known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
         })
     }
@@ -469,14 +562,6 @@ impl AllKinds {
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
 
-/// The inputs that nobody else says, because the owner fixed them.
-pub(super) fn said_by_owner(action: &Effective) -> Values {
-    let fixed = action.fixed.iter();
-    fixed
-        .map(|(input, value)| (input.name.clone(), value.clone()))
-        .collect()
-}
-
 /// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
@@ -484,6 +569,79 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
     all.retain(|folder| folder.join("kind.json").exists());
     all.sort();
     all
+}
+
+// These bundled contracts predate effect. Their approved files stay valid. Changing even one file
+// makes a missing declaration count as Change, also for an action that borrowed a familiar name.
+fn bundled_effect(
+    kind: &str,
+    digest: &str,
+    action: &str,
+) -> Option<orchard_core::effective::Effect> {
+    use orchard_core::effective::Effect::*;
+    match (kind, digest, action) {
+        (
+            "orchard/flag-file",
+            "0477eb856e4f013e2c8ae86efef986c712cd7760678384b517e101f67e58bc1b",
+            "switch" | "set_share" | "advance" | "roll_out" | "set_default" | "finish_rollout",
+        ) => Some(Change),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "comment",
+        ) => Some(Comment),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "move" | "assign",
+        ) => Some(Change),
+        (
+            "orchard/pull-request",
+            "727bc3a73b240ccc7fcf1f0f9aeebed1b507ee11e5c8ec4721a4d1deab72c062"
+            | "3e0557fa5fa0e6fbcdc7bc0867333e9155e77618772c116db9313f4987a4bc31",
+            action,
+        ) => match action {
+            "comment" | "answer" => Some(Comment),
+            "ask_review" | "close" | "make_ready" => Some(Change),
+            "merge" => Some(Merge),
+            _ => None,
+        },
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "answer",
+        ) => Some(Comment),
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "call" | "react",
+        ) => Some(Change),
+        _ => None,
+    }
+}
+
+#[test]
+fn each_bundled_action_declares_what_permission_it_needs() {
+    let folders = inside(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds"));
+    let kinds = packs::load_kinds(&folders);
+    assert!(kinds.refused.is_empty());
+    assert!(!kinds.ready.is_empty());
+    for kind in kinds.ready {
+        let mut files = kind.files().unwrap();
+        let known = digest(&files);
+        files[0].1.push(b' ');
+        let changed = digest(&files);
+        for action in kind.actions {
+            assert!(
+                action.effect.is_some()
+                    || bundled_effect(&kind.name, &known, &action.name).is_some(),
+                "{} {} {known}",
+                kind.name,
+                action.name
+            );
+            assert!(bundled_effect(&kind.name, &changed, &action.name).is_none());
+        }
+    }
 }
 
 /// All files of a kind as one text.
@@ -560,7 +718,15 @@ impl Orchard {
         let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        blocking(move || read(&own, &attached, &copied, yeses, different)).await
+        let all = blocking(move || read(&own, &attached, &copied, yeses, different)).await?;
+        let places: Vec<_> = all
+            .known
+            .iter()
+            .filter(|one| one.kind.contains)
+            .map(|one| one.kind.name.clone())
+            .collect();
+        self.store.deployment_kinds(SPACE, &places).await?;
+        Ok(all)
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,

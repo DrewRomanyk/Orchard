@@ -8,6 +8,10 @@ import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import type { OneChange } from "../ui/changes.ts";
+import { openableAddress } from "../ui/chips.ts";
+import { comparisonOf, ExactLink } from "../ui/comparison.tsx";
+import { artifactPanel } from "../ui/tabs.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Act, Facts, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { heard } from "../ui/points.ts";
@@ -19,6 +23,7 @@ import { delivered } from "./Drop.tsx";
 import { prState, type PrState } from "./pullRequestView.ts";
 import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
+import { TakesOut } from "./FlagEnd.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { Why } from "./NeedsPerson.tsx";
@@ -84,7 +89,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch", standsOn: "the change that it stands on",
   becomes: "how it is opened and followed, and what happens by itself",
 };
 /** One action less that can happen by itself is no change to whoever agrees to it. */
@@ -108,9 +113,9 @@ interface Written { about: string; title?: string; text?: string; draft?: boolea
  * What would be sent, with what the owner changed about it. With `accepting` it is what this result would send once it is
  * accepted. Nothing is asked while `on` is false. `tested` is what they say that they tried themselves.
  */
-export function useProposal(task: Task, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
+export function useProposal(task: OneChange, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
   const host = useHost();
-  const path = on ? paths.read.pullRequest(task.id, accepting) : undefined;
+  const path = on ? paths.read.pullRequest(task.id, accepting, task.change?.id) : undefined;
   const { value: of, refusal } = useRead(path);
   const [asking, setAsking] = useState(false);
   const again = () => { if (!path || asking) return; setAsking(true); void host.again(path).finally(() => setAsking(false)); };
@@ -123,7 +128,7 @@ export function useProposal(task: Task, project: Project | undefined, { acceptin
     asked.current = rests;
     if (path) void host.again(path);
   }, [host, path, rests]);
-  const key = `send ${task.id}`;
+  const key = `send ${task.change?.id ?? task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   if (!of) return { of, refusal, asking, again, key };
   const { sends, wish } = of;
@@ -178,7 +183,7 @@ function Proposal({ task, project, next, helps, leave }: { task: Task; project: 
   const one = useProposal(task, project);
   const change = useChange();
   // Up here, so that what the owner read is still known after a refusal in between.
-  const shown = useShown<Read>(one.of && factsOf(one.of), SENDS);
+  const shown = useShown<Read & { takesOut: string[] }>(one.of && { ...factsOf(one.of), takesOut: task.takesOut }, { ...SENDS, takesOut: "which flag it takes out of the code" });
   const cancel = leave && <Button variant="outline" onClick={leave}>Cancel</Button>;
   // The form has the wish otherwise. Whatever GitHub says, the owner can read it and say no.
   if (!isReady(one)) return <>{task.wish?.state === "asks" && <Asked task={task} wish={task.wish} />}<NotNow of={one} />{cancel && <div>{cancel}</div>}</>;
@@ -186,6 +191,7 @@ function Proposal({ task, project, next, helps, leave }: { task: Task; project: 
   return (
     <>
       <WhatGoes task={task} project={project} one={one} busy={change.busy} />
+      <TakesOut task={task} />
       <Decide next={next}>
         {cancel}
         <Act look={helps ? "go" : "plain"} change={change} shown={shown} off={one.off} late="Still contacting GitHub…" onAct={(was) =>
@@ -201,7 +207,16 @@ export type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | 
 export const factsOf = ({ sends, instead, wish, changes, leaves, title, text, draft, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, wish: wish?.id, changes, leaves, title, text, draft: draft === true, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
 /** Where one reads it, if that is at the host that Orchard sent it to. */
-export const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
+export const addressOf = (sent: SentPullRequest | undefined) => sent?.number && sent.address === `https://${sent.host}/${sent.repository}/pull/${sent.number}` ? openableAddress(sent.address) : undefined;
+
+function linksOf(task: Task, sent: SentPullRequest) {
+  const address = addressOf(sent);
+  const name = <>#{sent.number} at <Inert text={sent.repository} /></>;
+  const linked = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
+  const link = linked.length === 1 ? <ExactLink panel={artifactPanel(task.id, sent.artifactId!)}>{name}</ExactLink> : name;
+  const github = address && <a className="text-primary touch:min-h-touch touch:content-center" href={address} target="_blank" rel="noopener noreferrer">GitHub</a>;
+  return { link, github };
+}
 
 /** What stands at GitHub and that a later commit does not change. It was written for what was sent before. */
 function Stays({ number, says, address }: { number: number; says: { title: string; text: string }; address: string | undefined }) {
@@ -210,7 +225,7 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3" aria-labelledby="stays-there">
       <h3 id="stays-there" className="text-sm font-semibold">Current text of #{number}</h3>
       <p className="text-sm text-muted-foreground">
-        Title and description stay unchanged — edit at {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{there}</a> : there}.
+        Title and description stay unchanged — edit at {address ? <a className="text-primary" href={address} target="_blank" rel="noopener noreferrer">{there}</a> : there}.
       </p>
       <Said by="Title now"><p><Inert text={says.title} /></p></Said>
       {says.text.trim() && <Said by="Text now"><Doc text={says.text} top={5} /></Said>}
@@ -240,6 +255,7 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
   const without = withoutOf(task.phaseDetails);
   const untold = !onto && !text.includes("**Not done:**");
   const [locked, lockedText, lockedDraft] = [always("title"), always("text"), always("draft")];
+  const compared = task.phaseDetails.filter((phase) => phase.result?.id === sends.resultId);
   const fileCount = changes.files.length + changes.more.length;
   const customOpen = of.create && (of.create.from.title ?? of.create.from.says);
   const oldTitle = written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text: next }) => write({ ...(next !== undefined && { title: next.replaceAll("\n", " ") }), oldTitle: "" })} />;
@@ -281,12 +297,12 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
       <Facts rows={[
         [onto ? "Branch" : "New branch", <><Name of={sends.branch} /> → <Name of={sends.base} /></>],
-        [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+        [onto || sends.standsOn ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
         ...(sends.joined ? [["Merged base", <><Name of={sends.base} /> at <code>{short(sends.joined)}</code></>] as [string, ReactNode]] : []),
         ["Credit", <Inert text={sends.credit} />],
         ["Opened by", becomes?.opens ? <Inert text={becomes.title} /> : "GitHub’s program gh"],
       ]} />
-      <Files changes={changes} closed />
+      <Files changes={changes} at={compared.length === 1 ? { phase: compared[0]!, proposal: sends.resultId } : undefined} closed />
     </div>
   );
   return (
@@ -384,9 +400,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
-  // The Host puts it together from the place. Nothing else of an answer becomes a link.
-  const address = addressOf(sent);
+function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: OneChange; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Why text={sent.problem} kept={task.kept} /></p>;
   // Nobody accepted what a draft by itself has, so there is no other result that could take its place.
   const early = sent.beforeYes;
@@ -397,18 +411,18 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
   const merged = task.plan.merged.includes(sent.resultId);
   const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
-  const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
-  const link = address ? <a className="inline-flex min-h-6 items-center gap-1 font-semibold text-primary touch:min-h-touch" href={address} target="_blank" rel="noreferrer">{named}</a> : <span className="font-semibold">{named}</span>;
+  const { link, github } = linksOf(task, sent);
   const state = standsOf(task, sent);
 
   return (
     <>
       {sent.state === "sending" && <p role="status" className="text-muted-foreground">Opening on <Name of={sent.repository} />…</p>}
-      {sent.state === "half" && <p><b>Did not finish.</b>{sent.onto && <> Commit for {link}.</>}{sent.letBe && " Dismissed."}</p>}
+      {sent.state === "half" && <p><b>Did not finish.</b>{sent.onto && <> Commit for {link}.</>}{sent.letBe && " Dismissed."}{sent.onto && github && <> {github}</>}</p>}
       {sent.state === "opened" && !quiet && (
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
+          {github}
           <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} /></span>
         </div>
       )}
@@ -423,7 +437,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           </p>
         )}
       {(!merged || !own) && sent.state !== "sending" && !early && <Since task={task} sent={sent} result={result} />}
-      {sent.wish && (
+      {sent.wish && sent.state !== "opened" && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Decline task={task} wish={sent.wish} />
           <p className="text-sm text-muted-foreground">Stops it before it is open. Its branch can stay on GitHub.</p>
@@ -435,32 +449,34 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
-      {sent.state !== "opened" && <WhatWasSent sent={sent} />}
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && !task.change?.out} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state !== "opened" && <WhatWasSent sent={sent} task={task} />}
     </>
   );
 }
 
 /** Who let it go out, and what that was. */
-export const WhatWasSent = ({ sent }: { sent: SentPullRequest }) => (
-  <More title="What was sent">{() => (
-    <Facts rows={[
-      [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
-      ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
-      ["Commit", <code>{short(sent.commit)}</code>],
-      [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
-      ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
-    ]} />
-  )}</More>
-);
+export function WhatWasSent({ task, sent }: { task: Task; sent: SentPullRequest }) {
+  const steps = task.phaseDetails.filter((phase) => phase.result?.id === sent.resultId && phase.result.commit === sent.work);
+  const hash = <code title={sent.commit}>{short(sent.commit)}</code>;
+  return (
+    <More title="What was sent">{() => (
+      <Facts rows={[
+        [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
+        ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
+        ["Commit", steps.length === 1 ? <ExactLink panel={comparisonOf(steps[0]!, sent.work, undefined, { sent: sent.commit })}>{hash}</ExactLink> : hash],
+        [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
+        ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
+      ]} />
+    )}</More>
+  );
+}
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
 export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {
-  const address = addressOf(sent);
-  const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
-  const link = address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named;
+  const { link, github } = linksOf(task, sent);
   if (task.plan.merged.includes(sent.resultId) || sent.stands === "merged") {
-    return <p className="note"><b>{link} stays merged in <Name of={sent.base} />.</b> New work will need another pull request.</p>;
+    return <p className="note"><b>{link} stays merged in <Name of={sent.base} />.</b> New work will need another pull request. {github}</p>;
   }
   if (sent.state === "sending") {
     return <p className="note"><b>Orchard is opening this on <Name of={sent.repository} /> now.</b> Reopening does not stop it.</p>;
@@ -468,10 +484,10 @@ export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest })
   if (sent.state === "half") {
     return <p className="note"><b>Incomplete pull request stays on GitHub.</b> Reopening ends Finish for this attempt.</p>;
   }
-  if (sent.stands === "closed") return <p className="note"><b>{link} stays closed.</b> New work can go into another pull request.</p>;
+  if (sent.stands === "closed") return <p className="note"><b>{link} stays closed.</b> New work can go into another pull request. {github}</p>;
   return (
     <p className="note">
-      <b>{link} stays open on GitHub.</b>{" "}
+      <b>{link} stays open on {github || "GitHub"}.</b>{" "}
       {sent.changed ? "Because it was changed on GitHub, close it there before opening another." : "New work can be added onto it."}
     </p>
   );

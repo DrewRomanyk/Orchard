@@ -380,17 +380,18 @@ test("a draft that is gone says so behind the search", async ({ page, orchard })
   await expect(wish).toHaveValue("Ring later");
 });
 
-test("a question whose button is gone gives its focus to the title", async ({ page, orchard }) => {
+test("a dialog whose opener is gone gives its focus to the title", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.fill();
   await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
-  const button = page.getByRole("button", { name: "Open outside" });
-  await button.click();
+  const button = page.getByRole("link", { name: "Open outside" });
+  await button.focus();
+  await search(page, "late");
   await expect(page.getByRole("dialog")).toBeVisible();
   const pull = artifacts.all.get("art-pull")!;
   delete pull.link;
   artifacts.changed(pull);
-  await expect(page.locator("button[aria-label='Open outside']")).toHaveCount(0);
+  await expect(page.locator("a[aria-label='Open outside']")).toHaveCount(0);
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
 });
@@ -710,6 +711,50 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
     await page.waitForTimeout(500);
     await expect(wish).not.toBeFocused();
   }
+});
+
+test("the first Lead takes the keyboard from a control that goes away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.getByRole("textbox", { name: "What should be done?" });
+  await expect(wish).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#ask-project")).toBeFocused();
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  await expect(wish).toHaveValue("Ring by day");
+});
+
+test("who leaves the replacement field as the project gets its first Lead stays out of it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.locator("#wish");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  // Dismiss the keyboard just after the new field takes over, before the next frame.
+  await wish.evaluate((old) => {
+    const leave = (event: FocusEvent) => {
+      const field = event.target;
+      if (!(field instanceof HTMLTextAreaElement) || field.id !== old.id || field === old) return;
+      document.removeEventListener("focusin", leave);
+      queueMicrotask(() => {
+        field.blur();
+        field.dataset.left = "yes";
+      });
+    };
+    document.addEventListener("focusin", leave);
+  });
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(wish).toHaveAttribute("data-left", "yes");
+  await twoFrames(page);
+  await expect(wish).toHaveValue("Ring by day");
+  await expect(wish).not.toBeFocused();
 });
 
 /** And what each of them began. The page itself waits for one. */

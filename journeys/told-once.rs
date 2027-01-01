@@ -136,6 +136,7 @@ impl Desk {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(one.approve(tap(), &task, shown).await?);
         let phases = one.task("home", &task).await?.unwrap().phases;

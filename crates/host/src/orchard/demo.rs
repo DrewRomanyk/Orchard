@@ -31,7 +31,7 @@ macro_rules! kind {
 type Files = &'static [(&'static str, &'static [u8])];
 const FLAG_FILE: Files = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
+const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "labels.mjs" "act.mjs" "create.mjs" "panel.html");
 /// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
@@ -282,6 +282,25 @@ fn without_sign_in(folder: &Path, outside: &str) -> io::Result<()> {
     let manifest = folder.join("kind.json");
     let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     kind.as_object_mut().map(|kind| kind.remove("token"));
+    // Replacing the real service changes the files, so these examples need their own declarations.
+    let name = kind["name"].as_str().unwrap_or_default().to_owned();
+    let actions = kind
+        .get_mut("actions")
+        .and_then(serde_json::Value::as_array_mut);
+    for action in actions.into_iter().flatten() {
+        let effect = match (name.as_str(), action["name"].as_str()) {
+            ("orchard/pull-request", Some("merge")) => "merge",
+            ("orchard/pull-request", Some("comment" | "answer"))
+            | ("orchard/jira-ticket", Some("comment"))
+            | ("orchard/slack-thread", Some("answer")) => "comment",
+            _ => continue,
+        };
+        action["effect"] = effect.into();
+    }
+    if kind["name"] == "orchard/pull-request" {
+        // Show the played checks finishing before the minute that confirms their answer.
+        kind["every"] = 15.into();
+    }
     if folder.join("demo.mjs").exists() {
         kind["command"] = serde_json::json!(["node", "./demo.mjs"]);
         kind["finds"][0]["says"] = "Its link".into();
@@ -410,14 +429,27 @@ mod tests {
         let path = std::env::var("PATH").unwrap();
         let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
-        assert_eq!((loaded.ready.len(), loaded.refused.len()), (6, 0));
+        assert_eq!(
+            (loaded.ready.len(), loaded.refused.len()),
+            (6, 0),
+            "{:?}",
+            loaded.refused
+        );
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
         let kind = loaded
             .ready
             .iter()
             .find(|kind| kind.name == "orchard/pull-request");
-        orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
+        let kind = kind.unwrap();
+        assert_eq!(kind.every, Duration::from_secs(15));
+        orchard_packs::read_override(kind, OVERRIDES).unwrap();
+        use orchard_core::effective::Effect;
+        assert_eq!(kind.action("merge").unwrap().effect, Some(Effect::Merge));
+        assert_eq!(
+            kind.action("comment").unwrap().effect,
+            Some(Effect::Comment)
+        );
 
         let [pull, flag, jira, slack, deployment, number] = demo.kinds();
         let node = &["node", "main.mjs"];
@@ -452,7 +484,8 @@ mod tests {
         assert_eq!(numbers.len(), 4, "{numbers:?}");
         let find = json!({ "question": "find", "text": opened["html_url"] });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
-        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let labels = json!({ "hold_labels": "hold" });
+        let look = json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
         let reading = ask(&pull, node, &look)["reading"].clone();
         let fields = &reading["fields"];
         let now = [&fields["checks"], &fields["review"]];
@@ -475,8 +508,7 @@ mod tests {
             let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
                 .clone();
             let look = |follow: Value| {
-                let look =
-                    json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow }] });
+                let look = json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow, "settings": labels }] });
                 ask(&pull, node, &look)["reading"].clone()
             };
             let before = look(json!([]));
@@ -512,7 +544,8 @@ mod tests {
             let link = format!("https://github.com/ridgeline/doors/pull/{number}");
             let find = json!({ "question": "find", "text": link });
             let id = ask(&pull, node, &find)["found"]["id"].clone();
-            let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+            let look =
+                json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
             (id, ask(&pull, node, &look)["reading"].clone())
         };
         let (id, missing) = look(43);

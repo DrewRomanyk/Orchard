@@ -7,6 +7,9 @@ import { audit, dock, expect, made, type Orchard, part, test } from "./orchard.t
 const FIRST = "b7c4410e9d2f", SECOND = "c0ffee123456";
 const LIST = "scripts/list-journeys.mjs", README = "journeys/README.md";
 
+const reviewedPanel = "changes.t-index.t-index-build." + FIRST + "~" + JSON.stringify({ from: "66714c6e02ab", to: FIRST, file: LIST });
+const reviewedFile = "#/tasks/t-index?" + new URLSearchParams({ panel: reviewedPanel });
+
 const FOUND: Finding[] = [
   { weight: "blocks", place: { file: LIST, line: 2 }, text: "A folder without a journey ends the list.", evidence: "Ran it with an empty folder." },
   { weight: "matters", place: { file: README, line: 4 }, text: "The command does not run on Linux.", evidence: "Read it." },
@@ -113,6 +116,10 @@ for (const as of ["beside", "inside"] as const) {
       await expect(review(page)).toContainText("4 findings: 1 open, 1 not followed, 1 set aside and 1 repaired.");
       await expect(review(page)).toContainText("c0ffee1 came after this review. Nobody has reviewed it yet. You can have it reviewed after Build.");
       await expect(finding(page, 2)).toContainText("Why Build did not follow it in c0ffee1Nobody runs it there.");
+      const repaired = /changes\.t-index\.t-index-build\.c0ffee123456$/;
+      await expect(review(page).getByText(/came after this review/).getByRole("link", { name: "c0ffee1" })).toHaveAttribute("href", repaired);
+      await expect(finding(page, 2).getByRole("link", { name: "c0ffee1" })).toHaveAttribute("href", repaired);
+      await expect(review(page).getByText(/It looked at commit/).getByRole("link")).toHaveAttribute("href", /changes\.t-index\.t-index-build\.b7c4410e9d2f$/);
       await expect(finding(page, 3)).toContainText("What you askedWhich order?");
       await expect(finding(page, 3)).toContainText("What Build answersThe order comes from the disk.");
       await expect(finding(page, 3).getByRole("radio", { checked: true }), "an answer has to be read first").toHaveCount(0);
@@ -122,6 +129,7 @@ for (const as of ["beside", "inside"] as const) {
       await expect(finding(page, 1)).toBeVisible();
       await expect(finding(page, 1)).toBeFocused();
       await expect(finding(page, 1)).toContainText("Build says that c0ffee1 repairs itIt goes on with the next folder.");
+      await expect(finding(page, 1).getByRole("link", { name: LIST }), "the finding still opens the file as reviewed").toHaveAttribute("href", reviewedFile);
       await expect(finding(page, 1), "its line is gone, and still there to read").toContainText("This line has changed since. The reviewer saw this:");
       await expect(finding(page, 1)).toContainText("for (const one of await journeys())");
       await expect(finding(page, 1).getByRole("radio")).toHaveCount(0);
@@ -256,6 +264,8 @@ test("what a review calls outside the design stands beside the result as its cla
   await orchard.open("tasks/t-index");
   await expect(review(page)).toContainText("The review says: clear.");
   await expect(review(page)).toContainText("It says that a part of the change is outside what you approved.");
+  const row = page.getByText("Clear, outside what you approved", { exact: false });
+  await expect(row.getByRole("link", { name: "b7c4410" })).toHaveAttribute("href", "#/tasks/t-index?panel=changes.t-index.t-index-build." + FIRST);
   await expect(review(page)).toContainText("Outside what you approved, as the reviewer says");
   await expect(review(page).getByRole("listitem").filter({ hasText: PARTS[0]! })).toBeVisible();
   await expect(review(page), "no word of a reviewer looks like one of Orchard").toContainText("<b>It is wanted.</b>");
@@ -365,4 +375,34 @@ test("one table keeps the same finding from two of three reviewers", async ({ pa
     reviewId: first.result!.id, round: 1, chosen: [{ finding: 1 }],
     others: [{ reviewId: tests.result!.id, chosen: [{ finding: 1 }] }, { reviewId: docs.result!.id, chosen: [] }],
   });
+});
+
+test("a review links the commit and the finding to the step that made the change", async ({ page, orchard }) => {
+  finds(orchard.mock, FOUND);
+  await open(page, orchard, "beside");
+  const looked = review(page).getByText(/It looked at commit/);
+  const commit = looked.getByRole("link");
+  const target = "changes.t-index.t-index-build." + FIRST;
+  await expect(commit).toHaveAttribute("href", "#/tasks/t-index?panel=" + target);
+  const file = finding(page, 1).getByRole("link", { name: LIST });
+  await expect(file).toHaveAttribute("href", reviewedFile);
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  const tab = page.getByRole("tab", { name: /scripts\/list-journeys\.mjs/ });
+  await expect(tab).toBeVisible();
+  expect(await tab.evaluate((el) => el.scrollHeight - el.clientHeight), "the file name fits in its tab").toBeLessThanOrEqual(1);
+  if (!phone()) {
+    await dock(page).getByRole("button", { name: "See the changes of this result" }).click();
+    await expect(page).toHaveURL(/panel=changes\.t-index\.t-index-build\.b7c4410e9d2f$/);
+    await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  }
+  await page.goBack();
+  await expect(commit).toBeVisible();
+  const [build] = orchard.mock.phase("t-index-build");
+  build.readOnly = true;
+  await page.reload();
+  await expect(looked).toContainText(FIRST.slice(0, 7));
+  await expect(commit).toHaveCount(0);
+  await expect(file).toHaveCount(0);
+  expect(sent(orchard)).toEqual([]);
 });

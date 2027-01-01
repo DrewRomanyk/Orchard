@@ -9,7 +9,9 @@ use crate::text::one_line;
 /// again since then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhatIsLeft {
-    /// In the tool's order, also those of which nothing is used. Never empty.
+    /// Display only. In the source's order, including readings that cannot decide a start.
+    pub rows: Vec<LimitReading>,
+    /// Only windows understood by the reserve and reset rules.
     pub limits: Vec<LeftOf>,
     /// It said something else that can matter, and Orchard does not know what that means.
     pub more: bool,
@@ -38,18 +40,89 @@ pub struct LeftOf {
 /// For how long a tool may take. It has one more second to end, so nobody waits longer than 20 for the answer.
 pub const LIMIT: Duration = Duration::from_secs(19);
 
-/// More than any tool has. A page lists them all.
+/// Only this many windows can inform a start. An overflow makes the answer uncertain.
 const MOST: usize = 30;
 
+/// A source's key lasts across resets and reordering. All the measurements are optional.
+/// Amounts are JSON numbers so that whole counts survive a trip through the Host.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitReading {
+    pub key: String,
+    pub name: Option<String>,
+    pub of: Option<String>,
+    pub used: Option<serde_json::Number>,
+    pub total: Option<serde_json::Number>,
+    pub unit: Option<String>,
+    /// Unix seconds.
+    pub resets: Option<i64>,
+}
+
 impl WhatIsLeft {
-    fn new(mut limits: Vec<LeftOf>, unsure: bool, reached: bool) -> Option<Self> {
-        let unsure = unsure || limits.len() > MOST;
-        limits.truncate(MOST);
-        (!limits.is_empty()).then_some(Self {
+    /// A source that reports amounts supplies no evidence for automatic starts or resets.
+    pub fn reported(mut rows: Vec<LimitReading>) -> Option<Self> {
+        let mut keys = std::collections::BTreeSet::new();
+        for row in &mut rows {
+            if row.key.trim().is_empty()
+                || !keys.insert(&row.key)
+                || one_line(&row.key, 160) != row.key
+            {
+                return None;
+            }
+            for field in [&mut row.name, &mut row.of, &mut row.unit] {
+                *field = field
+                    .take()
+                    .map(|s| one_line(&s, 80))
+                    .filter(|s| !s.is_empty());
+            }
+            row.resets = row.resets.and_then(moment);
+        }
+        Some(Self {
+            rows,
+            limits: vec![],
+            more: false,
+            unsure: true,
+        })
+    }
+
+    pub fn percentages(windows: Vec<LeftOf>) -> Self {
+        let all = windows
+            .into_iter()
+            .map(|one| {
+                let key = format!("{:?}/{}", one.of, one.name);
+                (key, 100.0 - f64::from(one.left), one)
+            })
+            .collect();
+        Self::windows(all, false, false)
+    }
+
+    fn windows(all: Vec<(String, f64, LeftOf)>, unsure: bool, reached: bool) -> Self {
+        let unsure = unsure || all.len() > MOST;
+        let mut limits = Vec::new();
+        let mut rows = Vec::new();
+        let mut counts = std::collections::BTreeMap::new();
+        for (key, used, one) in all {
+            let count = counts.entry(key.clone()).or_insert(0);
+            *count += 1;
+            rows.push(LimitReading {
+                key: format!("{key}/{count}"),
+                name: (one.name != "Limit").then(|| one.name.clone()),
+                of: one.of.clone(),
+                used: serde_json::Number::from_f64(used),
+                total: Some(100.into()),
+                unit: Some("%".into()),
+                resets: one.resets,
+            });
+            if limits.len() < MOST {
+                limits.push(one);
+            }
+        }
+        Self {
+            rows,
             limits,
             more: unsure || reached,
             unsure,
-        })
+        }
     }
 
     /// When work can go on after a run hit a limit a moment before this was read. `None` if nothing here
@@ -106,21 +179,35 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
                 }
             };
             let share = share.as_f64()? * 100.0;
-            limits.push(LeftOf {
-                of: of.clone(),
-                group: place,
-                name,
-                left: percent(share)?,
-                used_up: share <= 0.0,
-                lasts: known,
-                resets: limit
-                    .get("reset_time")
-                    .and_then(Value::as_str)
-                    .and_then(seconds),
-            });
+            let bucket = words(limit.get("id")).unwrap_or_else(|| name.clone());
+            let key = format!("{of:?}/{bucket}");
+            // Subtracting a fraction in binary can turn 45% into 44.99999999999999%.
+            let used = 100.0 - share;
+            let rounded = (used * 1e9).round() / 1e9;
+            let used = if rounded > 0.0 && rounded < 100.0 {
+                rounded
+            } else {
+                used
+            };
+            limits.push((
+                key,
+                used,
+                LeftOf {
+                    of: of.clone(),
+                    group: place,
+                    name,
+                    left: percent(share)?,
+                    used_up: share <= 0.0,
+                    lasts: known,
+                    resets: limit
+                        .get("reset_time")
+                        .and_then(Value::as_str)
+                        .and_then(seconds),
+                },
+            ));
         }
     }
-    WhatIsLeft::new(limits, more, false)
+    (!limits.is_empty()).then(|| WhatIsLeft::windows(limits, more, false))
 }
 
 /// From the answer of its app server to `account/rateLimits/read`. `None` as above.
@@ -173,34 +260,41 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
             let which = group.get("rateLimitReachedType").and_then(Value::as_str);
             more |= which != Some("rate_limit_reached");
         }
+        let source = words(group.get("limitId")).unwrap_or_else(|| one_line(id, 80));
         let id = Some(one_line(id, 80)).filter(|id| !is_alone && !id.is_empty());
         let of = words(group.get("limitName")).or(id);
         for window in ["primary", "secondary"] {
             if !is_there(window) {
                 continue;
             }
+            let key = format!("{source}/{window}");
             let window = group.get(window)?.as_object()?;
             let known = ["usedPercent", "windowDurationMins", "resetsAt"];
             more |= has_others(window, &known);
             let lasts = window.get("windowDurationMins").and_then(Value::as_i64);
             let lasts = lasts.and_then(|minutes| u32::try_from(minutes).ok());
             let lasts = lasts.filter(|minutes| *minutes > 0);
-            let share = 100.0 - window.get("usedPercent")?.as_f64()?;
-            limits.push(LeftOf {
-                of: of.clone(),
-                group: place,
-                name: lasting(lasts),
-                left: percent(share)?,
-                used_up: share <= 0.0,
-                lasts,
-                resets: window
-                    .get("resetsAt")
-                    .and_then(Value::as_i64)
-                    .and_then(moment),
-            });
+            let used = window.get("usedPercent")?.as_f64()?;
+            let share = 100.0 - used;
+            limits.push((
+                key,
+                used,
+                LeftOf {
+                    of: of.clone(),
+                    group: place,
+                    name: lasting(lasts),
+                    left: percent(share)?,
+                    used_up: share <= 0.0,
+                    lasts,
+                    resets: window
+                        .get("resetsAt")
+                        .and_then(Value::as_i64)
+                        .and_then(moment),
+                },
+            ));
         }
     }
-    WhatIsLeft::new(limits, more, reached)
+    (!limits.is_empty()).then(|| WhatIsLeft::windows(limits, more, reached))
 }
 
 /// The end of the year 9999.
@@ -298,6 +392,45 @@ mod tests {
             "id": "made-up", "name": "Weekly Limit Remaining", "window": "weekly",
             "remaining_fraction": share, "reset_time": "2026-12-29T01:42:22Z",
         })
+    }
+
+    #[test]
+    fn every_reading_shows_but_only_thirty_can_inform_a_start() {
+        let buckets = vec![weekly(&json!(0.0)); MOST + 1];
+        let many = agy(&json!([{ "name": "A", "buckets": buckets }])).unwrap();
+        assert_eq!((many.rows.len(), many.limits.len()), (31, 30));
+        assert!(many.more && many.unsure);
+        assert_eq!(many.resets_after(100), None);
+        let keys: std::collections::BTreeSet<_> = many.rows.iter().map(|row| &row.key).collect();
+        assert_eq!(keys.len(), 31);
+        let group = |name, share: f64| json!({ "name": name, "buckets": [weekly(&json!(share))] });
+        let a = group("A", 0.005);
+        let b = group("B", 0.11);
+        let before = agy(&json!([a, b])).unwrap();
+        let after = agy(&json!([b, a])).unwrap();
+        assert_eq!(before.rows[0], after.rows[1]);
+        assert_eq!(before.rows[0].used, serde_json::Number::from_f64(99.5));
+        assert_eq!(before.limits[0].left, 0);
+        assert!(!before.limits[0].used_up);
+        assert_eq!(before.resets_after(100), None);
+    }
+
+    #[test]
+    fn a_source_can_leave_any_measurement_unknown_without_promising_a_reset() {
+        let read = |rows: Value| WhatIsLeft::reported(serde_json::from_value(rows).unwrap());
+        let partial = json!({"key":"one", "used":0, "unit":"requests", "resets":-1});
+        let empty = json!({"key":"two"});
+        let full = json!({"key":"three","used":100,"total":100,"unit":"%", "resets":200});
+        let answer = read(json!([partial, empty, full])).unwrap();
+        assert_eq!(answer.rows[0].used, Some(0.into()));
+        assert_eq!(answer.rows[0].total, None);
+        assert_eq!(answer.rows[0].resets, None);
+        assert_eq!(answer.rows[1].used, None);
+        assert!(answer.limits.is_empty() && answer.unsure);
+        assert_eq!(answer.resets_after(100), None);
+        assert!(read(json!([partial, partial])).is_none());
+        assert!(read(json!([{"key":""}])).is_none());
+        assert!(read(json!([])).unwrap().rows.is_empty());
     }
 
     fn short(found: &WhatIsLeft) -> Vec<String> {
@@ -502,6 +635,7 @@ mod tests {
             resets,
         };
         let read = |limits: &[LeftOf], unsure| WhatIsLeft {
+            rows: vec![],
             limits: limits.to_vec(),
             more: true,
             unsure,

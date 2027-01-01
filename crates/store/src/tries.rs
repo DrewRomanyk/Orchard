@@ -12,6 +12,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     beforehand::{Beforehand, read},
     checks::CheckState,
+    request_checks,
     runs::Reason,
     values::{PhaseFacts, from_json, json},
     workers::Worker,
@@ -35,7 +36,7 @@ pub struct TriesView {
 pub struct TryView {
     /// The run that Orchard started for it.
     pub generation: i64,
-    /// Which one of how many, counted over all phases of its yes.
+    /// Which one of how many, counted over the phases of this change under the same approval.
     pub n: i64,
     pub of: i64,
     pub at: String,
@@ -95,16 +96,7 @@ pub(crate) async fn due(
     task: &str,
     phase: &str,
 ) -> Result<Option<(Beforehand, i64, No)>> {
-    let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
-        return Ok(None);
-    };
-    if one.decision(orchard_core::beforehand::Moment::Retry)
-        != orchard_core::beforehand::Decision::Start
-        || one.may_try().is_none()
-    {
-        return Ok(None);
-    }
-    let Some(facts) = PhaseFacts::read(tx, space, phase).await? else {
+    let Some((one, facts)) = covered(tx, space, task, phase).await? else {
         return Ok(None);
     };
     let (last, status) = (facts.generation, facts.status);
@@ -114,17 +106,40 @@ pub(crate) async fn due(
     })
 }
 
-/// The same for a result that a Lead could have.
+/// The newest yes of the task, if it still allows a try, and how the phase stands.
+async fn covered(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<Option<(Beforehand, PhaseFacts)>> {
+    let one = read(tx, space, Some(task)).await?.remove(task);
+    let Some(one) = one.filter(|one| {
+        one.may_try().is_some()
+            && one.decision(orchard_core::beforehand::Moment::Retry)
+                == orchard_core::beforehand::Decision::Start
+    }) else {
+        return Ok(None);
+    };
+    Ok(PhaseFacts::read(tx, space, phase)
+        .await?
+        .map(|facts| (one, facts)))
+}
+
+/// Whether the result goes back to its agent first, or can still do that because not every check ended.
+/// Nobody else has it until then.
 pub(crate) async fn goes_back(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
     let task: Option<String> = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
         .bind(space)
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-    Ok(match task {
-        Some(task) => due(tx, space, &task, phase).await?.is_some(),
-        None => false,
-    })
+    let Some(task) = task else { return Ok(false) };
+    let Some((one, facts)) = covered(tx, space, &task, phase).await? else {
+        return Ok(false);
+    };
+    let next = next_of(tx, space, &one, phase, facts.status).await?;
+    Ok(matches!(next, Next::Again(_) | Next::Later))
 }
 
 async fn next_of(
@@ -134,14 +149,14 @@ async fn next_of(
     phase: &str,
     status: Status,
 ) -> Result<Next> {
-    let covers = one.begun.iter().any(|named| named.id == phase);
-    if one.ended.is_some() || one.tries == 0 || !covers {
+    let named = one.begun.iter().find(|named| named.id == phase);
+    let Some(named) = named.filter(|_| one.ended.is_none() && one.tries > 0) else {
         return Ok(Next::Nothing);
-    }
+    };
     let row = sqlx::query(
         "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
-            AND l.task=p.task AND l.position>p.position AND l.read_only=0
+            AND l.task=p.task AND l.line=p.line AND l.position>p.position AND l.read_only=0
             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
             AS last_to_change,
         (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
@@ -169,7 +184,10 @@ async fn next_of(
     let ended = match status {
         // Checks are only known for the current save, and a result always is one.
         Status::Result if proposed.is_some() && proposed == files => {
-            Ended::Result(checks(tx, space, phase).await?)
+            let mut all = checks(tx, space, phase).await?;
+            let of_request = request_checks::of_step(tx, space, one, phase).await?;
+            of_request.beside(&mut all);
+            Ended::Result(all)
         }
         Status::Stopped | Status::Continue if no_result => Ended::NoResult,
         _ => Ended::Otherwise,
@@ -194,14 +212,22 @@ async fn next_of(
         changed |= unsaved || files.is_some_and(|files| files != from);
     }
     let before = rows.iter().map(no).collect::<Result<Vec<_>>>()?;
-    Ok(next(Standing {
+    let next = next(Standing {
         allowed: one.tries,
-        used: one.used,
+        used: named.used,
         ended: &ended,
         last_to_change: row.try_get("last_to_change")?,
         before: &before,
         changed,
-    }))
+    });
+    // What Orchard left to the owner stays theirs, also if a check runs again and fails.
+    if matches!(next, Next::Again(_) | Next::Later)
+        && matches!(ended, Ended::Result(_))
+        && request_checks::is_left(tx, space, phase, one.number).await?
+    {
+        return Ok(Next::Nothing);
+    }
+    Ok(next)
 }
 
 async fn checks(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Vec<Check>> {
@@ -275,7 +301,9 @@ pub(crate) async fn all(
         ended AS (SELECT h.*, (SELECT min(r.generation) FROM results r WHERE r.space=h.space
                 AND r.phase=h.phase AND r.generation>=h.generation
                 AND (h.last IS NULL OR r.generation<=h.last)) AS result FROM bound h)
-        SELECT e.phase, e.generation, e.n, b.tries, n.started_at, n.base, e.because, e.failed,
+        SELECT e.phase, e.generation, (SELECT count(*) FROM went_on o JOIN phases q ON q.space=o.space
+            AND q.id=o.phase JOIN phases p ON p.space=e.space AND p.id=e.phase
+            WHERE o.number=e.number AND o.n<=e.n AND q.line IS p.line) AS n, b.tries, n.started_at, n.base, e.because, e.failed,
         e.last IS NULL AND e.result IS NULL AS is_open,
         (SELECT r.summary FROM results r WHERE r.space=e.space AND r.phase=e.phase
             AND r.generation=e.result) AS summary,
@@ -316,12 +344,15 @@ pub(crate) async fn view(
     status: Status,
     all: Vec<TryView>,
 ) -> Result<TriesView> {
-    let holds = one.filter(|one| {
+    let holds = one.and_then(|one| {
         let mut named = one.phases.iter().chain(&one.begun);
-        one.ended.is_none() && named.any(|named| named.id == phase)
+        let named = named.find(|named| named.id == phase);
+        named
+            .filter(|_| one.ended.is_none())
+            .map(|named| (one, named.used))
     });
     Ok(match holds {
-        Some(one) => {
+        Some((one, used)) => {
             let next = next_of(tx, space, one, phase, status).await?;
             let waiting = match next {
                 Next::Again(_) | Next::Later => {
@@ -331,7 +362,7 @@ pub(crate) async fn view(
             };
             TriesView {
                 allowed: one.tries,
-                used: one.used,
+                used,
                 next: if waiting.is_some() {
                     Next::Nothing
                 } else {

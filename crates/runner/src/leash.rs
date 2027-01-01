@@ -114,7 +114,7 @@ fn around(file: &Path, first: bool, program: &str, args: &[String]) -> io::Resul
     // Whatever Orchard was started with, such as an open file of the owner, stays out.
     close_fds::set_fds_cloexec(3, &[]);
     // First of all, because it can refuse, and then there is nothing to write down.
-    let mut command = limited(Path::new(program), args, false)?;
+    let mut command = limited(Path::new(program), args)?;
     let _held = system::hold(&mut command)?;
     let own = std::process::id();
     let table = Table::read()?;

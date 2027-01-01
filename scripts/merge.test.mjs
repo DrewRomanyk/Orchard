@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 
 let root, repo, home;
-const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+const git = (...args) => execFileSync("git", args, { cwd: repo, env: env(), encoding: "utf8", stdio: "pipe" }).trim();
 const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -33,6 +33,12 @@ function gitHub(path) {
   const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
+  if (now.stopAtEnd && fields.context === "Mac" && fields.state !== "pending") {
+    now.stopAtEnd = false;
+    fs.writeFileSync(path, JSON.stringify(now));
+    process.kill(process.ppid, "SIGINT");
+    process.exit(1);
+  }
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
     const number = 100 + now.issues.length;
@@ -80,6 +86,7 @@ function gitHub(path) {
     if (!now.isBusy) one.state = "MERGED";
   } else process.exit(1);
   fs.writeFileSync(path, JSON.stringify(now));
+  if (now.stopAtPending && fields.context === "Mac" && fields.state === "pending") process.kill(process.ppid, "SIGTERM");
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -117,11 +124,10 @@ const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "t
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];
-  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
-  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
-  execFileSync("git", ["init", "--quiet", "-b", "trunk", repo]);
-  git("config", "user.name", "Somebody");
-  git("config", "user.email", "somebody@example.test");
+  // Git can keep writing in either repository after the push or fetch has returned.
+  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n[maintenance]\nauto = false\n");
+  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")], { env: env() });
+  execFileSync("git", ["init", "--quiet", "-b", "trunk", repo], { env: env() });
   git("remote", "add", "origin", join(root, "origin"));
   write(join(repo, "shared.txt"), "first\n");
   // All of them, because a list lacks what one of them imports later.
@@ -137,7 +143,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const env = () => ({ ...process.env, HOME: home, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
+const env = () => ({ ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig"), PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
 const AS_A_MAC = ["--import", 'data:text/javascript,Object.defineProperty(process, "platform", { value: "darwin" })'];
 function run(...args) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", ...args], { cwd: repo, env: env(), encoding: "utf8" });
@@ -320,7 +326,10 @@ test("a pull request that has another open one in it does not take that along", 
 /** #1 takes in another commit, and `more` is what somebody does by hand before that is a commit. */
 function merged(onto, other, more = () => {}, check = GREEN) {
   git("checkout", "--quiet", "--detach", onto);
-  spawnSync("git", ["merge", "--quiet", "--no-ff", "--no-commit", other], { cwd: repo });
+  const merge = spawnSync("git", ["merge", "--quiet", "--no-ff", "--no-commit", other], { cwd: repo, env: env(), encoding: "utf8" });
+  // A conflict is expected in some cases. Even then Git must have begun the requested merge.
+  assert.ok(merge.status === 0 || merge.status === 1, merge.stderr);
+  assert.equal(git("rev-parse", "--verify", "MERGE_HEAD"), other);
   more();
   git("add", ".");
   git("commit", "--quiet", "-m", "Merge trunk");
@@ -719,7 +728,7 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   assert.deepEqual(ofMac(head), ["success Passed the Mac's part: 5 tests, 1 skipped, in 22 min", "pending The Mac's part runs, or waits for its turn"]);
   const folder = join(home, ".cache/orchard/mac");
   assert.match(readFileSync(join(root, "asked"), "utf8"), new RegExp(`^${folder}/target exec -- node scripts/check\\.mjs --mac --verbose$`, "m"));
-  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, encoding: "utf8" }).trim(), head);
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, env: env(), encoding: "utf8" }).trim(), head);
   const clean = hub(), NONE = (code) => `error No result: it ended with ${code}, and no step says why`;
   for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("once"), "", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", NONE(0)], [MACS(), "exit 3", NONE(3)], ["", "", NONE(0)],
     [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", NONE(0)], [MACS().replace("5 passed", "0 passed"), "", NONE(0)], [MACS().replace("0 failed", "1 failed"), "", "failure Failed: 1 of its tests, and no step says which"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
@@ -845,6 +854,68 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
     [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + TRIES + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
     [stepOf(build, full) + stepOf("Rust: a", RUST("a b")) + tableOf(build, "Rust: a"), "exit 1", "failure Failed: a b"],
   ], { free: 0 });
+});
+
+test("a stop as the Mac status goes pending leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  const watch = `import cp from "node:child_process"; import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const spawn = cp.spawn;
+    cp.spawn = (...args) => { fs.writeFileSync("started", args[0]); return spawn(...args); };
+    syncBuiltinESMExports();`;
+  change(now => now.stopAtPending = true);
+  const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(watch), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() });
+  assert.deepEqual(ofMac(head), ["error No result: somebody stopped it", "pending The Mac's part runs, or waits for its turn"]);
+  assert.equal(result.status, 1);
+  assert(!existsSync(join(repo, "started")));
+});
+
+test("a stop during the last Mac status loses neither a pass, a failure nor an earlier stop, also on a Mac", () => {
+  const head = pull();
+  for (const [stopAtPending, text, expected] of [
+    [false, MACS(), "success Passed the Mac's part: 5 tests, 1 skipped, in 22 min"],
+    [true, MACS(), "error No result: somebody stopped it"],
+    [false, MACS("FAIL"), "failure Failed: Rust: the Mac's part"],
+  ]) {
+    macSays(text);
+    change(now => Object.assign(now, { stopAtPending, stopAtEnd: true, statuses: [] }));
+    const result = run("mac", "1");
+    assert.deepEqual(ofMac(head), [expected, "pending The Mac's part runs, or waits for its turn"]);
+    assert.equal(result.code, expected.startsWith("success") ? 0 : 1);
+    assert.equal(hub().stopAtEnd, false);
+  }
+});
+
+test("a Mac group that refuses a signal must have no live member to count as gone, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  for (const state of ["Z", "S", "unknown"]) {
+    const denied = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+      const start = cp.spawn, ask = cp.execFileSync;
+      cp.spawn = (...args) => {
+        const child = start(...args);
+        process.kill = pid => {
+          if (pid !== -child.pid) throw Error("wrong group");
+          throw Object.assign(Error("EPERM"), { code: "EPERM" });
+        };
+        cp.execFileSync = (file, ...args) => file === "ps" ? "1 Ss\\n" + child.pid + " Z\\n" + child.pid + " ${state}" : ask(file, ...args);
+        syncBuiltinESMExports();
+        child.once("spawn", () => process.emit("SIGTERM", "SIGTERM"));
+        return child;
+      };
+      syncBuiltinESMExports();`;
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(denied), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(ofMac(head)[0], state === "Z" ? "error No result: somebody stopped it" : "error No result: the Mac's part could not be stopped");
+    assert.equal(result.stderr.includes("EPERM"), state !== "Z", result.stderr);
+  }
+});
+
+test("a Mac check that cannot start leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  const missing = 'data:text/javascript,import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const spawn = cp.spawn; cp.spawn = () => spawn("/no/such/lockf"); syncBuiltinESMExports();';
+  assert.equal(spawnSync(process.execPath, [...AS_A_MAC, "--import", missing, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() }).status, 1);
+  assert.equal(ofMac(head)[0], "error No result: the Mac's part could not start");
 });
 
 test("whoever stops the Mac's part after a test failed leaves it red, also on a Mac", async () => {
@@ -1003,7 +1074,7 @@ test("a Mac also runs an older state of main and says so exactly there, and no c
   assert.match(run("mac", old.slice(0, 39)).error, /^Name the number of a pull request, trunk, or the whole ID of a commit of trunk\.$/m);
   assert.deepEqual([hub().statuses, existsSync(join(root, "asked"))], [before, false], "nothing ran, and nothing says so");
   assert.match(works("mac", old), new RegExp(`^trunk was at ${old.slice(0, 7)}\\. [^]*^Passed the Mac's part: 5 tests`, "m"));
-  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(home, ".cache/orchard/mac"), encoding: "utf8" }).trim(), old);
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(home, ".cache/orchard/mac"), env: env(), encoding: "utf8" }).trim(), old);
   assert.deepEqual([old, merged, head].map(at => ofMac(at).length), [2, 0, 0], "only this commit says what ran there");
   forget();
   assert.match(works("mac", merged), /^trunk was at /);
@@ -1026,7 +1097,7 @@ test("no tag and no branch can stand in for what GitHub has as trunk, also on a 
     assert.equal(git("rev-parse", "refs/remotes/origin/trunk"), last);
     if (make[0] === "push") assert.equal(git("rev-parse", "refs/tags/origin/trunk"), head, "the tag came along");
     git(...take);
-    spawnSync("git", ["tag", "-d", "origin/trunk"], { cwd: repo });
+    spawnSync("git", ["tag", "-d", "origin/trunk"], { cwd: repo, env: env() });
   }
   assert.equal(existsSync(join(root, "asked")), false, "nothing ran");
   // `ls-remote` also names a branch that only ends like the one it was asked for, and this one comes first.
@@ -1068,6 +1139,12 @@ test("a Mac's part that somebody stops has no result, also on a Mac", async () =
   child.kill("SIGTERM");
   assert.equal(await ends, 1);
   assert.equal(ofMac(head)[0], "error No result: somebody stopped it");
+});
+
+test("neither temporary repository leaves Git maintenance to race cleanup, also on a Mac", () => {
+  for (const folder of [repo, join(root, "origin")]) {
+    assert.equal(git("-C", folder, "config", "--bool", "--default", "true", "maintenance.auto"), "false", folder);
+  }
 });
 
 test("each test here that plays the Mac's part runs on a Mac too", () => {

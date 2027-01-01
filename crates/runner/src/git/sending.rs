@@ -331,18 +331,19 @@ impl Project {
     }
 
     /// The files in which one commit with `work`, made on top of `parent`, does not fit together
-    /// with `there`, which has `parent`. Git ends after `limit`, and that is an error.
+    /// with `there`, which has `parent`. Without one, git looks where both went apart. Git ends after
+    /// `limit`, and that is an error.
     ///
     /// Only what git itself does counts. A file of the project can ask for another way to merge,
     /// and nobody reads that here.
     pub fn conflicts(
         &self,
         limit: Duration,
-        parent: &Commit,
+        parent: Option<&Commit>,
         there: &Commit,
         work: &Commit,
     ) -> Result<Vec<String>> {
-        let (_, conflicts) = self.together(limit, Some(parent), there, work)?;
+        let (_, conflicts) = self.together(limit, parent, there, work)?;
         Ok(conflicts)
     }
 

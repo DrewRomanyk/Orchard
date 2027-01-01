@@ -102,7 +102,7 @@ for (const who of Object.keys(PLACES) as Who[]) {
   });
 
   test(`${who}: a run that cannot be told says why, and the words never go another way`, async ({ page, orchard }) => {
-    const why = "Nothing gets into its closed room while it works.";
+    const why = "Orchard cannot steer a tool while it is held to its gateway.";
     const box = await atWork(page, orchard, who, { whyNot: why });
     await box.fill(WORDS);
     await expect(send(page)).toHaveText("Queue");

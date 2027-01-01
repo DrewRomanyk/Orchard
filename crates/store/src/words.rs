@@ -1,3 +1,5 @@
+use std::iter;
+
 use orchard_core::point::{NotTheirs, Point, Source, Word, number};
 use sqlx::{Result, SqliteConnection};
 
@@ -30,15 +32,28 @@ pub struct Report<'a> {
     pub first: bool,
 }
 
-/// The accepted result of a whole task, with the commit that has to be merged. If it was sent, it
+/// The accepted result of a whole change of a task, with the commit that has to be merged. If it was sent, it
 /// comes once more with the commit that was made for that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedCommit {
     pub task: String,
     pub result: String,
     pub commit: String,
+    /// The design does not have this change any more, so nobody waits for its merge.
+    pub is_out: bool,
     /// The pull request that GitHub names it for, if it is the one that a merge there made.
     pub merged_by: Option<i64>,
+}
+
+fn accepted_commit(row: (String, String, String, Option<i64>)) -> AcceptedCommit {
+    let (task, result, commit, merged_by) = row;
+    AcceptedCommit {
+        task,
+        result,
+        commit,
+        is_out: false,
+        merged_by,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,100 +79,128 @@ pub struct Says<'a> {
     pub note: &'a str,
 }
 
-impl Store {
-    /// Save what a source says now. If it says the same as before, the answer keeps its time.
-    ///
-    /// A repository that does not have the commit proves nothing, unless it had it before. See
-    /// decision 009. So such a no is not saved, and the Host can report just what it read.
-    pub async fn report(&self, report: Report<'_>) -> Result<Taken> {
-        let Report { space, task, .. } = report;
-        let (source, name) = named(report.source);
-        let known = |point| match report.source {
-            Source::Repository => point == Point::Merged,
-            Source::Connector(name) => !name.is_empty() && outside(point),
-            Source::Owner => false,
+/// Save what a source says now. If it says the same as before, the answer keeps its time.
+///
+/// A repository that does not have the commit proves nothing, unless it had it before. See
+/// decision 009. So such a no is not saved, and the Host can report just what it read.
+pub(crate) async fn report(tx: &mut SqliteConnection, report: Report<'_>) -> Result<Taken> {
+    let Report { space, task, .. } = report;
+    let (source, name) = named(report.source);
+    let known = |point| match report.source {
+        Source::Repository => point == Point::Merged,
+        Source::Connector(name) => !name.is_empty() && outside(point),
+        Source::Owner => false,
+    };
+    let flags = |point| point == Point::Merged || report.flag.is_some();
+    let mut points = report.points.iter().map(|(point, _)| *point);
+    let twice = (points.clone().enumerate())
+        .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
+    if twice || !points.all(|point| known(point) && flags(point)) {
+        return Ok(Taken::Refused);
+    }
+    let of_task: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space
+        AND p.id=r.phase WHERE r.space=? AND r.id=? AND p.task=? AND r.decision='accepted')",
+    )
+    .bind(space)
+    .bind(report.result)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !of_task {
+        return Ok(Taken::Refused);
+    }
+    let board = Board::read(&mut *tx, space).await?;
+    let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+    let (heard, words) = (&known.heard, known.words());
+    let now = tick(&mut *tx).await?;
+    let mut taken = Taken::Same;
+    let mut again = true;
+    for (point, reached) in report.points {
+        let flag = report.flag.filter(|_| *point != Point::Merged);
+        let word = Word {
+            source: report.source,
+            point: *point,
+            reached: *reached,
+            result: report.result,
+            flag,
+            at: now,
+            fresh: true,
+            old: false,
         };
-        let flags = |point| point == Point::Merged || report.flag.is_some();
-        let mut points = report.points.iter().map(|(point, _)| *point);
-        let twice = (points.clone().enumerate())
-            .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
-        if twice || !points.all(|point| known(point) && flags(point)) {
-            return Ok(Taken::Refused);
+        let before = |old: &&Heard| {
+            let old = old.word();
+            (old.source, old.point, old.result, old.flag)
+                == (word.source, word.point, word.result, word.flag)
+        };
+        let at = number(&words, &word);
+        let on_for = report.on_for.filter(|_| flag.is_some());
+        if let Some(old) = heard.iter().filter(before).find(|old| old.view.at == at) {
+            sqlx::query("UPDATE words SET read_at=?, fresh=1, on_for=?, proof=? WHERE id=?")
+                .bind(now)
+                .bind(on_for)
+                .bind(report.proof)
+                .bind(old.id)
+                .execute(&mut *tx)
+                .await?;
+            if !old.view.fresh {
+                taken = Taken::New;
+            }
+            continue;
         }
-        let mut tx = self.write().await?;
-        let of_task: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space
-            AND p.id=r.phase WHERE r.space=? AND r.id=? AND p.task=? AND r.decision='accepted')",
+        if word.source == Source::Repository && !reached && !heard.iter().any(|h| before(&h)) {
+            continue;
+        }
+        taken = Taken::New;
+        again = false;
+        save(
+            &mut *tx,
+            (space, task),
+            (source, name),
+            word,
+            on_for,
+            report.proof,
         )
-        .bind(space)
-        .bind(report.result)
-        .bind(task)
-        .fetch_one(&mut *tx)
         .await?;
-        if !of_task {
-            return Ok(Taken::Refused);
-        }
-        let board = Board::read(&mut tx, space).await?;
-        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
-        let (heard, words) = (&known.heard, known.words());
-        let now = tick(&mut tx).await?;
-        let mut taken = Taken::Same;
-        let mut again = true;
-        for (point, reached) in report.points {
-            let flag = report.flag.filter(|_| *point != Point::Merged);
-            let word = Word {
-                source: report.source,
-                point: *point,
-                reached: *reached,
-                result: report.result,
-                flag,
-                at: now,
-                fresh: true,
-                old: false,
-            };
-            let before = |old: &&Heard| {
-                let old = old.word();
-                (old.source, old.point, old.result, old.flag)
-                    == (word.source, word.point, word.result, word.flag)
-            };
-            let at = number(&words, &word);
-            let on_for = report.on_for.filter(|_| flag.is_some());
-            if let Some(old) = heard.iter().filter(before).find(|old| old.view.at == at) {
-                sqlx::query("UPDATE words SET read_at=?, fresh=1, on_for=?, proof=? WHERE id=?")
-                    .bind(now)
-                    .bind(on_for)
-                    .bind(report.proof)
-                    .bind(old.id)
-                    .execute(&mut *tx)
-                    .await?;
-                if !old.view.fresh {
-                    taken = Taken::New;
-                }
-                continue;
-            }
-            if word.source == Source::Repository && !reached && !heard.iter().any(|h| before(&h)) {
-                continue;
-            }
-            taken = Taken::New;
-            again = false;
-            save(
-                &mut tx,
-                (space, task),
-                (source, name),
-                word,
-                on_for,
-                report.proof,
-            )
-            .await?;
-        }
-        if taken == Taken::New {
-            let new = New {
-                quiet: report.first,
-                again,
-                ..New::default()
-            };
-            settle(&mut tx, space, &[task], new).await?;
-        }
+    }
+    if taken == Taken::New {
+        let new = New {
+            quiet: report.first,
+            again,
+            ..New::default()
+        };
+        settle(&mut *tx, space, &[task], new).await?;
+    }
+    Ok(taken)
+}
+
+pub(crate) async fn cannot_read(
+    tx: &mut SqliteConnection,
+    space: &str,
+    source: Source<'_>,
+    (project, task): (&str, Option<&str>),
+) -> Result<()> {
+    let (source, name) = named(source);
+    sqlx::query(
+        "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
+        AND source<>'owner' AND task IN (SELECT id FROM tasks
+            WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+    )
+    .bind(space)
+    .bind(source)
+    .bind(name)
+    .bind(project)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+impl Store {
+    /// See the function of the same name.
+    pub async fn report(&self, report: Report<'_>) -> Result<Taken> {
+        let mut tx = self.write().await?;
+        let taken = self::report(&mut tx, report).await?;
         tx.commit().await?;
         Ok(taken)
     }
@@ -174,7 +217,7 @@ impl Store {
         let (mut others, mut again) = (Vec::new(), Vec::new());
         for report in reports {
             let known = board.find(report.task);
-            let known = known.filter(|known| known.result() == Some(report.result));
+            let known = known.filter(|known| known.results().any(|one| one == report.result));
             let (Some(known), [(Point::Merged, reached)]) = (known, report.points) else {
                 others.push(report);
                 continue;
@@ -222,15 +265,15 @@ impl Store {
         space: &str,
         project: &str,
     ) -> Result<Vec<AcceptedCommit>> {
-        let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-            "WITH accepted AS (SELECT space, task, result AS id, files, turn
+        let rows: Vec<(String, String, String, bool, Option<i64>)> = sqlx::query_as(
+            "WITH accepted AS (SELECT space, task, result AS id, files, turn, is_out
                 FROM task_results a WHERE space=? AND project=? AND NOT EXISTS (
                     SELECT 1 FROM reviews v WHERE v.space=a.space AND v.task=a.task))
-            SELECT task, id, files, number FROM (
-                SELECT task, id, files, NULL AS number, turn FROM accepted
-                UNION SELECT a.task, a.id, s.commit_id, NULL, a.turn FROM accepted a
+            SELECT task, id, files, is_out, number FROM (
+                SELECT task, id, files, is_out, NULL AS number, turn FROM accepted
+                UNION SELECT a.task, a.id, s.commit_id, is_out, NULL, a.turn FROM accepted a
                     JOIN sendings s ON s.space=a.space AND s.result=a.id
-                UNION SELECT a.task, a.id, s.merged_as, s.number, a.turn FROM accepted a
+                UNION SELECT a.task, a.id, s.merged_as, is_out, s.number, a.turn FROM accepted a
                     JOIN sendings s ON s.space=a.space AND s.result=a.id
                     WHERE s.merged_as IS NOT NULL)
             ORDER BY turn",
@@ -241,13 +284,42 @@ impl Store {
         .await?;
         let rows = rows
             .into_iter()
-            .map(|(task, result, commit, merged_by)| AcceptedCommit {
+            .map(|(task, result, commit, is_out, merged_by)| AcceptedCommit {
                 task,
                 result,
                 commit,
+                is_out,
                 merged_by,
             });
         Ok(rows.collect())
+    }
+
+    /// The commits that whoever waited for a merge needs, as in [`Store::accepted_commits`]. Of a task that
+    /// takes its flag out of the code they are those from before: the change that others waited for.
+    pub async fn waited_commits(&self, space: &str, project: &str) -> Result<Vec<AcceptedCommit>> {
+        let mut tx = self.0.begin().await?;
+        let board = Board::read(&mut tx, space).await?;
+        let of = board.counted_of(project);
+        let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+            "WITH counted AS (SELECT r.space, json_extract(j.value,'$[0]') AS task, r.id, r.files,
+                    r.rowid AS turn FROM json_each(?2) j
+                JOIN results r ON r.space=?1 AND r.id=json_extract(j.value,'$[1]')
+                WHERE NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=r.space
+                    AND v.task=json_extract(j.value,'$[0]')))
+            SELECT task, id, files, number FROM (
+                SELECT task, id, files, NULL AS number, turn FROM counted
+                UNION SELECT c.task, c.id, s.commit_id, NULL, c.turn FROM counted c
+                    JOIN sendings s ON s.space=c.space AND s.result=c.id
+                UNION SELECT c.task, c.id, s.merged_as, s.number, c.turn FROM counted c
+                    JOIN sendings s ON s.space=c.space AND s.result=c.id
+                    WHERE s.merged_as IS NOT NULL)
+            ORDER BY turn",
+        )
+        .bind(space)
+        .bind(json(&of))
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(rows.into_iter().map(accepted_commit).collect())
     }
 
     /// Since when what is known about the merge of an accepted result is as it is, in Unix
@@ -311,27 +383,30 @@ impl Store {
         tx.commit().await
     }
 
-    /// A source cannot be read now, for one task or for all of the project. Its yes does not count
-    /// until it can, and its no does. This is no news and undoes nothing.
+    /// A source cannot be read now, for one result of a task, for the whole task or for all of the project. Its
+    /// yes does not count until it can, and its no does. This is no news and undoes nothing.
     pub async fn cannot_read(
         &self,
         space: &str,
         source: Source<'_>,
         project: &str,
-        task: Option<&str>,
+        about: Option<(&str, Option<&str>)>,
     ) -> Result<()> {
         let (source, name) = named(source);
+        let (task, result) = about.unzip();
         self.change(
             sqlx::query(
                 "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
             AND source<>'owner' AND task IN (SELECT id FROM tasks
-                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))
+            AND (?6 IS NULL OR result=?6)",
             )
             .bind(space)
             .bind(source)
             .bind(name)
             .bind(project)
-            .bind(task),
+            .bind(task)
+            .bind(result.flatten()),
         )
         .await?;
         Ok(())
@@ -359,21 +434,31 @@ impl Store {
         let Some(known) = board.find(task) else {
             return Ok(Ok(Refusal::Missing.into()));
         };
-        let words = known.words();
-        let newest = words.iter().map(|word| word.at).max().unwrap_or(0);
-        let now = known.task(&words);
-        if (now.result, now.flag, newest) != (says.result, says.flag, says.newest) {
+        // A tap concerns the work on screen, also when its flag still counts the earlier result.
+        let words = (known.words(), known.also());
+        let mut now = known.task(&words);
+        let newest = now.words.iter().map(|word| word.at).max().unwrap_or(0);
+        let flag = now.flag;
+        let mut result = now.result;
+        if known.has_several() {
+            // The page is about one change. Each is merged for itself, whatever became of the others, and
+            // the flag is about all of them.
+            result = known.results().find(|one| Some(*one) == says.result);
+            if says.point == Point::Merged {
+                (now.result, now.also, now.flag) = (result, &[], None);
+                now.several = false;
+            }
+        }
+        if (result, flag, newest) != (says.result, says.flag, says.newest) {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let sets = match now.owner_says(says.point, says.reached) {
             Ok(tap) => tap.sets,
             Err(why) => return Ok(Err(why)),
         };
-        let result = now
-            .result
-            .expect("the owner speaks about an accepted result");
         let at = tick(&mut tx).await?;
-        for point in sets {
+        for (point, result) in sets.into_iter().zip(iter::repeat(now.result)) {
+            let result = result.expect("whoever can say something has one");
             let word = Word {
                 source: Source::Owner,
                 point,
@@ -423,6 +508,9 @@ async fn save(
     on_for: Option<&str>,
     proof: &str,
 ) -> Result<()> {
+    if word.point == Point::Merged {
+        crate::flag_ends::merge_changed(tx, space, task).await?;
+    }
     sqlx::query(
         "INSERT INTO words(space,task,source,name,point,reached,result,flag,at,read_at,on_for,
         proof) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",

@@ -12,6 +12,7 @@ use orchard_core::{
     lead::MINUTES,
     needs_person::Action,
     phase::Status,
+    request_checks::Stands,
     review::{Scope, Word},
     touched::Touched,
 };
@@ -25,6 +26,7 @@ use crate::{
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
     needs_person::{About, held},
+    request_checks,
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
     tries::goes_back,
@@ -206,6 +208,10 @@ pub(crate) fn kept(touched: &Touched) -> String {
         &touched.others,
         &touched.unread,
         touched.incomplete,
+        touched.uncertain,
+        &touched.programs,
+        &touched.links,
+        &touched.submodules,
     ))
 }
 
@@ -217,9 +223,18 @@ pub(crate) fn read(touched: &str) -> Result<Touched> {
         Vec<String>,
         Vec<String>,
         #[serde(default)] bool,
+        #[serde(default)] bool,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
     );
-    let Files(steering, checks, others, unread, incomplete) = from_json(touched)?;
+    let Files(steering, checks, others, unread, incomplete, uncertain, programs, links, submodules) =
+        from_json(touched)?;
     Ok(Touched {
+        programs,
+        links,
+        submodules,
+        uncertain,
         incomplete,
         steering,
         checks,
@@ -235,7 +250,7 @@ impl Store {
     pub async fn results_to_offer(&self, space: &str, project: &str) -> Result<Vec<ToOffer>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT r.id, r.phase, r.files, f.project, f.started_from
+            "SELECT r.id, r.phase, r.files, f.task, f.project, f.started_from
             FROM results r JOIN phase_facts f USING(space,phase)
             JOIN tasks t ON t.space=f.space AND t.id=f.task
             JOIN counting_settings c ON c.space=t.space AND c.task=t.id
@@ -260,7 +275,10 @@ impl Store {
                 continue;
             };
             // It goes to its agent first, and the next result is another one.
-            if goes_back(&mut tx, space, phase).await? {
+            let task: &str = row.try_get("task")?;
+            if goes_back(&mut tx, space, phase).await?
+                || request_checks::holds(&mut tx, space, task, phase).await?
+            {
                 continue;
             }
             all.push(ToOffer {
@@ -295,7 +313,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
-        if goes_back(&mut tx, space, &found.phase).await? {
+        if goes_back(&mut tx, space, &found.phase).await?
+            || request_checks::holds(&mut tx, space, found.task(), &found.phase).await?
+        {
             return Ok(false);
         }
         let setting = for_lead(&mut tx, space, &found.phase).await?;
@@ -310,7 +330,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(setting.number)
-        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(kept(touched.unwrap_or(&Touched::unknown())))
         .bind(json(&new.checks))
         .bind(MINUTES)
         .execute(&mut *tx)
@@ -586,7 +606,7 @@ pub(crate) async fn at_approval(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    phases: &[crate::PhaseSummary],
+    summary: &crate::TaskSummary,
 ) -> Result<Option<Vec<String>>> {
     if held(tx, space, Action::Accept, About::Task(task))
         .await?
@@ -605,14 +625,14 @@ pub(crate) async fn at_approval(
         return Ok(None);
     }
     let mut names = vec![];
-    for phase in phases {
+    for phase in &summary.phases {
         if !matches!(phase.status, Status::Done | Status::LeftOut)
             && for_lead(tx, space, &phase.id).await?.is_some()
             && held(tx, space, Action::Accept, About::Phase(&phase.id))
                 .await?
                 .is_none()
         {
-            names.push(phase.name.clone());
+            names.push(summary.acceptance_key(phase).clone());
         }
     }
     Ok(Some(names))
@@ -723,8 +743,21 @@ async fn why_owner(
         same_checks,
         ..facts.seen(offered.touched.as_ref())
     };
-    let all = doubts(&offered.setting.accepts.needs, &seen);
-    let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
+    let mut all = doubts(&offered.setting.accepts.needs, &seen);
+    let of_request = request_checks::of_result(tx, space, found.task(), &found.phase).await?;
+    if matches!(of_request, Stands::NotRun(_))
+        && seen.checks == Checks::None
+        && !all.contains(&Doubt::NoChecks)
+    {
+        all.push(Doubt::NoChecks);
+    }
+    let words = all.iter().map(|doubt| doubt.words());
+    // Orchard gives the Lead no result that still waits, so one began again since. It comes only once.
+    let of_request = match of_request {
+        Stands::Waits => of_request.words(),
+        _ => of_request.doubt(),
+    };
+    let words: Vec<_> = words.chain(of_request).collect();
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }
 
@@ -781,13 +814,15 @@ impl Facts {
         let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
             "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
+        WHERE r.space=?1 AND p.task=?2 AND p.designs=0 AND r.files=?3 AND r.publication=?4
+        AND p.line=(SELECT o.line FROM phases o WHERE o.space=?1 AND o.id=?5)
         AND r.review IS NOT NULL ORDER BY r.rowid",
         )
         .bind(space)
         .bind(found.task())
         .bind(&found.files)
         .bind(found.publication)
+        .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
         let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
@@ -815,12 +850,13 @@ impl Facts {
         let groups: Vec<String> = sqlx::query_scalar(
             "SELECT min(p.id) FROM phases p JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
              WHERE p.space=? AND p.task=? AND p.parallel=1 AND f.base=? AND f.publication=?
-             GROUP BY p.part_of",
+             AND p.line=(SELECT o.line FROM phases o WHERE o.space=p.space AND o.id=?) GROUP BY p.part_of",
         )
         .bind(space)
         .bind(found.task())
         .bind(&found.files)
         .bind(found.publication)
+        .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
         for phase in groups {
@@ -917,4 +953,20 @@ async fn lead_answered(tx: &mut SqliteConnection, space: &str, phase: &str) -> R
     .bind(phase)
     .fetch_one(tx)
     .await
+}
+
+#[test]
+fn a_saved_comparison_keeps_the_names_and_only_the_known_modes() {
+    let old = Touched {
+        others: vec!["src/a.rs".into()],
+        ..Touched::default()
+    };
+    for saved in [
+        r#"[[],[],["src/a.rs"],[]]"#,
+        r#"[[],[],["src/a.rs"],[],false,false]"#,
+    ] {
+        assert_eq!(read(saved).unwrap(), old);
+    }
+    let changed = old.with_modes(vec!["a".into()], vec!["b".into()], vec!["c".into()]);
+    assert_eq!(read(&kept(&changed)).unwrap(), changed);
 }

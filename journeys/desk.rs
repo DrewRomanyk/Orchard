@@ -15,9 +15,9 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, DraftRight, Dropping,
-    Finished, First, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
-    PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says,
+    Aim, Approve, Asked, Asking, Began, ByItself, ChangesShown, Completing, Decide, DraftRight,
+    Dropping, Finished, First, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait,
+    Order, PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says,
     SeenArchiving, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
     TaskView, Told, Undoes, Verdict, Wording, Worker,
 };
@@ -27,6 +27,12 @@ pub const PHASES: [&str; 3] = ["Implement", "Verify", "Review"];
 pub const FLAGS: Source<'static> = Source::Connector("flags");
 
 static TAPS: AtomicU64 = AtomicU64::new(0);
+
+pub async fn only_line(store: &Store, task: &str) -> Result<orchard_store::LineView> {
+    let mut lines = store.task("home", task).await?.unwrap().lines;
+    assert_eq!(lines.len(), 1, "a task with a single change");
+    Ok(lines.remove(0))
+}
 
 pub fn tap() -> Tap<'static> {
     named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
@@ -126,6 +132,20 @@ impl Desk {
         })
     }
 
+    /// Copy a prepared database after its last write has been checkpointed.
+    pub async fn copy(&self) -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("orchard.db");
+        std::fs::copy(&self.file, &file)?;
+        Ok(Self {
+            store: Store::open(&file).await?,
+            raw: sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?,
+            project: self.project.clone(),
+            file,
+            _dir: dir,
+        })
+    }
+
     /// The Host ends and another one starts.
     pub async fn restart(&mut self) -> Result<()> {
         let next = Store::open(&self.file).await?;
@@ -216,6 +236,7 @@ impl Desk {
             drafts,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())
@@ -273,6 +294,7 @@ impl Desk {
                 starts_from: &from,
                 tries: 0,
                 checks_accept: None,
+                request_checks: false,
             },
             publication: 1,
             newest: 1,
@@ -470,10 +492,26 @@ impl Desk {
         self.finish(&handed).await
     }
 
+    /// The same for a later approval.
+    pub async fn accept_for(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<String> {
+        let handed = done(self.start_with(task, position, publication).await?);
+        self.finish_for(&handed, publication).await
+    }
+
     pub async fn finish(&self, handed: &Handed) -> Result<String> {
+        self.finish_for(handed, 1).await
+    }
+
+    async fn finish_for(&self, handed: &Handed, publication: i64) -> Result<String> {
         self.store.lease(&handed.worker, order().policy).await?;
         let result = self.propose(handed).await?;
-        done(self.decide(&self.store, tap(), &result).await?);
+        let decided = Self::decide_at(&self.store, tap(), &result, "base", publication);
+        done(decided.await?);
         Ok(result)
     }
 
@@ -502,7 +540,7 @@ impl Desk {
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
         let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
         let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
-        Self::decide_at(store, tap, result, &commit).await
+        Self::decide_at(store, tap, result, &commit, 1).await
     }
 
     pub async fn decide_files(
@@ -511,7 +549,7 @@ impl Desk {
         result: &str,
         files: &str,
     ) -> Result<Tapped<()>> {
-        Self::decide_at(&self.store, tap, result, files).await
+        Self::decide_at(&self.store, tap, result, files, 1).await
     }
 
     async fn decide_at(
@@ -519,12 +557,13 @@ impl Desk {
         tap: Tap<'_>,
         result: &str,
         commit: &str,
+        publication: i64,
     ) -> Result<Tapped<()>> {
         let decide = Decide {
             touched: None,
             result,
             commit,
-            publication: 1,
+            publication,
             checks: &[],
             verdict: Verdict::Accept {
                 despite_checks: false,
@@ -546,6 +585,21 @@ impl Desk {
 
     pub async fn result(&self, task: &str) -> Result<Option<String>> {
         Ok(self.phases(task).await?.pop().unwrap().3)
+    }
+
+    /// A second change of this task, built by the same steps after those of the first one. No design can
+    /// name one yet.
+    pub async fn another_change(&self, task: &str) -> Result<()> {
+        for sql in [
+            "INSERT INTO lines(space,id,task,number) VALUES ('home',?1||'-2',?1,2)",
+            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+                review,part_of,line)
+            SELECT space,id||'-2',project,task,position+(SELECT count(*) FROM phases WHERE task=?1),name,
+                purpose,proof,read_only,skills,review,part_of,?1||'-2' FROM phases WHERE task=?1",
+        ] {
+            sqlx::query(sql).bind(task).execute(&self.raw).await?;
+        }
+        Ok(())
     }
 
     /// Take back the result of the last phase.
@@ -597,7 +651,12 @@ impl Desk {
 
     pub async fn unreadable(&self, source: Source<'_>, task: Option<&str>) -> Result<()> {
         let project = &self.project;
-        self.store.cannot_read("home", source, project, task).await
+        let result = match task {
+            Some(task) => self.result(task).await?,
+            None => None,
+        };
+        let about = task.map(|task| (task, result.as_deref()));
+        self.store.cannot_read("home", source, project, about).await
     }
 
     pub async fn say(

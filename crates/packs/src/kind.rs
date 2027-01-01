@@ -14,10 +14,13 @@ use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
         Input, Logs, Look, Measured, Measurement, OWN_EVENTS, Of, Reading, Signed, Test, Titled,
-        Type, VERSION, Value, ValueTitles, Values, When, check_input,
+        Type, VERSION, Value, ValueTitles, Values, When, WhyFailed, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
+    merging::MergeOf,
     moment::{moment, moment_of},
+    needs_person::{Action, Does},
+    request_checks::ChecksOf,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -38,6 +41,9 @@ const BYTES: usize = 8_000_000;
 const LARGEST_PANEL: usize = 1_000_000;
 const LARGEST_DATA: usize = 256 * 1024;
 const MOST_ENTRIES: usize = 200;
+/// How many checks that failed it tells about, and how much of each.
+const MOST_FAILED: usize = 8;
+const LONGEST_WHY: usize = 6_000;
 /// The page and SQLite hold whole numbers exactly up to this one.
 const EXACT: f64 = 9_007_199_254_740_991.0;
 /// How many artifacts one question is about at most.
@@ -55,6 +61,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What the owner, rules and overrides call the way in which a kind creates an artifact.
 pub const CREATE: &str = "create";
+/// The same for the way in which it takes one away for good.
+pub const END: &str = "end";
 
 /// How many characters Orchard keeps.
 const TITLE: usize = 300;
@@ -129,6 +137,10 @@ pub struct Kind {
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
     pub draft: Option<DraftOf>,
+    /// It has automatic checks, and says so how they stand.
+    pub checks: Option<ChecksOf>,
+    /// How it tells what stands in the way of a merge.
+    pub merge: Option<MergeOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
     /// Each is a log, and it can say what that has between two moments.
@@ -141,6 +153,9 @@ pub struct Kind {
     pub asks_before: BTreeSet<String>,
     /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
     pub creates: Option<KindAction>,
+    /// Takes away for good what everyone has. It is not among the actions, because only a tap of the
+    /// owner for exactly this one can do it.
+    pub ends: Option<Ends>,
     /// It says for each artifact where that is, and the owner can want something else at one place.
     pub place: Option<PlaceOfKind>,
     /// What its program needs and only the owner knows, each with the value that counts otherwise.
@@ -158,6 +173,14 @@ pub struct Finds {
     pub says: String,
     pub example: String,
     pub starts: Vec<String>,
+}
+
+/// How a kind takes one away for good.
+#[derive(Clone, Debug)]
+pub struct Ends {
+    pub action: KindAction,
+    /// The field with how often it is still read. Without it nobody can say.
+    pub reads: Option<String>,
 }
 
 /// The kind can say how something stands that has a name of its own, such as one automatic check.
@@ -210,6 +233,8 @@ pub struct ToLook {
     pub measure: Option<(i64, i64)>,
     /// The time of which somebody wants to read the log. Only for a kind that has logs.
     pub logs: Option<(i64, i64)>,
+    /// Somebody wants to read what the checks that failed said. Only for a kind with `checks`.
+    pub why_failed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -293,6 +318,8 @@ pub struct Act<'a> {
     pub input: &'a Values,
     pub operation: &'a str,
     pub settings: &'a Values,
+    /// It takes the work in, also if that is only a comment for a bot.
+    pub merges: bool,
 }
 
 /// A new artifact out of a commit that Orchard has pushed already.
@@ -316,10 +343,13 @@ pub enum Acted {
         asked: bool,
         version: Option<String>,
         made: Option<Named>,
+        direct: bool,
         entry: Option<String>,
     },
     Refused(String),
     AccountChanged(String),
+    /// Nothing happened, because somebody holds the merge at its source. No look may have seen that.
+    Held(String, Option<String>),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -368,6 +398,8 @@ struct KindFile {
     #[serde(default)]
     contains: bool,
     draft: Option<DraftFile>,
+    checks: Option<ChecksFile>,
+    merge: Option<MergeFile>,
     #[serde(default)]
     measures: bool,
     #[serde(default)]
@@ -378,6 +410,7 @@ struct KindFile {
     #[serde(default)]
     actions: Vec<ActionFile>,
     creates: Option<CreatesFile>,
+    ends: Option<EndsFile>,
     place: Option<PlaceOfKind>,
     #[serde(default)]
     settings: Vec<SettingFile>,
@@ -394,6 +427,31 @@ struct DraftFile {
     ever: String,
     again: String,
     ends: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChecksFile {
+    field: String,
+    none: String,
+    running: String,
+    failed: String,
+    stopped: String,
+    not_run: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MergeFile {
+    hold: String,
+    held_by: String,
+    #[serde(default)]
+    under_way: Vec<ConditionFile>,
+    unopposed: Vec<ConditionFile>,
+    checked: Vec<ConditionFile>,
+    #[serde(default)]
+    no_checks: Vec<ConditionFile>,
+    reviewed: Vec<ConditionFile>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -477,6 +535,7 @@ struct WhenFile {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ActionFile {
+    effect: Option<String>,
     name: String,
     title: String,
     says: String,
@@ -574,6 +633,17 @@ struct CreatesFile {
     risk: Option<String>,
     seen_by_others: bool,
     can_be_undone: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndsFile {
+    title: String,
+    says: String,
+    changes: String,
+    protects: String,
+    risk: Option<String>,
+    reads: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -747,7 +817,7 @@ impl Kind {
         let steps = steps.collect::<Result<_, _>>()?;
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
-        let asks_before = file
+        let asks_before: BTreeSet<String> = file
             .actions
             .iter()
             .filter(|a| a.asks_before)
@@ -766,8 +836,35 @@ impl Kind {
         }
         let draft = file.draft.map(|one| draft(one, &fields, &actions));
         let draft = draft.transpose()?;
+        let checks = file.checks.map(|one| checks(one, &fields)).transpose()?;
+        let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
+        // The owner can turn any of them into one that merges, such as a comment for a bot.
+        let asks = |one: &KindAction| asks_before.contains(&one.name);
+        ensure(merge.is_none() || actions.iter().all(asks), || {
+            "a kind with merge needs asksBefore in every action, because somebody can put it on hold in \
+             the last moment"
+                .into()
+        })?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
+        let none = Values::new();
+        let steps_of = |one: &ByShare| {
+            [
+                (one.set.clone(), none.clone()),
+                (one.off.clone(), one.off_input.clone()),
+            ]
+        };
+        for (step, says) in share.iter().flat_map(steps_of) {
+            let action = actions.iter().find(|one| one.name == step);
+            ensure(
+                !action.is_some_and(|one| merges(&file.name, one, &says)),
+                || {
+                    format!(
+                        "share cannot use {step}, because that counts as a merge and no schedule merges anything"
+                    )
+                },
+            )?;
+        }
         ensure(draft.is_none() || share.is_none(), || {
             "an artifact type cannot have both draft and share: a schedule moves a share by itself, and nothing \
              acts by itself at a draft"
@@ -778,6 +875,14 @@ impl Kind {
             format!("a kind with creates cannot have an action with the name {CREATE}")
         })?;
         let creates = file.creates.map(creates).transpose()?;
+        let taken = actions.iter().any(|one| one.name == END);
+        ensure(file.ends.is_none() || !taken, || {
+            format!("a kind with ends cannot have an action with the name {END}")
+        })?;
+        ensure(file.ends.is_none() || share.is_some(), || {
+            "ends needs share, because only what everyone has can be taken away".into()
+        })?;
+        let ends = file.ends.map(|one| ends(one, &fields)).transpose()?;
         if let Some(place) = &file.place {
             check_line("title", &place.title, 60)?;
             check_line("example", &place.example, PLACE)?;
@@ -807,6 +912,8 @@ impl Kind {
             parts: file.parts,
             contains: file.contains,
             draft,
+            checks,
+            merge,
             measures: file.measures,
             logs: file.logs,
             share,
@@ -814,6 +921,7 @@ impl Kind {
             asks_before,
             actions,
             creates,
+            ends,
             place: file.place,
             settings,
             moments,
@@ -870,10 +978,13 @@ impl Kind {
         self.actions.iter().find(|action| action.name == name)
     }
 
-    /// The same, or how it opens a new one.
+    /// The same, or how it opens a new one or takes one away. For words only: what this finds
+    /// besides an action has a way of its own.
     pub fn described(&self, name: &str) -> Option<&KindAction> {
-        let creates = self.creates.as_ref().filter(|one| one.name == name);
-        self.action(name).or(creates)
+        let ends = self.ends.as_ref().map(|one| &one.action);
+        let mut others = self.creates.iter().chain(ends);
+        self.action(name)
+            .or_else(|| others.find(|one| one.name == name))
     }
 
     pub fn event(&self, name: &str) -> Option<&KindEvent> {
@@ -909,6 +1020,17 @@ impl Kind {
 
     /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
     pub fn look(&self, ask: Ask<'_>, all: &[ToLook]) -> Result<BTreeMap<String, Seen>, Problem> {
+        self.look_and_note(ask, all, |_, _| {})
+    }
+
+    /// Report every reading of a requested entry, even if a second answer makes it ambiguous
+    /// or some other line invalidates the batch. A hold in a complete reading still counts.
+    pub fn look_and_note(
+        &self,
+        ask: Ask<'_>,
+        all: &[ToLook],
+        mut note: impl FnMut(&str, &Look),
+    ) -> Result<BTreeMap<String, Seen>, Problem> {
         let asked = all.iter().map(|one| {
             let mut asked = json!({"id": one.id});
             self.tell(&mut asked, &one.settings);
@@ -932,11 +1054,18 @@ impl Kind {
                 let (from, until) = (moment(from), moment(until));
                 asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
             }
+            if one.why_failed {
+                asked["whyFailed"] = json!(true);
+            }
             asked
         });
         let asked: Vec<_> = asked.collect();
-        let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
-        said.read(|lines| self.looked(all, lines))
+        let question = json!({"question": "look", "artifacts": asked});
+        let said = self.collect_answers(ask, &question, None, |lines| {
+            // A later failure cannot take back a hold that a complete reading reported.
+            let _ = self.looked(all, lines, &mut note);
+        })?;
+        said.read(|lines| self.looked(all, lines, note))
     }
 
     /// Only a kind that has settings hears of them, so the others get the same lines as ever.
@@ -950,22 +1079,34 @@ impl Kind {
         &self,
         all: &[ToLook],
         lines: Vec<Line>,
+        mut note: impl FnMut(&str, &Look),
     ) -> Result<BTreeMap<String, Seen>, String> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        let mut unexpected = false;
         for mut line in lines {
-            let id = line
-                .remove("id")
-                .and_then(|id| Some(id.as_str()?.to_owned()));
-            let of = |id: &String| all.iter().find(|one| one.id == *id);
-            let asked = id.and_then(|id| Some((of(&id)?, id)));
-            let (asked, id) = asked.ok_or("it answered about something that nobody asked for")?;
-            let one = match seen.contains_key(&id) {
-                true => unknown("The program answered twice about it."),
-                false => self
-                    .seen(asked, line)
-                    .unwrap_or_else(|why| unknown(&refused(&why))),
+            let id = line.remove("id");
+            let asked = id
+                .as_ref()
+                .and_then(Json::as_str)
+                .and_then(|id| all.iter().find(|one| one.id == id));
+            let Some(asked) = asked else {
+                unexpected = true;
+                continue;
             };
-            seen.insert(id, one);
+            let one = self
+                .seen(asked, line)
+                .unwrap_or_else(|why| unknown(&refused(&why)));
+            if let Seen::Reading(look) = &one {
+                note(&asked.id, look);
+            }
+            let one = match seen.contains_key(&asked.id) {
+                true => unknown("The program answered twice about it."),
+                false => one,
+            };
+            seen.insert(asked.id.clone(), one);
+        }
+        if unexpected {
+            return Err("it answered about something that nobody asked for".into());
         }
         for one in all {
             let missing = || unknown("The program said nothing about it.");
@@ -976,7 +1117,12 @@ impl Kind {
 
     /// Everything that is no clear answer is unsure. Only a program that never started did nothing.
     pub fn act(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
-        self.act_checked(ask, act, None, &mut || Err("No permission to send.".into()))
+        self.act_checked(
+            ask,
+            act,
+            None,
+            &mut |_| Err("No permission to send.".into()),
+        )
     }
 
     pub fn act_checked(
@@ -984,23 +1130,46 @@ impl Kind {
         ask: Ask<'_>,
         act: &Act<'_>,
         account: Option<&str>,
-        decide: &mut dyn FnMut() -> Result<(), String>,
+        decide: &mut dyn FnMut(bool) -> Result<(), String>,
     ) -> (Acted, String) {
+        let (acted, log, _) = self.act_observed(ask, act, account, decide);
+        (acted, log)
+    }
+
+    /// Also says whether the program itself refused before the last question.
+    /// Orchard stopping a program is no such refusal, even if both have the same words.
+    pub fn act_observed(
+        &self,
+        ask: Ask<'_>,
+        act: &Act<'_>,
+        account: Option<&str>,
+        decide: &mut dyn FnMut(bool) -> Result<(), String>,
+    ) -> (Acted, String, bool) {
         let mut body = self.action_body(act, "act");
+        // The others have no hold to look for.
+        if act.merges && self.merge.is_some() {
+            body["merges"] = json!(true);
+        }
         if let Some(account) = account {
             body["account"] = json!(account);
         }
         if self.asks_before.contains(act.action) {
             let mut decision = None;
-            let mut check = || {
-                let answer = decide();
-                decision = Some(answer.clone());
+            let mut check = |send| {
+                let answer = decide(send);
+                if send || answer.is_err() {
+                    decision = Some(answer.clone());
+                }
                 answer
             };
+            let mut refused = false;
             let result = self.outcome(ask, &body, true, Some(&mut check), |lines| {
-                self.acted_as(act.action, "act", lines)
+                let answer = self.acted_as(act.action, "act", lines)?;
+                refused = matches!(answer, Acted::Refused(_));
+                Ok(answer)
             });
-            return match decision {
+            let by_program = refused && decision.as_ref().is_none_or(Result::is_ok);
+            let (acted, log) = match decision {
                 Some(Ok(())) if matches!(result.0, Acted::AccountChanged(_)) => (
                     Acted::Unsure(
                         "The program reported a changed account after permission.".into(),
@@ -1011,7 +1180,8 @@ impl Kind {
                 Some(Err(why)) => (Acted::Refused(why), result.1),
                 None => {
                     let acted = match result.0 {
-                        known @ (Acted::Refused(_) | Acted::AccountChanged(_)) => known,
+                        known
+                        @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(..)) => known,
                         Acted::Unsure(why) => Acted::Refused(format!(
                             "{why} It had not asked for permission to send yet."
                         )),
@@ -1022,10 +1192,12 @@ impl Kind {
                     (acted, result.1)
                 }
             };
+            return (acted, log, by_program);
         }
-        self.outcome(ask, &body, true, None, |lines| {
+        let (acted, log) = self.outcome(ask, &body, true, None, |lines| {
             self.acted_as(act.action, "act", lines)
-        })
+        });
+        (acted, log, false)
     }
 
     /// Asks whether that operation happened. It changes nothing.
@@ -1037,6 +1209,20 @@ impl Kind {
             None,
             |lines| self.acted_as(act.action, "did_it", lines),
         )
+    }
+
+    /// Takes this one away for good. The question has no action and no input, so nothing that can
+    /// choose those ever asks it.
+    pub fn end(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
+        let mut body = json!({
+            "question": END,
+            "artifact": {"id": act.artifact, "version": act.version},
+            "operation": act.operation,
+        });
+        self.tell(&mut body, act.settings);
+        self.outcome(ask, &body, true, None, |lines| {
+            self.acted_as(END, "act", lines)
+        })
     }
 
     fn action_body(&self, act: &Act<'_>, question: &str) -> Json {
@@ -1071,7 +1257,7 @@ impl Kind {
         ask: Ask<'_>,
         body: &Json,
         changes: bool,
-        decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
         read: impl FnOnce(Vec<Line>) -> Result<Acted, String>,
     ) -> (Acted, String) {
         let answered = self.ask_with(ask, body, decide).and_then(|said| {
@@ -1141,7 +1327,17 @@ impl Kind {
         &self,
         ask: Ask<'_>,
         question: &Json,
-        mut decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
+    ) -> Result<Answers, Problem> {
+        self.collect_answers(ask, question, decide, |_| {})
+    }
+
+    fn collect_answers(
+        &self,
+        ask: Ask<'_>,
+        question: &Json,
+        mut decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
+        incomplete: impl FnOnce(Vec<Line>),
     ) -> Result<Answers, Problem> {
         let mut log = Log::default();
         let mut lines = vec![];
@@ -1164,23 +1360,40 @@ impl Kind {
             };
             (ask.may_start)().map_err(Why::NotStarted)?;
             let (send, receive) = std::sync::mpsc::channel();
+            let mut send = Some(send);
+            let mut preparing = false;
             call.converse(&mut log, decide.is_some().then_some(receive), &mut |line| {
                 ensure(!done, || "it wrote a line after done".into())?;
                 let line: Map<String, Json> = serde_json::from_str(line)
                     .map_err(|_| "a line is no JSON object".to_owned())?;
-                if line.contains_key("mayI") {
+                if line.contains_key("mayI") || line.contains_key("prepareMerge") {
+                    let prepare = line.get("prepareMerge") == Some(&Json::Bool(true));
+                    let allowed = prepare
+                        && !preparing
+                        && (question["merges"] == true || question["action"] == "merge");
                     ensure(
-                        lines.is_empty() && line.len() == 1 && line["mayI"] == true,
+                        lines.is_empty()
+                            && line.len() == 1
+                            && (allowed || line.get("mayI") == Some(&Json::Bool(true))),
                         || "Invalid last question.".into(),
                     )?;
-                    let check = decide.take().ok_or("Unexpected last question.")?;
-                    let reply = match check() {
+                    let check = decide.as_mut().ok_or("Unexpected last question.")?;
+                    let reply = match check(!prepare) {
+                        Ok(()) if prepare => json!({"ready":true}),
                         Ok(()) => json!({"yes":true}),
                         Err(why) => json!({"no":why}),
                     };
-                    return send
+                    send.as_ref()
+                        .ok_or("Unexpected last question.")?
                         .send(format!("{reply}\n"))
-                        .map_err(|_| "The program closed its input.".into());
+                        .map_err(|_| "The program closed its input.".to_owned())?;
+                    if prepare && reply.get("ready").is_some() {
+                        preparing = true;
+                    } else {
+                        decide = None;
+                        send = None;
+                    }
+                    return Ok(());
                 }
                 match line.get("done") {
                     Some(Json::Bool(true)) if line.len() == 1 => done = true,
@@ -1196,7 +1409,10 @@ impl Kind {
         let log = (ask.hide)(&log.into_text());
         match ran {
             Ok(()) => Ok(Answers { lines, log }),
-            Err(why) => Err(Problem { why, log }),
+            Err(why) => {
+                incomplete(lines);
+                Err(Problem { why, log })
+            }
         }
     }
 
@@ -1218,7 +1434,7 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 14] = [
+        const KNOWN: [&str; 15] = [
             "title",
             "link",
             "version",
@@ -1233,6 +1449,7 @@ impl Kind {
             "contains",
             "measured",
             "logs",
+            "whyFailed",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1314,6 +1531,7 @@ impl Kind {
             logs: (body.get("logs"))
                 .map(|given| self.logs(asked.logs, given))
                 .transpose()?,
+            why_failed: self.why_failed(asked.why_failed, body.get("whyFailed"))?,
         };
         Ok(look.with_parts())
     }
@@ -1342,7 +1560,7 @@ impl Kind {
                 version: version.clone(),
                 is: is.ok_or("contains needs yes, no or cannot_tell")?,
                 says: one_line(&says(one.get("says").unwrap_or(&Json::Null))?),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
                 last: None,
                 asked: true,
             };
@@ -1356,6 +1574,39 @@ impl Kind {
         let all = asked.iter();
         let all = all.map(|one| answers.remove(one).unwrap_or_else(|| silent(one)));
         Ok(Some(all.collect()))
+    }
+
+    /// The end of what each of them said. A program that cannot tell leaves it out.
+    fn why_failed(
+        &self,
+        asked: bool,
+        given: Option<&Json>,
+    ) -> Result<Option<Vec<WhyFailed>>, String> {
+        let Some(given) = given else {
+            return Ok(asked.then(Vec::new));
+        };
+        ensure(self.checks.is_some(), || {
+            "it has whyFailed, and kind.json does not have checks".into()
+        })?;
+        ensure(asked, || "it has whyFailed, and nobody asked for it".into())?;
+        let given = given.as_array().ok_or("whyFailed must be a list")?;
+        ensure(given.len() <= MOST_FAILED, || {
+            format!("whyFailed has more than {MOST_FAILED}")
+        })?;
+        // A check has the name that somebody gave it, and it is cleaned as in the field that `failed` names.
+        let all = given.iter().map(|one| {
+            let one = fields_of(one, &["name", "says"])?;
+            let text =
+                |name: &str, longest| prose(one.get(name).unwrap_or(&Json::Null), name, longest);
+            Ok(WhyFailed {
+                name: one_line(&text("name", SAYS)?),
+                says: text("says", LONGEST_WHY)?,
+            })
+        });
+        let mut all = all.collect::<Result<Vec<_>, String>>()?;
+        // One that says nothing costs only itself. Else a name of somebody else's would hide the whole reading.
+        all.retain(|one| !one.name.is_empty() && !one.says.is_empty());
+        Ok(Some(all))
     }
 
     /// Nobody asked about another time, so an answer about one is none.
@@ -1439,7 +1690,7 @@ impl Kind {
                 run: line_of(one.get("run"), "run", 200)?,
                 state: state.ok_or("a part must be running, passed, failed or skipped")?,
                 outcome: outcome.map(Into::into),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
             };
             let is_asked = |one: &Follow| one.name == part.name && one.version == part.version;
             ensure(follow.iter().any(is_asked), || {
@@ -1493,11 +1744,31 @@ impl Kind {
         let (answer, body) = one_answer(lines)?;
         match (&*answer, question) {
             ("did", _) => {
-                let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
-                self.did(&body, can_ask)
+                let act = self.action(action);
+                if body.get("made").is_some()
+                    && act.is_some_and(|one| {
+                        one.effect == Some(orchard_core::effective::Effect::Comment)
+                    })
+                {
+                    return Err("An action declared as a comment cannot return made. Declare a change if it creates something.".into());
+                }
+                self.did(
+                    &body,
+                    act.is_some_and(|one| one.later.is_some()),
+                    question == "act",
+                )
             }
             ("accountChanged", "act") if self.asks_before.contains(action) => {
                 Ok(Acted::AccountChanged(says(&body)?))
+            }
+            ("held", "act") if self.merge.is_some() && self.action(action).is_some() => {
+                if body.is_string() {
+                    return Ok(Acted::Held(says(&body)?, None));
+                }
+                let held = fields_of(&body, &["says", "version"])?;
+                let why = says(&body["says"])?;
+                let version = line_of(held.get("version"), "version", 200)?;
+                Ok(Acted::Held(why, Some(version)))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
@@ -1523,7 +1794,7 @@ impl Kind {
         Ok(acted)
     }
 
-    fn did(&self, body: &Json, can_ask: bool) -> Result<Acted, String> {
+    fn did(&self, body: &Json, can_ask: bool, direct: bool) -> Result<Acted, String> {
         let body = fields_of(body, &["says", "asked", "version", "made", "entry"])?;
         let asked = match body.get("asked") {
             None => false,
@@ -1539,6 +1810,7 @@ impl Kind {
             says: says(body.get("says").unwrap_or(&Json::Null))?,
             asked,
             version: optional("version")?,
+            direct,
             made: body.get("made").map(|made| self.named(made)).transpose()?,
             entry: optional("entry")?,
         })
@@ -1590,7 +1862,7 @@ impl Kind {
             by_id: by_id.map(|_| line_of(by_id, "by", 200)).transpose()?,
             by: name.map(|name| one_line(&name)),
             at: one.get("at").map(time_of).transpose()?,
-            link: link_of(one.get("link"))?,
+            link: beside_text(one.get("link"))?,
             place: one
                 .get("where")
                 .map(|_| line_of(one.get("where"), "where", 300))
@@ -1693,21 +1965,40 @@ fn says(value: &Json) -> Result<String, String> {
     Ok(said)
 }
 
+// A link beside a comment, run or deployment is just for display. Keep
+// its words even when the address cannot be offered.
+fn beside_text(value: Option<&Json>) -> Result<Option<String>, String> {
+    let link = value.map(|v| text_of(Some(v), "link")).transpose()?;
+    Ok(link.filter(|s| is_kind_link(s)).map(str::to_owned))
+}
+
 fn link_of(value: Option<&Json>) -> Result<Option<String>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
     let link = text_of(Some(value), "link")?;
+    ensure(is_kind_link(link), || {
+        "link must start with http:// or https://".into()
+    })?;
+    Ok(Some(link.into()))
+}
+
+/// Whether a whole string from a kind may be offered as an outside address.
+pub fn is_kind_link(link: &str) -> bool {
     let place = link
         .strip_prefix("https://")
         .or_else(|| link.strip_prefix("http://"));
     let fits = place.is_some_and(|place| {
-        !place.is_empty() && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
+        let host = place
+            .trim_start_matches('/')
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        !place.is_empty()
+            && !host.contains('%')
+            && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
     });
-    ensure(fits && link.len() <= 2000, || {
-        "link must start with http:// or https://".into()
-    })?;
-    Ok(Some(link.into()))
+    fits && link.len() <= 2000
 }
 
 fn time_of(value: &Json) -> Result<String, String> {
@@ -1910,6 +2201,7 @@ fn creates(file: CreatesFile) -> Result<KindAction, String> {
         "creates needs exactly the inputs title (text), text (long_text) and draft (yes_no)".into()
     })?;
     let as_action = ActionFile {
+        effect: None,
         name: CREATE.into(),
         title: file.title,
         says: file.says,
@@ -1930,6 +2222,40 @@ fn creates(file: CreatesFile) -> Result<KindAction, String> {
         can_ask: false,
     };
     action(as_action, &[], &[])
+}
+
+/// What nobody can undo has to be looked up after a lost answer, so `did_it` is no choice here.
+fn ends(file: EndsFile, fields: &[Titled]) -> Result<Ends, String> {
+    let field = |name: &String| fields.iter().find(|one| one.field.name == *name);
+    let number = |name: &String| field(name).is_some_and(|one| one.field.of == Type::Number);
+    ensure(file.reads.as_ref().is_none_or(number), || {
+        "ends.reads needs a field of the type number".into()
+    })?;
+    let as_action = ActionFile {
+        name: END.into(),
+        effect: None,
+        title: file.title,
+        says: file.says,
+        input: vec![],
+        changes: file.changes,
+        protects: file.protects,
+        risk: file.risk,
+        did_it: true,
+        asks_before: false,
+        seen_by_others: true,
+        can_be_undone: false,
+        suggests: vec![],
+        always: vec![],
+        possible_if: vec![],
+        sets: vec![],
+        later: None,
+        choices: vec![],
+        can_ask: false,
+    };
+    Ok(Ends {
+        action: action(as_action, &[], &[])?,
+        reads: file.reads,
+    })
 }
 
 fn action(
@@ -2035,7 +2361,13 @@ fn action(
         })
     });
     let choices = choices.collect::<Result<_, String>>()?;
+    use orchard_core::effective::Effect;
     Ok(KindAction {
+        effect: file.effect.as_deref().map(|effect| match effect {
+            "comment" => Effect::Comment,
+            "merge" => Effect::Merge,
+            _ => Effect::Change,
+        }),
         name: file.name,
         title: file.title,
         says: file.says,
@@ -2117,6 +2449,99 @@ fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<D
         again: file.again,
         ends: file.ends,
     })
+}
+
+fn checks(file: ChecksFile, fields: &[Titled]) -> Result<ChecksOf, String> {
+    let of = |name: &String| fields.iter().find(|one| one.field.name == *name);
+    let is = |name: &String, kind| {
+        of(name).is_some_and(|one| one.field.of == kind && one.field.per_version)
+    };
+    ensure(is(&file.field, Type::Choice), || {
+        "checks.field names a field that is not there, or that is no choice with perVersion".into()
+    })?;
+    let has = |one: &Titled| one.values.contains(&file.none);
+    ensure(of(&file.field).is_some_and(has), || {
+        "checks.none is no value of that field".into()
+    })?;
+    ensure(is(&file.running, Type::Number), || {
+        "checks.running names a field that is not there, or that is no number with perVersion"
+            .into()
+    })?;
+    let names = [&file.failed, &file.stopped, &file.not_run];
+    ensure(names.iter().all(|name| is(name, Type::Text)), || {
+        "checks names a field that is not there, or that is no text with perVersion".into()
+    })?;
+    let apart: BTreeSet<_> = names.into_iter().collect();
+    ensure(apart.len() == names.len(), || {
+        "checks names the same field twice".into()
+    })?;
+    Ok(ChecksOf {
+        field: file.field,
+        none: file.none,
+        running: file.running,
+        failed: file.failed,
+        stopped: file.stopped,
+        not_run: file.not_run,
+    })
+}
+
+fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
+    let has = |name: &String, of: &[Type]| {
+        let mut fields = fields.iter().map(|one| &one.field);
+        fields.any(|one| one.name == *name && of.contains(&one.of))
+    };
+    ensure(has(&file.hold, &[Type::YesNo]), || {
+        "merge.hold names a field that is not there, or that is no yes_no".into()
+    })?;
+    ensure(has(&file.held_by, &[Type::Text, Type::LongText]), || {
+        "merge.heldBy names a field that is not there, or that is no text".into()
+    })?;
+    // Without a condition everything would count as that.
+    ensure(
+        !file.unopposed.is_empty() && !file.checked.is_empty() && !file.reviewed.is_empty(),
+        || "merge needs a condition in unopposed, one in checked and one in reviewed".into(),
+    )?;
+    // What an older version has would count for the newest one.
+    let of_this_version = |what: &str, given| {
+        let all = conditions(what, given, fields)?;
+        let of_it = |one: &Condition| match &one.of {
+            Of::Field(name) => {
+                let mut fields = fields.iter().map(|one| &one.field);
+                fields.any(|one| one.name == *name && one.per_version)
+            }
+            Of::Part(_) => true,
+        };
+        ensure(all.iter().all(of_it), || {
+            format!(
+                "{what} names a field without perVersion, so what an older version has would count"
+            )
+        })?;
+        Ok::<_, String>(all)
+    };
+    Ok(MergeOf {
+        hold: file.hold,
+        held_by: file.held_by,
+        under_way: conditions("merge.underWay", file.under_way, fields)?,
+        unopposed: conditions("merge.unopposed", file.unopposed, fields)?,
+        checked: of_this_version("merge.checked", file.checked)?,
+        no_checks: of_this_version("merge.noChecks", file.no_checks)?,
+        reviewed: of_this_version("merge.reviewed", file.reviewed)?,
+    })
+}
+
+/// Whether this one counts as a merge as its kind has it and with these words, see [`Does::all`]. Turning a flag off is no
+/// reason to look away here.
+fn merges(kind: &str, action: &KindAction, says: &Values) -> bool {
+    let none = Values::new();
+    let does = Does {
+        kind,
+        name: &action.name,
+        runs: &action.name,
+        later: action.later.as_ref(),
+        share: None,
+        said: [&none, says],
+    };
+    does.all().contains(&Action::Merge)
 }
 
 /// Whoever turns off or gives a share has nothing else to say, so everything has to be here.

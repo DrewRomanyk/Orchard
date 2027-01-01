@@ -330,6 +330,8 @@ for (const [name, c] of Object.entries(CASES)) {
       await c.ready?.(page);
       const button = page.getByRole("button", { name: c.button });
       const notice = (c.within?.(page) ?? page).getByRole("group", { name: "What changed" });
+      // Focus and raw presses also work on a choice that is still off while connecting.
+      await expect(button).toBeEnabled();
       await press[how](page, button, async () => {
         c.change(orchard);
         orchard.mock.changed();

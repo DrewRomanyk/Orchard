@@ -138,6 +138,7 @@ impl Orchard {
     }
 
     async fn start_approved(&self) {
+        self.wait_for_request_checks().await;
         // What it accepts can bring the next step its turn.
         self.accept_by_checks().await;
         let found = match self.store.to_start(SPACE).await {
@@ -530,6 +531,7 @@ impl Orchard {
             starts_from: &starts.starts_from,
             tries: starts.tries.unwrap_or(0),
             checks_accept: checks,
+            request_checks: starts.request_checks == Some(true),
             ..self
                 .by_itself(tap, account, who, asks, agents.len() < phases.len())
                 .await?
@@ -564,6 +566,7 @@ impl Orchard {
             starts_from: "",
             tries: 0,
             checks_accept: None,
+            request_checks: false,
         })
     }
 }

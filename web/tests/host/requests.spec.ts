@@ -1,5 +1,5 @@
 // Guards tap: the owner asks a bot, and sees what came of it
-import { readdirSync, utimesSync } from "node:fs";
+import { readdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { more, sidebar } from "../browser/orchard.ts";
@@ -16,8 +16,8 @@ async function add(page: Page, link: string) {
   if (!await field.isVisible()) await more(page, "Add an artifact…");
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
-  // The owner's rules count as soon as it is there, so this stands before the tap.
-  await expect(page.getByText("Merge with the bot and Run CI can then happen by themselves, by your rules, also right away.")).toBeVisible();
+  // Only the merge rule can run on the new link without another tap.
+  await expect(page.getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 
@@ -62,6 +62,10 @@ test("a job that is missing is asked for first, and then the bot merges at the f
   const { added, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/43");
   await expect(added.getByRole("heading", { name: "Read a pass without a network", exact: true })).toBeVisible();
+  const change = added.getByRole("region", { name: "Access for this task" }).getByRole("checkbox", { name: "Change" });
+  await expect(change).not.toBeChecked();
+  await change.click();
+  await expect(change).toBeChecked();
   await added.getByText(/^What happened/).click();
   const happened = added.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
@@ -95,4 +99,25 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   await lookUntil(/Merge with the bot was asked for, and it happened/);
   await expect(jo).toHaveText(/^jo\s*approved$/);
   await expect(added.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
+});
+
+test("a hold stops a new request and leaves an earlier request with the bot", async ({ page, start }) => {
+  const { added, dir, lookUntil } = await atTheTask(page, start);
+  const demo = readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!;
+  const running = join(dir, demo, "keep-bot-running");
+  writeFileSync(running, "");
+  const url = "https://github.com/ridgeline/doors/pull/42";
+  await add(page, url);
+  await added.getByText(/^What happened/).click();
+  await expect(added.getByText(/Merge with the bot was asked for/).first()).toBeVisible();
+  await added.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  const hold = added.getByRole("region", { name: "On hold", exact: true });
+  await expect(hold).toContainText("It can still be merged");
+  await expect(hold.getByRole("link", { name: "Open the pull request" })).toHaveAttribute("href", url);
+  unlinkSync(running);
+  await lookUntil(/Another try would fail as well/);
+  await expect(hold).not.toContainText("It can still be merged");
+  await hold.getByRole("button", { name: "Take the hold away" }).click();
+  await expect(hold).toHaveCount(0);
 });

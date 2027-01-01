@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use desk::*;
 use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
 use orchard_store::{
-    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
-    NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
+    Advice, Approve, ByItself, ChangesShown, CheckOn, CheckState, Chosen, Decide, Finished, Fixed,
+    Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
     Published, Refusal, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict, Waiting,
     WaitsFor,
 };
@@ -98,10 +98,12 @@ async fn approves_with_tries(
             starts_from: &from,
             tries,
             checks_accept: None,
+            request_checks: false,
         }),
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     desk.store.approve(tap, task, shown).await
 }
@@ -123,6 +125,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     }
 }
 
@@ -613,6 +616,54 @@ async fn work_that_was_built_without_a_step_counts_no_more_once_it_comes_in() ->
     Ok(())
 }
 
+/// Another change of the task was not built on what came in.
+#[tokio::test]
+async fn a_step_that_comes_in_undoes_no_work_of_another_change() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    let block = |name| format!("```change\nname: {name}\ntitle: {name}\nstands on: nothing\n```\n");
+    let design = format!("{}{}", block("data"), block("page"));
+    let writes = sqlx::query("UPDATE revisions SET text=? WHERE task=?");
+    let writes = writes.bind(&design).bind(&task);
+    writes.execute(&desk.raw).await?;
+    let one = format!("{task}-1");
+    let named = [("data".into(), Some(one.clone())), ("page".into(), None)];
+    let off = chosen(false, false);
+    let new = Approve {
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&off)
+    };
+    done(desk.store.approve(tap(), &task, new).await?);
+    let named = "UPDATE phases SET name='Build the other' WHERE line=?||'-2' AND name='Build'";
+    sqlx::query(named).bind(&task).execute(&desk.raw).await?;
+    let (build, _) = begins(&desk, &task, "Build the other").await?;
+    ends(&desk, &build, "built", true).await?;
+    let two = Some(format!("{task}-2"));
+    let named = [("data".into(), Some(one)), ("page".into(), two)];
+    let on = chosen(true, false);
+    let again = Approve {
+        publication: 1,
+        plan: desk.plan(&task).await?.version,
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&on)
+    };
+    done(desk.store.approve(tap(), &task, again).await?);
+    let undone: i64 = sqlx::query_scalar("SELECT redo_after FROM phases WHERE id=?")
+        .bind(&build.worker.phase)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(undone, 0);
+    let (_, from) = begins(&desk, &task, "Build").await?;
+    assert_eq!(from, "main");
+    Ok(())
+}
+
 /// Switched off and on again, a step goes on from what it had, if nothing came in between.
 #[tokio::test]
 async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
@@ -818,6 +869,7 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
             starts_from: &from,
             tries: 1,
             checks_accept: None,
+            request_checks: false,
         }),
         ..first(&off)
     };
@@ -837,6 +889,8 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
     };
     let attempt = desk.store.start_check(on, &build).await?.unwrap();
     (desk.store.end_check(on, attempt, CheckState::Fail, "no")).await?;
+    // Another change of the task changes files later, and that is no matter of this one.
+    desk.another_change(&task).await?;
     let view = desk.store.task("home", &task).await?.unwrap();
     let next = &view.summary.phases[0].tries.next;
     assert!(matches!(next, Next::Again(_)), "{next:?}");
@@ -928,7 +982,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
         let view = desk.store.task("home", &task).await?.unwrap();
         done(
             desk.store
-                .leave_out(tap(), &task, &view.rest.unwrap())
+                .leave_out(tap(), &task, view.lines[0].rest.as_ref().unwrap())
                 .await?,
         );
         let over = if merged {
@@ -963,12 +1017,13 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             closes: &[],
             stops: &[],
             outdates: &[],
-            left_out: view.left_out.as_ref().map(|one| &*one.id),
+            left_out: view.lines[0].left_out.as_ref().map(|one| &*one.id),
             review: None,
             starts: None,
             drafts: None,
             optional: &off,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);
@@ -998,6 +1053,7 @@ fn sending(result: &str) -> NewSending {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         shown: None,
@@ -1065,6 +1121,10 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
 }
 
 async fn review_task(desk: &Desk) -> Result<(String, Vec<String>)> {
+    review_design(desk, "").await
+}
+
+async fn review_design(desk: &Desk, design: &str) -> Result<(String, Vec<String>)> {
     let reviewers = ["Code", "Tests", "Docs"];
     let steps = ["Build", "Code", "Tests", "Docs", "Report"].map(|name| {
         let parallel = reviewers.contains(&name);
@@ -1090,7 +1150,7 @@ async fn review_task(desk: &Desk) -> Result<(String, Vec<String>)> {
         project: &desk.project,
         title: "Three reviews",
         outcome: "",
-        design: "",
+        design,
         workflow: "feature",
         snapshot: "{}",
         phases: &steps,
@@ -1160,6 +1220,134 @@ async fn propose_review(desk: &Desk, handed: &Handed, found: bool) -> Result<Str
     };
     desk.store.confirm_stopped(&handed.worker).await?;
     Ok(result)
+}
+
+#[tokio::test]
+async fn two_changes_at_the_same_commit_have_separate_reviewers_and_repairs() -> Result<()> {
+    let desk = Desk::open().await?;
+    let design = ["data", "page"]
+        .map(|name| {
+            format!("```change\nname: {name}\ntitle: The {name}\nstands on: nothing\n```\n")
+        })
+        .join("\n");
+    let (task, ids) = review_design(&desk, &design).await?;
+    let store = &desk.store;
+    let seen = store.changes_named("home", &task, 1).await?.unwrap();
+    let named: Vec<_> = seen
+        .changes
+        .iter()
+        .map(|change| change.name.clone())
+        .zip(seen.lines)
+        .collect();
+    assert_eq!(named.len(), 2);
+    let starts: Vec<_> = ids.into_iter().map(|id| (id, 0)).collect();
+    let from = desk.starts_from().await?;
+    let on = selected(true);
+    let mut yes = first(&on);
+    yes.starts = Some(ByItself {
+        agents: &[],
+        account: "codex",
+        phases: &starts,
+        policy: order().policy,
+        signed_in: Some("drew"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: PauseShown::default(),
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+        checks_accept: None,
+        request_checks: false,
+    });
+    yes.changes.named = &named;
+    done(store.approve(tap(), &task, yes).await?);
+    let ids: Vec<_> = desk.phases(&task).await?.into_iter().map(|p| p.0).collect();
+    assert_eq!(ids.len(), 10);
+    let start = async |id: &str| -> Result<Handed> {
+        let run = store
+            .start_approved("home", id, "built", order(), Some("drew"))
+            .await?
+            .unwrap();
+        store.lease(&run.worker, order_policy()).await?;
+        Ok(run)
+    };
+    let mut results = Vec::new();
+    let mut builds = Vec::new();
+    for group in ids.chunks_exact(5) {
+        let builder = start(&group[0]).await?;
+        builds.push(ends(&desk, &builder, "built", true).await?);
+        let due = store.to_start("home").await?;
+        assert_eq!(
+            due.iter().map(|s| s.phase.clone()).collect::<Vec<_>>(),
+            group[1..4]
+        );
+        for id in &group[1..4] {
+            let run = start(id).await?;
+            results.push(accept_review(&desk, &run, true).await?);
+        }
+        let rows = store.task("home", &task).await?.unwrap().change_reviews;
+        let here: Vec<_> = rows
+            .iter()
+            .filter(|r| r.of.as_ref() == Some(&group[0]))
+            .collect();
+        assert_eq!(here.len(), 3);
+        for review in here {
+            assert!(review.complete);
+            assert_eq!(review.reviewers, group[1..4]);
+            assert_eq!(review.round, Some(due[0].approval));
+        }
+        if group[0] == ids[0] {
+            let report = start(&group[4]).await?;
+            ends(&desk, &report, "built", true).await?;
+        }
+    }
+    let saves: Vec<_> = ids[6..9].iter().map(|id| (id.clone(), 1)).collect();
+    let screen = || Undoes {
+        publication: 1,
+        results: &results[3..],
+        saves: &saves,
+        ..Default::default()
+    };
+    let choose = || orchard_store::FindingChosen {
+        finding: 1,
+        choice: orchard_store::FindingChoice::Follow,
+        words: String::new(),
+    };
+    let round = desk.plan(&task).await?.starts.unwrap().number;
+    let send = async |first: usize| {
+        let others = [
+            (results[4].clone(), vec![choose()]),
+            (results[5].clone(), vec![choose()]),
+        ];
+        store
+            .reopen_with(
+                tap(),
+                &builds[1],
+                screen(),
+                "Repair",
+                orchard_store::Sends {
+                    findings: Some((&results[first], &[choose()])),
+                    others: &others,
+                    round: Some(round),
+                    ..Default::default()
+                },
+            )
+            .await
+    };
+    assert!(matches!(send(0).await?, Tapped::Refused(Refusal::Outdated)));
+    done(send(3).await?);
+    let reviews = store.task("home", &task).await?.unwrap().change_reviews;
+    assert_eq!(reviews.len(), 6);
+    for review in reviews {
+        let repaired = review.of.as_ref() == Some(&ids[5]);
+        assert_eq!(
+            review.reviewers,
+            if repaired { &ids[6..9] } else { &ids[1..4] }
+        );
+        assert_eq!(review.complete, !repaired);
+        assert_eq!(review.findings[0].chosen.is_some(), repaired);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -1910,5 +2098,71 @@ async fn a_peer_start_cannot_clear_a_sign_out_or_spend_the_waiting_answer() -> R
         continue_review(&desk, &pair[other], other).await?;
         assert!(desk.store.to_start("home").await?.is_empty());
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Report").await?;
+    sqlx::query(
+        "UPDATE phases SET name='Check it again', part_of='Rollout' WHERE task=? AND name='Report'",
+    )
+    .bind(&task)
+    .execute(&desk.raw)
+    .await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let result = does(&desk, &task, "Build").await?;
+    let off = chosen(false, false);
+    let before = on_and_off(&desk, &task).await?;
+    let shown = || Approve {
+        publication: 1,
+        ..first(&off)
+    };
+    let request = tap();
+    let store = &desk.store;
+    let stale = store
+        .approve_after(
+            request,
+            &task,
+            shown(),
+            &Default::default(),
+            "[]",
+            |ending| {
+                assert_eq!(ending, [(result.clone(), None)]);
+                std::future::ready(false)
+            },
+        )
+        .await?;
+    assert!(matches!(
+        stale,
+        Tapped::Refused(orchard_store::Refusal::EffectsChanged)
+    ));
+    assert_eq!(on_and_off(&desk, &task).await?, before);
+    assert!(!store.was_made(request).await?);
+    done(
+        store
+            .approve_after(
+                request,
+                &task,
+                shown(),
+                &Default::default(),
+                "[]",
+                |ending| std::future::ready(ending == [(result.clone(), None)]),
+            )
+            .await?,
+    );
+    assert_eq!(on_and_off(&desk, &task).await?.0, ["Build"]);
+    let replay = store
+        .approve_after(
+            request,
+            &task,
+            shown(),
+            &Default::default(),
+            "[]",
+            |_| -> std::future::Ready<bool> { panic!("already approved") },
+        )
+        .await?;
+    assert!(matches!(replay, Tapped::Repeat(_)));
     Ok(())
 }
