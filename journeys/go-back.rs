@@ -1104,7 +1104,10 @@ fn before_log_readers(place: &Place) {
             ))
             .remove(0)
     };
-    let facts = view("phase_facts").replace("p.rollout, p.review_task, ", "");
+    // Before lines, the view already lacks review_task.
+    let facts = view("phase_facts")
+        .replace("p.rollout, ", "")
+        .replace("p.review_task, ", "");
     place.rows(&format!("DROP VIEW phase_facts; {facts}"));
     place.rows(
         "DROP VIEW phase_owners;
