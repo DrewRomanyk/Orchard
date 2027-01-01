@@ -44,10 +44,10 @@ fn source(
     name: &str,
     flag: bool,
 ) -> Result<std::result::Result<Source, String>> {
-    let same = |s: &str| s.trim_end_matches('/') == name.trim_end_matches('/');
     let mut found = Vec::new();
     for row in rows {
-        if same(row.try_get("theirs")?) || row.try_get::<Option<&str>, _>("link")?.is_some_and(same)
+        if row.try_get::<&str, _>("theirs")? == name
+            || row.try_get::<Option<&str>, _>("link")? == Some(name)
         {
             found.push(row);
         }
@@ -56,15 +56,16 @@ fn source(
         return Ok(Err(format!("Confirm one link for “{name}” on this task.")));
     };
     let id: String = row.try_get("id")?;
+    let deployment: bool = row.try_get("deployment")?;
     let works = kinds.get(&id).is_some_and(|kind| {
         if flag {
             kind.share.is_some()
-                || kind
-                    .fields
-                    .iter()
-                    .any(|field| field.name == "off_for_everyone" && field.of == Type::YesNo)
+                || kind.fields.iter().any(|field| {
+                    (field.name == "off_for_everyone" && field.of == Type::YesNo)
+                        || (field.name == "audience" && field.of == Type::Text)
+                })
         } else {
-            row.get("deployment")
+            deployment
         }
     });
     if !works {
@@ -140,8 +141,15 @@ pub(crate) async fn approve(
     bindings: &[Binding],
 ) -> Result<()> {
     for one in bindings {
-        let line:String=sqlx::query_scalar("SELECT id FROM lines WHERE space=? AND task=? AND out_by IS NULL AND (?3 IS NULL OR name=?3)")
-            .bind(space).bind(task).bind(&one.change).fetch_one(&mut *tx).await?;
+        let line: String = sqlx::query_scalar(
+            "SELECT id FROM lines WHERE space=? AND task=? AND out_by IS NULL
+            AND (?3 IS NULL OR name=?3)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(&one.change)
+        .fetch_one(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO change_flags(space,task,publication,line,binding) VALUES (?,?,?,?,?)",
         )
@@ -223,9 +231,14 @@ impl Store {
     }
 
     pub async fn flag_of_change(&self, space: &str, line: &str) -> Result<Option<(i64, Binding)>> {
-        let row:Option<(i64,String)>=sqlx::query_as("SELECT publication,binding FROM change_flags b WHERE space=? AND line=?
-            AND publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)")
-            .bind(space).bind(line).fetch_optional(&self.0).await?;
+        let row: Option<(i64, String)> = sqlx::query_as(
+            "SELECT publication,binding FROM change_flags b WHERE space=? AND line=?
+            AND publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)",
+        )
+        .bind(space)
+        .bind(line)
+        .fetch_optional(&self.0)
+        .await?;
         row.map(|(n, b)| Ok((n, from_json(&b)?))).transpose()
     }
 
@@ -280,18 +293,15 @@ impl Store {
         {
             live = answer.is;
         }
-        let version = |row: &SqliteRow| {
-            (
-                row.get::<String, _>("digest"),
-                row.get::<String, _>("version"),
-            )
+        let version = |row: &SqliteRow| -> Result<(String, String)> {
+            Ok((row.try_get("digest")?, row.try_get("version")?))
         };
         let shown = json(&(
             publication,
             &binding,
             commit,
-            flag.as_ref().map(version),
-            place.as_ref().map(version),
+            flag.as_ref().map(version).transpose()?,
+            place.as_ref().map(version).transpose()?,
             match reach {
                 Reach::Off => "off",
                 Reach::SomePeople => "may_reach",

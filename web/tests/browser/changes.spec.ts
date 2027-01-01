@@ -194,6 +194,22 @@ test("a change that is out offers nothing that the Host refuses, and one that is
   await expect(merged.getByRole("radio", { name: "It is on for everyone", exact: true })).toBeVisible();
 });
 
+test("a relinked flag needs another look before the design is approved", async ({ page, orchard }) => {
+  const task = takesOut(orchard);
+  const says = ["“Mail” · Flag “Preview” in “The shop”"];
+  task.behind = { says, shown: "first link" };
+  await orchard.open("tasks/t-late?show=design");
+  await expect(page.getByRole("region", { name: "Approve r2" })).toContainText(says[0]!);
+  const button = await startLater(page);
+  task.behind = { says, shown: "second link" };
+  orchard.mock.changed([task.id], []);
+  await expect(button).toBeDisabled();
+  await expect(page.locator("#main")).toContainText(/the flag for this change/i);
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+  await button.click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ behind: "second link" });
+});
+
 test("a design whose list of changes nobody can read is not approved", async ({ page, orchard }) => {
   const task = takesOut(orchard);
   task.namesChanges = { changes: [], out: [], wrong: "There are two changes “data”." };

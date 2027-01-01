@@ -1192,7 +1192,7 @@ for (const pick of ["Wait", "Propose a separate flag", "Accept"]) {
     delete last.result!.decision;
     delete last.result!.offer;
     last.result!.gaps = [];
-    const says = "“Menu” · “Production” · “Preview” · This change may reach people as soon as it goes live. “Staff, and 5% in Europe”. Deployment unknown.";
+    const says = "“Menu” · Flag “Preview” in “Production” · This change may reach people as soon as it goes live. “Staff, and 5% in Europe”. Deployment unknown.";
     const reading = (target: string) => [{ fact: { kind: "exposure" as const, target, later: false, then: [] }, says }];
     const seen = reading("first");
     task.afterAcceptance = { accept: seen, onlyAccept: seen, send: seen, sendDraft: seen, hasWork: false, nothing: "Accepting sends nothing." };

@@ -265,7 +265,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       {links.lines}
       {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : `the ${word} before this one`}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
-      {behind?.says.map((text, i) => <p className="note wrap-anywhere" key={i}>{behind.shown && "Behind "} <Inert text={text} /></p>)}
+      {behind?.says.map((text, i) => <p className="note wrap-anywhere" key={i}><Inert text={text} /></p>)}
       {names?.wrong !== undefined && <p className="note"><b>Orchard cannot read the changes that this {word} names:</b> <Inert text={names.wrong} /></p>}
       {names && names.wrong === undefined && !again && <NamedInDesign of={names} word={word} starts={begins} />}
       <Plan task={task} />

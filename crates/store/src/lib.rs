@@ -8,7 +8,6 @@ mod artifacts;
 mod beforehand;
 mod begin;
 mod behind;
-pub use behind::{Binding, Exposure};
 mod board;
 mod briefs;
 mod came_back;
@@ -102,6 +101,7 @@ pub use beforehand::{
     ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
+pub use behind::{Binding, Exposure};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};

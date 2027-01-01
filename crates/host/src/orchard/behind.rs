@@ -12,10 +12,13 @@ fn named(one: &Binding, change: Option<&str>) -> String {
     if let Some(name) = change {
         parts.push(quoted(name));
     }
-    parts.push(quoted(&one.place.title));
-    parts.push(quoted(&one.flag.title));
+    parts.push(format!(
+        "Flag {} in {}",
+        quoted(&one.flag.title),
+        quoted(&one.place.title)
+    ));
     if let Some(variant) = &one.variant {
-        parts.push(quoted(variant));
+        parts.push(format!("Variant {}", quoted(variant)));
     }
     parts.join(" · ")
 }

@@ -1808,11 +1808,15 @@ async fn the_last_reviewer_of_a_flagged_change_waits_for_the_owner_in_either_ord
         let build = trial.end(&worker, &task, &[], Word::Clear).await?;
         trial.check(CheckState::Pass).await?;
         done(trial.decide(&build, &task, accept).await?);
-        let reviewer = trial.start(&task, 3 - first).await?;
+        let peer = done(trial.desk.start_from(&task, first, &task).await?).worker;
+        let other = trial.end(&peer, &task, &[], Word::Clear).await?;
+        assert!(
+            !trial.offer(&other, &nothing()).await?,
+            "the other word is missing"
+        );
+        let reviewer = done(trial.desk.start_from(&task, 3 - first, &task).await?).worker;
         let last = trial.end(&reviewer, &task, &[], Word::Clear).await?;
         let lead = trial.lead_with(&last).await?;
-        let peer = trial.start(&task, first).await?;
-        let other = trial.end(&peer, &task, &[], Word::Clear).await?;
         done(trial.decide(&other, &task, accept).await?);
         trial
             .refused(
