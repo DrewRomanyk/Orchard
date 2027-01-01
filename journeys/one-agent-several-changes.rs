@@ -1572,6 +1572,46 @@ fn confirming_the_upper_result_names_the_rule_after_the_lower_merge() {
         warning.contains(text(&effect["says"])) && warning.contains("Withdrawing"),
         "{now}"
     );
+    // Accepting the upper result alone frees both this rule and the third change.
+    // The lower merge gets its own confirmation. A failure to save their joint
+    // receipt must roll back both rows.
+    let lower = &task["changes"][0];
+    let first = &lower["pullRequest"]["artifactId"];
+    let lower_at = format!("/api/artifacts/{}", text(first));
+    orchard.tap(&format!("{lower_at}/hold"), &json!({}));
+    let bottom = orchard.get(&format!("{lower_at}/review-merge"));
+    let list = format!("/api/tasks/{id}/decide-changes");
+    let picks = json!([
+        {"line":task["changes"][1]["id"], "artifact":upper, "head":now["head"], "review":now["shown"], "merge":false, "withoutChecks":false},
+        {"line":lower["id"], "artifact":first, "head":bottom["head"], "review":bottom["shown"], "merge":true, "withoutChecks":bottom["withoutChecks"]},
+    ]);
+    let preview = orchard.tap(&list, &json!({"shown":"preview","picks":picks}));
+    assert!(preview["shown"].is_string(), "{preview}");
+    let effects = &preview["rows"][1]["effects"];
+    assert!(
+        effects.as_array().unwrap().contains(&effect["says"]),
+        "{effects}"
+    );
+    assert!(
+        effects.to_string().contains("Words for quiet hours"),
+        "{effects}"
+    );
+    let unchanged = || {
+        assert!(desk.place.rows("SELECT artifact FROM merge_yes").is_empty());
+        assert!(
+            desk.place
+                .rows("SELECT request FROM commands WHERE what LIKE '%yes to all%'")
+                .is_empty()
+        );
+        assert_eq!(phase(&page(), "Review")["status"], "result");
+        assert_eq!(desk.merges(), 0);
+    };
+    unchanged();
+    desk.place.rows("CREATE TRIGGER cannot_record BEFORE INSERT ON commands WHEN new.what LIKE '%yes to all%' BEGIN SELECT raise(ABORT,'could not save receipt'); END");
+    let failed = orchard.refused(&list, &json!({"shown":preview["shown"],"picks":picks}));
+    assert!(failed.0 >= 500, "{failed:?}");
+    unchanged();
+    desk.place.rows("DROP TRIGGER cannot_record");
     let page = orchard.tap(
         &format!("{at}/confirm-merge"),
         &json!({"shown":now["shown"]}),

@@ -1475,10 +1475,9 @@ impl store::ListRules for AllKinds {
             below,
         );
         let merge = merge_progress(automatic, progress)?;
-        let name = there.link.as_deref().unwrap_or(&there.theirs);
         merge
             .on_acceptance
-            .then(|| format!("{name} — {}", merge.says))
+            .then(|| super::artifacts::merge_words(there, &merge.says))
     }
 }
 
