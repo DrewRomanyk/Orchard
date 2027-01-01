@@ -112,6 +112,7 @@ impl Work {
             proof: "",
             read_only,
             review,
+            parallel: false,
             part_of: Some("Build"),
             shares_agent: false,
             designs: false,
@@ -135,6 +136,7 @@ impl Work {
         let phases: Vec<_> = phases.into_iter().map(|(id, ..)| (id, 0)).collect();
         let from = work.desk.starts_from().await?;
         let itself = ByItself {
+            agents: &[],
             account: "codex",
             phases: &phases,
             policy: order().policy,
@@ -369,6 +371,8 @@ impl Work {
             left_out: None,
         };
         let sends = Sends {
+            others: &[],
+            round: None,
             findings: Some(findings),
             goes_on: Some(GoesOn {
                 account: "codex",
@@ -517,6 +521,8 @@ async fn the_owner_sends_findings_with_one_tap_and_sees_what_became_of_each() ->
         note: NOTE,
     };
     let sends = Sends {
+        others: &[],
+        round: None,
         findings: Some((&review, &again)),
         goes_on: None,
     };
@@ -648,6 +654,8 @@ async fn only_the_agent_of_the_change_gets_findings_and_answers_them() -> Result
         ..Undoes::default()
     };
     let sends = Sends {
+        others: &[],
+        round: None,
         findings: Some((&review, &one)),
         goes_on: None,
     };
@@ -706,6 +714,8 @@ async fn what_the_owner_set_aside_since_cannot_be_repaired_behind_their_back() -
             note: NOTE,
         };
         let sends = Sends {
+            others: &[],
+            round: None,
             findings: Some((&review, &sent)),
             goes_on: None,
         };

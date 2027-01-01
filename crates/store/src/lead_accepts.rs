@@ -826,7 +826,7 @@ impl Facts {
         .fetch_all(&mut *tx)
         .await?;
         let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
-        let review = newest.and_then(|(_, word, ..)| Word::named(word));
+        let mut review = newest.and_then(|(_, word, ..)| Word::named(word));
         let mut unanswered = BTreeSet::new();
         let mut outside_design = false;
         for (phase, _, _, outside) in &reviews {
@@ -842,10 +842,31 @@ impl Facts {
             }
         }
         let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
-        let review_steered = match newest {
+        let mut review_steered = match newest {
             Some((phase, ..)) => lead_answered(tx, space, phase).await?,
             None => false,
         };
+        // A later clear word cannot make an earlier group independent of this Lead.
+        let groups: Vec<String> = sqlx::query_scalar(
+            "SELECT min(p.id) FROM phases p JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+             WHERE p.space=? AND p.task=? AND p.parallel=1 AND f.base=? AND f.publication=?
+             AND p.line=(SELECT o.line FROM phases o WHERE o.space=p.space AND o.id=?) GROUP BY p.part_of",
+        )
+        .bind(space)
+        .bind(found.task())
+        .bind(&found.files)
+        .bind(found.publication)
+        .bind(&found.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        for phase in groups {
+            for member in crate::findings::group_at(tx, space, &phase, &found.files).await? {
+                if member.word != Some(Word::Clear) {
+                    review = None;
+                }
+                review_steered |= lead_answered(tx, space, &member.phase).await?;
+            }
+        }
         let (gaps, brief, design) = texts(tx, space, result).await?;
         Ok(Self {
             of_pull_request,

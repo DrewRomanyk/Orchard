@@ -50,6 +50,7 @@ pub struct NewPhase<'a> {
     pub part_of: Option<&'a str>,
     /// The agent of `part_of` does it, together with all others there that share it.
     pub shares_agent: bool,
+    pub parallel: bool,
     /// It makes the design, so it begins with the yes to the brief. See decision 022.
     pub designs: bool,
     pub purpose: &'a str,
@@ -132,6 +133,60 @@ pub struct Published {
     pub fenced: Vec<Worker>,
 }
 
+type Work = (Vec<(String, i64)>, Vec<crate::StepAgent>);
+
+fn for_changes(
+    starts: ByItself<'_>,
+    steps: Vec<(String, i64, bool)>,
+    fresh: Vec<(String, i64)>,
+) -> Option<Work> {
+    let places: std::collections::BTreeMap<_, _> =
+        steps.iter().map(|(id, place, _)| (id, place)).collect();
+    let mut phases = starts.phases.to_vec();
+    let mut agents = starts.agents.to_vec();
+    let mut copied = BTreeSet::new();
+    for (id, generation) in fresh {
+        let place = places.get(&id)?;
+        let mut shown = starts
+            .phases
+            .iter()
+            .filter(|(p, _)| places.get(p) == Some(place));
+        let choice = |p: &String| starts.agents.iter().find(|a| a.phase == *p);
+        let first = choice(&shown.next()?.0);
+        for (p, _) in shown {
+            match (first, choice(p)) {
+                (None, None) => {}
+                (Some(a), Some(b))
+                    if !b.same_model
+                        && a.account == b.account
+                        && a.asks == b.asks
+                        && a.signed_in == b.signed_in => {}
+                _ => return None,
+            }
+        }
+        if let Some(agent) = first {
+            if agent.same_model {
+                return None;
+            }
+            agents.push(crate::StepAgent {
+                phase: id.clone(),
+                ..agent.clone()
+            });
+        }
+        copied.insert(**place);
+        phases.push((id, generation));
+    }
+    // A finished or removed step described only the copy. Never start it again.
+    let templates: BTreeSet<_> = steps
+        .iter()
+        .filter(|(_, p, open)| !open && copied.contains(p))
+        .map(|(id, ..)| id)
+        .collect();
+    phases.retain(|(id, _)| !templates.contains(id));
+    agents.retain(|a| !templates.contains(&a.phase));
+    Some((phases, agents))
+}
+
 impl Store {
     /// The task that this tap made already, or `None` if it made nothing yet. `new` is what the client
     /// sent, with the ID of the workflow. Its pack can say something else since, or be gone, so the name
@@ -191,6 +246,11 @@ impl Store {
                 .await?;
         if !project || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
+        }
+        if !crate::workflow_versions::current_task(&mut tx, space, new.project, new.snapshot)
+            .await?
+        {
+            return Ok(Refusal::Outdated.into());
         }
         if let Some(initiative) = new.initiative
             && let Some(not) = takes_no_more(&mut tx, space, new.project, initiative).await?
@@ -310,8 +370,10 @@ impl Store {
         task: &str,
         shown: Approve<'_>,
     ) -> Result<Tapped<Published>> {
-        self.approve_after(tap, task, shown, "[]", |_| std::future::ready(true))
-            .await
+        self.approve_after(tap, task, shown, &Default::default(), "[]", |_| {
+            std::future::ready(true)
+        })
+        .await
     }
 
     /// Compare the effects of making an earlier result final before committing the tap.
@@ -320,6 +382,7 @@ impl Store {
         tap: Tap<'_>,
         task: &str,
         shown: Approve<'_>,
+        links: &crate::ApprovalLinks,
         effects: &str,
         agrees: impl FnOnce(Vec<(String, Option<crate::ToCreate>)>) -> F,
     ) -> Result<Tapped<Published>> {
@@ -337,7 +400,8 @@ impl Store {
                 shown.plan,
             ),
             (&closes, &stops, &outdates),
-        )) + &told(shown.starts)
+        )) + &links.told()
+            + &told(shown.starts)
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
             + &match shown.review {
@@ -445,6 +509,16 @@ impl Store {
         if needs && !without {
             return Ok(Refusal::NotReviewed.into());
         }
+        let Some(access) = links.checked(&mut tx, space, task).await? else {
+            // The last look can both reveal an open flag and make the link stale.
+            if is_another
+                && let Some(title) =
+                    crate::rollouts::left_unwatched(&mut tx, space, task, shown.rollouts).await?
+            {
+                return Ok(Refusal::FlagIsOpen(title).into());
+            }
+            return Ok(Refusal::Outdated.into());
+        };
         let number = shown.publication + 1;
         // The first reason sticks. Going on without a step came before this approval.
         for line in skipped {
@@ -463,6 +537,10 @@ impl Store {
         }
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
+        if !access.is_empty() {
+            let at = crate::board::tick(&mut tx).await?;
+            crate::artifact_access::give(&mut tx, tap, access, at).await?;
+        }
         optional::came_in(&mut tx, space, task, &was_off).await?;
         let added = lines::approve(&mut tx, space, (task, number), changes).await?;
         let approved = (number, shown.revision);
@@ -499,16 +577,31 @@ impl Store {
             if starts.keep {
                 keep_agent(&mut tx, space, &project, starts).await?;
             }
-            // Nobody could name the steps of a change that this very tap makes. The page says that the
-            // yes is for them too.
-            let phases = [
-                starts.phases,
-                &lines::to_start(&mut tx, space, &added).await?,
-            ]
-            .concat();
-            let starts = ByItself {
-                phases: &phases,
-                ..starts
+            let fresh = lines::to_start(&mut tx, space, &added).await?;
+            let expanded;
+            let starts = if fresh.is_empty() {
+                starts
+            } else {
+                // A new change has no step IDs on screen. The approval names its steps by
+                // their counterparts in the same workflow, even ones already accepted there.
+                let steps: Vec<(String, i64, bool)> = sqlx::query_as(
+                    "SELECT p.id,p.place,f.phase IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                    FROM phases p LEFT JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+                    WHERE p.space=? AND p.task=? AND p.place IS NOT NULL",
+                )
+                .bind(space)
+                .bind(task)
+                .fetch_all(&mut *tx)
+                .await?;
+                let Some(work) = for_changes(starts, steps, fresh) else {
+                    return Ok(Refusal::Outdated.into());
+                };
+                expanded = work;
+                ByItself {
+                    agents: &expanded.1,
+                    phases: &expanded.0,
+                    ..starts
+                }
             };
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());
@@ -646,8 +739,8 @@ pub(crate) async fn insert(
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills,part_of,shares_agent,designs,line)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent,designs,parallel,line)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -663,6 +756,7 @@ pub(crate) async fn insert(
         .bind(phase.part_of)
         .bind(phase.shares_agent)
         .bind(phase.designs)
+        .bind(phase.parallel)
         .bind((!phase.designs).then_some(&line))
         .execute(&mut *tx)
         .await?;

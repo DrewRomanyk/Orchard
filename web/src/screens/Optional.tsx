@@ -31,16 +31,18 @@ export function Switches({ word, of, steps, switched, approved, disabled = false
         {of.map((one, i) => {
           const inside = insideOf(one, of, steps);
           const without = inside && !standsAt(inside, switched, approved) ? inside : undefined;
+          const last = one.reviewGroup && standsAt(one, switched, approved) && !of.some((other) =>
+            other !== one && other.reviewGroup === one.reviewGroup && standsAt(other, switched, approved));
           const about = `${id}-${i}`;
           return (
             <li key={keyOf(one)} className={inside ? "py-2 pr-3 pl-8" : "px-3 py-2"}>
-              <Tick checked={standsAt(one, switched, approved) && !without} disabled={disabled || one.fixed !== undefined || without !== undefined} about={about} onTick={(on) => set({ ...switched, [keyOf(one)]: on })}>
-                Include <Inert text={one.name} /> <span className={`font-normal ${QUIET}`}>{KIND[one.part]}{inside && <> in <Inert text={inside.name} /></>}</span>
+              <Tick checked={standsAt(one, switched, approved) && !without} disabled={disabled || Boolean(last) || one.fixed !== undefined || without !== undefined} about={about} onTick={(on) => set({ ...switched, [keyOf(one)]: on })}>
+                Include <Inert text={one.name} /> <span className={`font-normal ${QUIET}`}>{one.reviewGroup ? "reviewer" : KIND[one.part]}{inside && <> in <Inert text={inside.name} /></>}</span>
               </Tick>
               <div id={about} className="grid gap-0.5 pb-1 pl-7.5">
                 <p><Inert text={one.may} /></p>
                 {one.advice && <p><Advised of={one} word={word} /></p>}
-                <p className={QUIET}>Off by default. <Quote text={one.worth} /></p>
+                <p className={QUIET}>{one.reviewGroup ? last && "Keep at least one reviewer. " : "Off by default. "}<Quote text={one.worth} /></p>
                 {one.fixed !== undefined ? <p className={QUIET}><Inert text={one.fixed} /></p> : without && <p className={QUIET}>It needs <Inert text={without.name} />.</p>}
               </div>
             </li>

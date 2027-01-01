@@ -464,6 +464,23 @@ pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
     says
 }
 
+/// A played tool stays signed in even when it cannot give Orchard its list of models.
+pub fn readable_models(place: &Place) -> impl Fn(bool) + use<> {
+    made_up_codex(place)(
+        r#"here=$(dirname "$0")
+        case $1 in
+            debug) cat "$here/models";;
+            exec) echo "$@" >> "$here/started";;
+            *) echo Logged in using ChatGPT;;
+        esac"#,
+    );
+    let file = place.path("tools/models");
+    move |readable| {
+        let list = r#"{"models":[{"slug":"six","visibility":"list"}]}"#;
+        fs::write(&file, if readable { list } else { "try later" }).unwrap();
+    }
+}
+
 /// What Codex reports of its settings, as far as Orchard reads it.
 const TO_ITS_MAKER: &str = r#"{"checks": {
     "config.load": {"details": {"model provider": "openai"}},
@@ -1378,6 +1395,19 @@ pub fn approval(task: &Value) -> Value {
             .collect::<Vec<_>>(),
         "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
     });
+    let links: Vec<_> = task["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let mut proposal = one.get("proposal")?.clone();
+            proposal["linkId"] = one["linkId"].clone();
+            Some(proposal)
+        })
+        .collect();
+    if !links.is_empty() {
+        body["access"] = links.into();
+    }
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
@@ -1457,11 +1487,22 @@ pub fn effects(task: &Value, choice: &str) -> Value {
 
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
+    let task = task["changes"]
+        .as_array()
+        .and_then(|changes| {
+            changes.iter().find(|line| {
+                line["phaseIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&phase["id"]))
+            })
+        })
+        .unwrap_or(task);
     let body = json!({
         "resultId": phase["result"]["id"],
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "finishes": task["afterAcceptance"]["endsWith"] == phase["result"]["id"],
         "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });

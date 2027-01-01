@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "name": "Check together",
+  "description": "Review one change from three sides.",
+  "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Implement", "purpose": "Make the change.", "proof": "Working files.", "skills": [], "readOnly": false }
+    ] },
+    { "name": "Review", "parallel": true, "steps": [
+      { "name": "Behaviour", "purpose": "Check the outcome.", "proof": "A verdict.", "skills": [], "readOnly": true, "review": true },
+      { "name": "Coverage", "purpose": "Look for missing tests.", "proof": "A verdict.", "skills": [], "readOnly": true, "review": true },
+      { "name": "Guides", "purpose": "Follow the instructions.", "proof": "A verdict.", "skills": [], "readOnly": true, "review": true }
+    ] }
+  ]
+}

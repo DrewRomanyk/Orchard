@@ -53,6 +53,7 @@ pub struct MergeBasis {
     pub below: String,
     pub design: i64,
     previous: i64,
+    results: Vec<String>,
     pub files: String,
     pub scope: Scope,
     pub checks: Checks,
@@ -152,13 +153,57 @@ const OPEN_RESULT: &str = "
         AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
         AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
         AND ((r.decision IS NULL AND NOT EXISTS (
-            SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line AND q.position>p.position
-                AND NOT EXISTS (SELECT 1 FROM parts_off o WHERE o.space=q.space AND o.phase=q.id)))
+            SELECT 1 FROM left_out_now o WHERE o.space=p.space AND o.line=p.line AND o.position<p.position))
         OR (r.decision='accepted' AND EXISTS (
             SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.line=s.line
                 AND NOT tr.is_out AND tr.result=r.id)
             AND (s.result=r.id OR EXISTS (SELECT 1 FROM sending_results h WHERE h.space=s.space
                 AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=r.id))))";
+
+// The last enabled position of parallel reviews need not be the last one accepted.
+// Use the same rule as ordinary acceptance, including when the tap checks again.
+async fn finishing_results(
+    tx: &mut SqliteConnection,
+    space: &str,
+    line: &str,
+    phase: &str,
+    result: &str,
+) -> Result<Option<Vec<String>>> {
+    let steps: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, r.id FROM phases p
+         LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
+            AND r.decision='accepted' AND NOT r.superseded
+         WHERE p.space=? AND p.line=? AND NOT p.designs
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+            AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space AND o.line=p.line
+                AND o.position<p.position)
+         ORDER BY p.position",
+    )
+    .bind(space)
+    .bind(line)
+    .fetch_all(tx)
+    .await?;
+    // Treat this result as the last acceptance both before and after the tap.
+    // The same set must still stand when the merge leaves Orchard.
+    if !orchard_core::accept::finishes(
+        phase,
+        steps
+            .iter()
+            .map(|(id, done)| (id.as_str(), id != phase && done.is_some())),
+    ) {
+        return Ok(None);
+    }
+    Ok(steps
+        .into_iter()
+        .map(|(id, done)| {
+            if id == phase {
+                Some(result.to_owned())
+            } else {
+                done
+            }
+        })
+        .collect())
+}
 
 impl ReviewAt<'_> {
     pub(crate) async fn read(
@@ -192,6 +237,17 @@ impl ReviewAt<'_> {
         .bind(&t.head).bind(t.number).bind(&t.repository).bind(&t.base).bind(&self.kind.digest)
         .bind(&t.account).fetch_optional(&mut *tx).await?;
         let Some(row) = row else { return Ok(None) };
+        let Some(results) = finishing_results(
+            tx,
+            space,
+            row.try_get("line")?,
+            row.try_get("phase")?,
+            self.result,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
         let files: String = row.try_get("files")?;
         let design: i64 = row.try_get("publication")?;
         let (scope, reviewed, reports) =
@@ -231,6 +287,7 @@ impl ReviewAt<'_> {
             .collect();
         let evidence = drafted::mark(&json(&(
             reports,
+            &results,
             &files,
             list,
             attempts,
@@ -278,6 +335,7 @@ impl ReviewAt<'_> {
             no_checks,
             reviewed,
             previous: row.try_get("previous")?,
+            results,
             accepted: row.try_get("accepted")?,
             evidence,
             terms,
@@ -292,8 +350,11 @@ impl Store {
 }
 
 impl MergeBasis {
-    pub(crate) fn another(&self) -> Option<&str> {
-        (self.here.place == Place::OnAnother).then_some(self.below.as_str())
+    pub(crate) fn warning(&self) -> Option<(Place, &str)> {
+        match self.here.place {
+            Place::OnAnother | Place::Unread => Some((self.here.place, &self.below)),
+            _ => None,
+        }
     }
 
     pub fn can_confirm(&self) -> bool {
@@ -321,7 +382,12 @@ impl MergeBasis {
             ),
             (&t.repository, t.number, &t.head, &t.base, &t.difference),
             (&self.evidence, &self.terms, effects),
-            (self.another(), self.here.place.stops_tap(), &self.below),
+            (
+                self.here.place == Place::OnAnother,
+                self.here.place == Place::Unread,
+                self.here.place.stops_tap(),
+                &self.below,
+            ),
         )))
     }
 }
@@ -429,7 +495,7 @@ impl Store {
                 next.accepted
                     && next.evidence == now.evidence
                     && next.terms == now.terms
-                    && next.another() == now.another()
+                    && next.warning() == now.warning()
             }) {
                 return Ok(Err(Refusal::Outdated));
             }
@@ -443,7 +509,8 @@ impl Store {
         let number = sqlx::query_scalar(
             "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
                 evidence,terms,comparison,who,at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,json_set(?, '$.another', ?),?,?) RETURNING number",
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,json_set(?, '$.another', ?, '$.unread', ?,
+                    '$.results', json(?)),?,?) RETURNING number",
         )
         .bind(space)
         .bind(at.task)
@@ -457,7 +524,9 @@ impl Store {
         .bind(&now.evidence)
         .bind(&now.terms)
         .bind(json(t))
-        .bind(now.another())
+        .bind((now.here.place == Place::OnAnother).then_some(&now.below))
+        .bind((now.here.place == Place::Unread).then_some(&now.below))
+        .bind(json(&now.results))
         .bind(owner)
         .bind(when)
         .fetch_one(&mut *tx)
@@ -516,28 +585,70 @@ pub struct MergeSubject {
     pub number: i64,
 }
 
+pub enum MergeChoice {
+    Ready(MergeSubject),
+    Reviews {
+        task: String,
+        number: i64,
+        steps: Vec<(String, String)>,
+    },
+}
+
 impl Store {
-    pub async fn merge_subject(&self, space: &str, artifact: &str) -> Result<Option<MergeSubject>> {
+    pub async fn merge_subject(&self, space: &str, artifact: &str) -> Result<Option<MergeChoice>> {
+        let mut tx = self.0.begin().await?;
         let rows = sqlx::query(&format!(
-            "SELECT s.id,s.task,p.project,s.number,r.id AS result,r.summary,n.title
-            {OPEN_RESULT} AND s.artifact=?2 LIMIT 2"
+            "SELECT s.id,s.task,p.project,s.number,r.id AS result,r.summary,n.title,
+                p.id AS phase,p.line,p.name,p.parallel
+             {OPEN_RESULT} AND s.artifact=?2 ORDER BY p.position"
         ))
         .bind(space)
         .bind(artifact)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
-        let [row] = rows.as_slice() else {
+        let Some(row) = rows.first() else {
             return Ok(None);
         };
-        Ok(Some(MergeSubject {
+        let sending: String = row.try_get("id")?;
+        let task = row.try_get("task")?;
+        let number = row.try_get("number")?;
+        if finishing_results(
+            &mut tx,
+            space,
+            row.try_get("line")?,
+            row.try_get("phase")?,
+            row.try_get("result")?,
+        )
+        .await?
+        .is_none()
+        {
+            let mut steps = vec![];
+            for step in &rows {
+                if step.try_get::<&str, _>("id")? != sending
+                    || !step.try_get::<bool, _>("parallel")?
+                {
+                    return Ok(None);
+                }
+                steps.push((step.try_get("phase")?, step.try_get("name")?));
+            }
+            return Ok(Some(MergeChoice::Reviews {
+                task,
+                number,
+                steps,
+            }));
+        }
+        if rows.len() != 1 {
+            return Ok(None);
+        }
+        Ok(Some(MergeChoice::Ready(MergeSubject {
             title: row.try_get("title")?,
-            task: row.try_get("task")?,
+            task,
             project: row.try_get("project")?,
-            number: row.try_get("number")?,
-            sending: row.try_get("id")?,
+            number,
+            sending,
             result: row.try_get("result")?,
             summary: row.try_get("summary")?,
-        }))
+        })))
     }
 }
 
@@ -659,6 +770,92 @@ mod tests {
             method: "squash".into(),
             queue: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_only_uses_the_steps_that_finished_its_change() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, mut db) = reviewed(dir.path()).await?;
+        sqlx::raw_sql(
+            "INSERT INTO lines(space,id,task,number) VALUES ('s','l2','one',2);
+             INSERT INTO phases(space,id,project,task,line,position,name,purpose,proof,read_only,skills,review) VALUES
+                ('s','p2','project','one','l1',2,'repair','','',0,'[]',0),
+                ('s','p3','project','one','l1',3,'later review','','',1,'[]',1),
+                ('s','p4','project','one','l2',4,'other review','','',1,'[]',1);
+             INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+                VALUES ('s','p2',1,'fenced',0,0);
+             INSERT INTO saves(space,phase,number,generation,files,handled,note)
+                VALUES ('s','p2',1,1,'same','','');
+             INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,decision,decided_by,decided_at)
+             VALUES ('s','r2','p2',1,1,'same',1,'','[]','accepted','owner','then'),
+                    ('s','r4','p4',1,1,'same',1,'','[]','accepted','owner','then');
+             UPDATE sendings SET result='r2';"
+        ).execute(&mut db).await?;
+        let kind = OfKind::default();
+        let target = target();
+        let at = ReviewAt {
+            task: "one",
+            artifact: "a",
+            sending: "sending",
+            result: "r2",
+            target: &target,
+            kind: &kind,
+            places: &[],
+        };
+        assert!(store.merge_subject("s", "a").await?.is_none());
+        assert!(store.merge_basis("s", at).await?.is_none());
+        sqlx::query(
+            "INSERT INTO left_out(space,id,task,result,publication,at,by)
+             VALUES ('s','skip','one','r2',1,1,'owner')",
+        )
+        .execute(&mut db)
+        .await?;
+        let basis = store.merge_basis("s", at).await?.unwrap();
+        assert!(basis.can_confirm(), "{basis:?}");
+        assert_eq!(basis.results, ["r1", "r2"]);
+        let tap = Tap {
+            space: "s",
+            owner: "owner",
+            request: "yes",
+        };
+        assert!(matches!(
+            store
+                .confirm_merge(tap, at, &basis.shown_with(&at, "[]"), async {
+                    Some("[]".into())
+                })
+                .await?,
+            Tapped::Done(_)
+        ));
+        sqlx::query("UPDATE results SET superseded=1 WHERE id='r4'")
+            .execute(&mut db)
+            .await?;
+        assert!(store.confirmation_pending("s", "a").await?);
+        sqlx::query("UPDATE results SET superseded=1 WHERE id='r1'")
+            .execute(&mut db)
+            .await?;
+        assert_eq!(
+            store
+                .confirmation("s", "a")
+                .await?
+                .unwrap()
+                .ended
+                .as_deref(),
+            Some("result")
+        );
+        sqlx::query("INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+                review,outside,decision,decided_by,decided_at)
+             VALUES ('s','other','p1',2,2,'before repair',1,'','[]','clear','[]','accepted','owner','then')")
+            .execute(&mut db).await?;
+        assert!(
+            !store.merge_basis("s", at).await?.unwrap().can_confirm(),
+            "the review was before the repair"
+        );
+        sqlx::query("UPDATE lines SET out_by=2 WHERE id='l1'")
+            .execute(&mut db)
+            .await?;
+        assert!(store.merge_subject("s", "a").await?.is_none());
+        assert!(store.merge_basis("s", at).await?.is_none());
+        Ok(())
     }
 
     /// Check the confirmation itself. The separate send gate would hide

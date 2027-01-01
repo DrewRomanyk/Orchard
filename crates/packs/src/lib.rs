@@ -30,6 +30,7 @@ pub use kind::{
     to_json, value_of,
 };
 pub use r#override::{NoFit, parse_override, read_override, rests};
+pub use pack::copy as workflow_copy;
 pub use pack::{
     Accept, Decides, Design, Need, Pack, Skill, Snapshot, Step, Workflow, load_packs, load_places,
 };

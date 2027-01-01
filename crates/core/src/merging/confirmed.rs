@@ -25,11 +25,12 @@ impl Checks {
         fields: &Values,
         mut here: InOrchard,
         below: &str,
-        another: Option<&str>,
+        warning: Option<(Place, &str)>,
     ) -> Merging {
-        // Only the owner who saw this warning can cross a different lower
-        // commit. All the other stops, including the checks after it, remain.
-        if here.place == Place::OnAnother && another == Some(below) {
+        // Only the owner who saw this exact warning can cross it.
+        if matches!(here.place, Place::OnAnother | Place::Unread)
+            && warning == Some((here.place, below))
+        {
             here.place = Place::Free;
         }
         if self == Self::None && kind.is_some() {
@@ -56,8 +57,8 @@ pub struct Reviewed<'a> {
     pub head: &'a str,
     pub base: &'a str,
     pub difference: &'a str,
-    /// The lower change the owner was warned had landed differently.
-    pub another: Option<&'a str>,
+    /// What was known about the lower commit when the owner saw the warning.
+    pub warning: Option<(Place, &'a str)>,
     pub result: &'a str,
     pub design: &'a str,
     /// Covers the published attempt, proof and required workflow reviews.
@@ -143,7 +144,7 @@ impl Reviewed<'_> {
         ) {
             return Some(Changed::Change);
         }
-        if self.another != now.another {
+        if self.warning != now.warning && matches!(now.warning, Some((Place::OnAnother, _))) {
             return Some(Changed::Lower);
         }
         [
@@ -157,6 +158,7 @@ impl Reviewed<'_> {
         ]
         .into_iter()
         .find_map(|(was, is, why)| (was != is).then_some(why))
+        .or_else(|| (self.warning != now.warning).then_some(Changed::Terms))
     }
 
     /// Only the owner can create a pending confirmation. A missing reading,
@@ -222,7 +224,7 @@ mod tests {
         head: "work",
         base: "main",
         difference: "files",
-        another: None,
+        warning: None,
         result: "result",
         design: "design",
         evidence: "checks and reviews",
@@ -265,11 +267,28 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_answer_is_not_a_known_mismatch() {
+        let unread = Reviewed {
+            warning: Some((Place::Unread, "Data")),
+            ..YES
+        };
+        let different = Reviewed {
+            warning: Some((Place::OnAnother, "Data")),
+            ..YES
+        };
+        assert_eq!(YES.changed(unread), Some(Changed::Terms));
+        assert_eq!(unread.changed(different), Some(Changed::Lower));
+        assert_eq!(different.changed(unread), Some(Changed::Terms));
+        assert_eq!(unread.changed(YES), Some(Changed::Terms));
+        assert_eq!(unread.changed(unread), None);
+    }
+
+    #[test]
     fn only_the_reviewed_change_can_go_on() {
         for (reviewed, why) in [
             (
                 Reviewed {
-                    another: Some("Data"),
+                    warning: Some((Place::OnAnother, "Data")),
                     ..YES
                 },
                 Changed::Lower,

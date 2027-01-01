@@ -20,6 +20,7 @@ import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
 import { acceptedByChecks, AcceptedSteps } from "./ChecksAccept.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
+import { WaitingReviewers } from "./ChangeReview.tsx";
 import { OtherChanges } from "./ChangeLines.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
@@ -180,6 +181,7 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 empty:hidden">
       <Place id={`phase ${phase.id}`} />
+      <WaitingReviewers phase={phase} view={view} />
       {first && <Questions key={`${first.generation}`} request={first} phase={phase} view={view} correcting={correcting} correct={(id, yes) => correct((was) => corrects(was, id, yes))} />}
       {!dropped && <PhaseWaits phase={phase} kept={task.kept} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}

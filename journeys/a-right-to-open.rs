@@ -749,6 +749,7 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 stood: Stood::Open,
                 merged_as: None,
                 by_us: true,
+                created: false,
             };
             let there = There {
                 branch: Some(true),
@@ -1946,6 +1947,30 @@ impl Office {
         Ok(all.pop().expect("it is linked").link)
     }
 
+    async fn grant_change(&self, task: &str, id: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let link = store
+            .artifact("home", id)
+            .await?
+            .unwrap()
+            .artifact
+            .links
+            .into_iter()
+            .find(|l| l.task == task)
+            .unwrap();
+        let access = store.link_access("home", id, task, &kind()).await?.unwrap();
+        assert_eq!(access.change, Some(false));
+        let change = orchard_store::AccessChange {
+            link: link.id,
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow: true,
+        };
+        done(store.set_access(tap(), &change, &kind(), 8).await?);
+        Ok(())
+    }
+
     /// The owner adds it by hand, whatever it is for them. `link` is empty if it has none.
     async fn adds(&self, task: &str, kind: &str, theirs: &str, link: &str) -> Result<String> {
         let mut new = outside::letter(theirs, task);
@@ -2404,6 +2429,7 @@ impl Office {
             stood,
             merged_as: None,
             by_us: true,
+            created: true,
         };
         let there = There {
             branch: Some(true),
@@ -3415,6 +3441,7 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
             office.reads(&id, &at, "sent-7", Some(draft)).await?;
         }
         done(office.says_yes(&id, "sent-7").await?);
+        office.grant_change(&task, &id).await?;
         by_hand.push(id);
     }
     assert_eq!(office.acts().await?, [&*task; 5]);
@@ -3436,6 +3463,12 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     sqlx::query("UPDATE sendings SET artifact=NULL WHERE number=8")
         .execute(&desk.raw)
         .await?;
+    // The address identifies the draft, but no longer proves this task created it.
+    assert_eq!(
+        office.begins(&task, &ids[1]).await?,
+        Allowed::No(NotNow::NeedsAccess)
+    );
+    office.grant_change(&task, &ids[1]).await?;
     let begun = office.begins(&task, &ids[1]).await?;
     assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
     Ok(())
@@ -3641,6 +3674,7 @@ async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
         stood: Stood::Open,
         merged_as: None,
         by_us: true,
+        created: false,
     };
     let there = There {
         branch: Some(true),
@@ -4092,7 +4126,14 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
             Ok(all
-                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .map(|(rule, _, permission)| {
+                    assert_eq!(
+                        permission,
+                        orchard_store::RuleAccess::Allowed,
+                        "the task has its create receipt"
+                    );
+                    (rule.action, rule.choice.who)
+                })
                 .collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
@@ -5559,6 +5600,44 @@ async fn a_pending_send_stops_a_design_at_the_branch_and_the_request_until_the_o
             .fetch_one(&desk.raw)
             .await?;
     assert!(!pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_stays_while_a_tasks_grant_changes() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let no = Allowed::No(NotNow::NeedsAccess);
+    assert_eq!(office.begins(&other, &id).await?, no);
+    for allow in [true, false, true] {
+        let link = office.link_of(&other).await?;
+        let access = store
+            .link_access("home", &id, &other, &kind())
+            .await?
+            .unwrap();
+        assert_eq!(access.change, Some(!allow));
+        let change = orchard_store::AccessChange {
+            link: link.id,
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow,
+        };
+        done(store.set_access(tap(), &change, &kind(), 8).await?);
+        let there = store.artifact("home", &id).await?.unwrap().artifact;
+        assert!(there.draft.yes);
+        if !allow {
+            assert_eq!(office.begins(&other, &id).await?, no);
+        }
+    }
+    assert!(matches!(
+        office.begins(&other, &id).await?,
+        Allowed::Now { .. }
+    ));
     Ok(())
 }
 

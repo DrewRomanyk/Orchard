@@ -1,5 +1,8 @@
 [
   {
+    "acceptedSteps": [
+      "Build"
+    ],
     "anew": true,
     "id": "t-1-2",
     "merged": true,

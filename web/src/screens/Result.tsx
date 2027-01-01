@@ -15,8 +15,8 @@ import { both, same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
 import { acceptedByChecks, ChangedTests } from "./ChecksAccept.tsx";
-import { isLast, isSent } from "../ui/way.ts";
-import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
+import { afterAccepting } from "../ui/way.ts";
+import { accountName, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
 import { Effects } from "./Wish.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
@@ -58,6 +58,7 @@ export function Result({ result, phase, view, bar = true }: {
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
   const found = result.findings ?? [];
+  const grouped = task.changeReviews?.some((one) => one.phaseId === phase.id && one.reviewerIds && one.resultId === result.id);
   const reviewed = reviewBy(task, phase.id);
   const review = reviewed?.resultId === result.id ? reviewed : undefined;
   const why = task.stage === "dropped" ? "You had not decided about this before the task was dropped."
@@ -89,8 +90,8 @@ export function Result({ result, phase, view, bar = true }: {
         // How the phase goes on has to be on the screen then.
         : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
-      {!review && found.length > 0 && <Findings found={found} phase={madeCommit(task, phase, result.commit)} commit={result.commit} older={!waits && isOlder(task, phase)} />}
-      {!review && result.gaps.length > 0 && (
+      {!review && !grouped && found.length > 0 && <Findings found={found} phase={madeCommit(task, phase, result.commit)} commit={result.commit} older={!waits && isOlder(task, phase)} />}
+      {!review && !grouped && result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           <p className="font-semibold">{result.review ? titleOfGaps(result.review.word, found) : "What the worker did not show"}</p>
           <ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul>
@@ -275,8 +276,8 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [tested, setTested, forgetTested] = useTested(phase, result);
   const own = tested.text.trim();
   // Only after the last one is there something to send.
-  const after = task.afterAcceptance;
-  const final = isLast(task, phase) && isSent(task) && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
+  const after = afterAccepting(task, result.id);
+  const final = after !== undefined;
   const last = final && !after?.hasWork && project?.upstream !== undefined;
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
@@ -306,7 +307,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     accepted: "which steps Orchard accepted", checksLeft: "why Orchard did not accept this by itself",
-    design: designChanged, after: (was, now) => was?.hasWork === now?.hasWork && same(effects(was), effects(now)) ? undefined : "what accepting does",
+    design: designChanged, after: (was, now) => was?.endsWith === now?.endsWith && was?.hasWork === now?.hasWork && same(effects(was), effects(now)) ? undefined : "what accepting does",
     checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, requestChecks: requestChecksChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     takesOut: "which flag it takes out of the code",
@@ -320,7 +321,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks,
-      ...(body.decision !== "send_back" && { effects: effects(was.after) }), ...body,
+      ...(body.decision !== "send_back" && { effects: effects(was.after), finishes: !!was.after }), ...body,
     }, { ...(body.decision === "send_back" && { onSend: goes(body.note!) }), say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
   };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {

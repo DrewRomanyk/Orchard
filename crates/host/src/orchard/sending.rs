@@ -328,17 +328,20 @@ impl<'a> Finished<'a> {
             };
             done.push((&*summary.name, phase, result));
         }
-        let ends = done.first().copied().zip(done.last().copied());
-        let Some(((_, first, _), (_, own, last))) = ends else {
+        let Some((_, first, _)) = done.first().copied() else {
             return Err(blocked("This task has no phases."));
         };
         let expected = match of {
             Of::Accepted(_) => view.line.result.as_deref(),
             Of::Accepting(result) | Of::Draft(result) => Some(result),
         };
-        if view.line.is_out || expected != Some(last.id.as_str()) {
+        let Some((_, own, last)) = done
+            .iter()
+            .copied()
+            .find(|(_, _, r)| !view.line.is_out && expected == Some(r.id.as_str()))
+        else {
             return Err(outdated("What would be sent has changed."));
-        }
+        };
         if plan.stage == Stage::Done || view.line.is_merged || plan.merged.contains(&last.id) {
             return Err(blocked(match view.of > 1 {
                 true => "This change is merged already.",
@@ -582,6 +585,7 @@ pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
         },
         merged_as: one.merged_as.map(|commit| commit.as_str().into()),
         by_us: one.by_us,
+        created: one.created,
     }
 }
 

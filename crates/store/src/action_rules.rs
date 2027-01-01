@@ -8,7 +8,7 @@ use orchard_core::{
         Asker, Choice, Condition, DraftKept, Drafted, Field, Grounds, Limit, No, Of, Reading,
         Standing, Test, Value, Values, Who,
     },
-    effective::Again,
+    effective::{Again, Effect},
     merging::{Merging, Place as MergePlace},
     needs_person::{Action, Does, strictest},
     request::Unmet,
@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store, Worker,
+    RuleAccess, Store, Worker,
+    artifact_access::decide,
     artifact_actions::{ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
     came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
@@ -45,6 +46,8 @@ pub enum RulePlace<'a> {
 /// Where an action would count, also before a pull request has a task or an artifact.
 #[derive(Clone, Copy, Debug)]
 pub enum RulesFor<'a> {
+    /// A new link to something that already exists, even if no other task has it yet.
+    Link(&'a str, Option<&'a str>),
     Project(&'a str),
     Task(&'a str, Option<&'a str>),
 }
@@ -104,6 +107,7 @@ pub struct RuleHere {
     pub asks_anew: bool,
     /// The owner keeps this for a person, so the rule rests.
     pub needs: Option<NeedsPerson>,
+    pub access: RuleAccess,
     /// The owner only needs to be asked if the input orders a merge.
     pub asks_to_merge: bool,
 }
@@ -135,7 +139,8 @@ impl RuleHere {
 
     /// A preview does not change the standing that permits the act.
     pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
-        if self.rule.action != "merge"
+        if self.access != RuleAccess::Allowed
+            || self.rule.action != "merge"
             || self.needs.is_some()
             || self.came_back.is_some()
             || self.asked_owner && !self.asks_anew
@@ -284,6 +289,7 @@ pub enum NotNow {
     /// It asked the owner about this version already, or an agent did, and they have not said yes. That
     /// stays so when it needs no person any more.
     AskedOwner,
+    NeedsAccess,
     /// The kind does not take this input.
     Input(String),
     Rule(No),
@@ -294,7 +300,7 @@ impl NotNow {
     fn passes(&self) -> bool {
         match self {
             Self::Unknown | Self::Held(_) | Self::Input(_) | Self::HasSchedule => true,
-            Self::CameBack(_) | Self::NeedsPerson(_) | Self::AskedOwner => true,
+            Self::CameBack(_) | Self::NeedsPerson(_) | Self::AskedOwner | Self::NeedsAccess => true,
             // The reading that a rule is compared with next says whether a condition passes.
             Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
             _ => false,
@@ -513,7 +519,7 @@ pub(crate) async fn rules_for(
     let (name, of_kind) = kind;
     let (project, task, artifact) = match at {
         RulesFor::Project(project) => (project.to_owned(), "", None),
-        RulesFor::Task(task, artifact) => {
+        RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => {
             let Some(project) = project_of(tx, space, task).await? else {
                 return Ok(vec![]);
             };
@@ -783,94 +789,102 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let mut all = Vec::new();
-        let which = tasks
-            .iter()
-            .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
-        let which: Vec<_> = which.collect();
-        for ((task, project), action) in which {
-            let place = Place {
-                space,
-                project,
-                task,
-                artifact,
-                action,
-            };
-            let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
-                continue;
-            };
-            if is_over(tx, space, (task, artifact), rule.choice.who).await? {
-                continue;
-            }
-            let says = rule.choice.says_already();
-            let of = (&rule, &says);
-            let standing = standing(tx, place, of, &there, kind, now).await?;
-            let next_try = match standing.last.and_then(|last| last.next_in) {
-                Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
-                _ => None,
-            };
-            let came_back = match rule.choice.who {
-                Who::ByItself => {
-                    let what = (ByItself::Act(artifact, action), rule.number);
-                    still_asks(tx, space, task, what).await?
+        for (task, project) in &tasks {
+            let access = crate::artifact_access::read(tx, space, artifact, task, kind).await?;
+            for action in kind.acts.keys() {
+                let place = Place {
+                    space,
+                    project,
+                    task,
+                    artifact,
+                    action,
+                };
+                let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
+                    continue;
+                };
+                if is_over(tx, space, (task, artifact), rule.choice.who).await? {
+                    continue;
                 }
-                _ => came_back(tx, space, task).await?,
-            };
-            let here = (space, artifact, action.as_str());
-            let of = (&**task, &*rule.says);
-            let asked = asked_owner(tx, here, &there.reading.version, of).await?;
-            let questions = rule_questions(
-                tx,
-                space,
-                About::Artifact { artifact, task },
-                (&there.kind, kind),
-                &rule,
-            )
-            .await?;
-            let outcome = kind.later(action);
-            let part = outcome.and_then(|one| one.later.part.as_deref());
-            let fields = &there.reading.fields;
-            let answer = |at| {
-                rule.choice
-                    .allows(Asker::Orchard, &Values::new(), fields, at, part)
-            };
-            let may = answer(standing);
-            let merges = crate::holds::merges((&there.kind, kind), action, &says);
-            let needs_answer = !asked.is_empty()
-                || merges && took_it_back(tx, here, &there.reading.version).await?;
-            // A rest or an unanswered push can end without another tap. The
-            // warning at release must cover what the rule can do then.
-            let after_hold = if merges
-                && standing.interrupted != Some(true)
-                && questions.always.is_none()
-                && came_back.is_none()
-                && !needs_answer
-                && matches!(
-                    answer(Standing {
-                        merging: Merging::Free,
-                        paused: false,
-                        ..standing
-                    }),
-                    Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
-                ) {
-                crate::holds::after_hold(tx, space, artifact, &there.reading.version).await?
-            } else {
-                None
-            };
-            all.push(RuleHere {
-                may,
-                merges_by_itself: after_hold == Some(MergePlace::Free),
-                merges_after_lower: after_hold == Some(MergePlace::OnOpen),
-                asked_owner: needs_answer,
-                asks_anew: needs_answer && !is_settled(&asked),
-                came_back,
-                needs: questions.always,
-                asks_to_merge: questions.asks_to_merge,
-                next_try,
-                rule,
-                task: task.clone(),
-                standing,
-                fields: there.reading.fields.clone(),
-            });
+                let says = rule.choice.says_already();
+                let of = (&rule, &says);
+                let standing = standing(tx, place, of, &there, kind, now).await?;
+                let next_try = match standing.last.and_then(|last| last.next_in) {
+                    Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
+                    _ => None,
+                };
+                let came_back = match rule.choice.who {
+                    Who::ByItself => {
+                        let what = (ByItself::Act(artifact, action), rule.number);
+                        still_asks(tx, space, task, what).await?
+                    }
+                    _ => came_back(tx, space, task).await?,
+                };
+                let here = (space, artifact, action.as_str());
+                let of = (&**task, &*rule.says);
+                let asked = asked_owner(tx, here, &there.reading.version, of).await?;
+                let questions = rule_questions(
+                    tx,
+                    space,
+                    About::Artifact { artifact, task },
+                    (&there.kind, kind),
+                    (&rule.action, &rule.choice),
+                )
+                .await?;
+                let outcome = kind.later(action);
+                let part = outcome.and_then(|one| one.later.part.as_deref());
+                let fields = &there.reading.fields;
+                let answer = |at| {
+                    rule.choice
+                        .allows(Asker::Orchard, &Values::new(), fields, at, part)
+                };
+                let merges = crate::holds::merges((&there.kind, kind), action, &says);
+                let needs_answer = !asked.is_empty()
+                    || merges && took_it_back(tx, here, &there.reading.version).await?;
+                // A rest or an unanswered push can end without another tap. The
+                // warning at release must cover what the rule can do then.
+                let access = decide(
+                    (&there.kind, kind),
+                    action,
+                    &rule.choice,
+                    access.as_ref(),
+                    None,
+                );
+                let may = answer(for_question(standing, access));
+                let after_hold = if merges
+                    && access == RuleAccess::Allowed
+                    && standing.interrupted != Some(true)
+                    && questions.always.is_none()
+                    && came_back.is_none()
+                    && !needs_answer
+                    && matches!(
+                        answer(Standing {
+                            merging: Merging::Free,
+                            paused: false,
+                            ..standing
+                        }),
+                        Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
+                    ) {
+                    crate::holds::after_hold(tx, space, artifact, &there.reading.version).await?
+                } else {
+                    None
+                };
+                all.push(RuleHere {
+                    access,
+                    may,
+                    merges_by_itself: after_hold == Some(MergePlace::Free),
+                    merges_after_lower: after_hold == Some(MergePlace::OnOpen),
+                    asked_owner: needs_answer,
+                    asks_anew: needs_answer && !is_settled(&asked),
+                    came_back,
+                    needs: questions.always,
+                    asks_to_merge: questions.asks_to_merge,
+                    next_try,
+                    rule,
+                    task: task.clone(),
+                    standing,
+                    fields: there.reading.fields.clone(),
+                });
+            }
         }
         Ok(all)
     }
@@ -883,20 +897,32 @@ impl Store {
         at: RulesFor<'_>,
         kind: (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<(RuleView, RuleQuestions)>> {
+    ) -> Result<Vec<(RuleView, RuleQuestions, RuleAccess)>> {
         let mut tx = self.0.begin().await?;
         let rules = rules_for(&mut tx, space, at, kind, whose).await?;
+        let access = match at {
+            RulesFor::Link(task, id) => {
+                crate::artifact_access::read(&mut tx, space, id.unwrap_or_default(), task, kind.1)
+                    .await?
+            }
+            RulesFor::Task(task, Some(id)) => {
+                crate::artifact_access::read(&mut tx, space, id, task, kind.1).await?
+            }
+            RulesFor::Project(_) | RulesFor::Task(_, None) => None,
+        };
         let mut all = Vec::new();
         for rule in rules {
             let about = match at {
                 RulesFor::Project(project) => About::Project(project),
-                RulesFor::Task(task, artifact) => About::Terms {
+                RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => About::Terms {
                     artifact: artifact.unwrap_or_default(),
                     task,
                 },
             };
-            let needs = rule_questions(&mut tx, space, about, kind, &rule).await?;
-            all.push((rule, needs));
+            let needs =
+                rule_questions(&mut tx, space, about, kind, (&rule.action, &rule.choice)).await?;
+            let access = decide(kind, &rule.action, &rule.choice, access.as_ref(), None);
+            all.push((rule, needs, access));
         }
         Ok(all)
     }
@@ -1036,15 +1062,16 @@ impl Store {
         }))
     }
 
-    pub async fn account_changed(
+    pub async fn rule_did_not_start(
         &self,
         space: &str,
         plan: &PreparedAction,
         now: i64,
         why: &str,
+        refused: bool,
     ) -> Result<()> {
         let mut tx = self.write().await?;
-        plan.stopped(&mut tx, space, now, why).await?;
+        plan.stopped(&mut tx, space, now, why, refused).await?;
         tx.commit().await
     }
 
@@ -1144,7 +1171,7 @@ impl Store {
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
             };
-            plan.stopped(tx, space, now, reason).await?;
+            plan.stopped(tx, space, now, reason, false).await?;
             Ok(Err(reason))
         })
         .await
@@ -1170,7 +1197,7 @@ impl Store {
             }
             id.to_owned()
         } else {
-            let Some(id) = plan.record_stop(&mut tx, space, now, why).await? else {
+            let Some(id) = plan.record_stop(&mut tx, space, now, why, false).await? else {
                 return Ok(());
             };
             id
@@ -1501,6 +1528,7 @@ impl PreparedAction {
         space: &str,
         now: i64,
         reason: &str,
+        refused: bool,
     ) -> Result<()> {
         if let Some((id, _, _)) = &self.draft {
             sqlx::query(
@@ -1512,7 +1540,7 @@ impl PreparedAction {
             .execute(tx)
             .await?;
         } else {
-            self.record_stop(tx, space, now, reason).await?;
+            self.record_stop(tx, space, now, reason, refused).await?;
         }
         Ok(())
     }
@@ -1523,13 +1551,17 @@ impl PreparedAction {
         space: &str,
         now: i64,
         reason: &str,
+        refused: bool,
     ) -> Result<Option<String>> {
         let id = new_id(tx, "x").await?;
-        let saved = sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says)
-                SELECT ?,?,?,?,?,?,?,?,'outdated','rule',?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
+        let saved = sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says,operation,decided_by,rule,decided_at)
+                SELECT ?,?,?,?,?,?,?,?,?,'rule',?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
                 AND EXISTS(SELECT 1 FROM artifacts WHERE space=? AND id=?)")
                 .bind(space).bind(&id).bind(&self.artifact).bind(&self.action).bind(values_json(&self.input)).bind(&self.version)
-                .bind(&self.kind.digest).bind(json(&self.words)).bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(&self.kind.digest).bind(json(&self.words)).bind(if refused {"refused"} else {"outdated"})
+                .bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(refused.then_some(&self.operation)).bind(refused.then_some(&self.rule.by))
+                .bind(refused.then_some(&self.rule.says)).bind(refused.then_some(now))
                 .bind(space).bind(&self.task).bind(space).bind(&self.artifact).execute(tx).await?;
         Ok((saved.rows_affected() == 1).then_some(id))
     }
@@ -1548,7 +1580,7 @@ async fn stamp(
         .bind(space).bind(what.artifact).bind(what.task).bind(project).fetch_one(tx).await
 }
 
-async fn kind_allowed(
+pub(crate) async fn kind_allowed(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -1764,6 +1796,23 @@ struct Place<'a> {
     action: &'a str,
 }
 
+// Proof for an automatic merge is not needed to ask the owner about a
+// possible bot command. Holds, other blockers and the send itself still count.
+fn for_question(mut standing: Standing, access: RuleAccess) -> Standing {
+    if matches!(
+        access,
+        RuleAccess::PossibleMerge {
+            before_approval: false
+        }
+    ) && matches!(
+        standing.merging,
+        Merging::Unchecked | Merging::Unreviewed | Merging::Opposed
+    ) {
+        standing.merging = Merging::Free;
+    }
+    standing
+}
+
 async fn allowed(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1886,7 +1935,18 @@ async fn allowed(
     let outcome = wanted.kind.later(place.action);
     let part = outcome.and_then(|one| one.later.part.as_deref());
     let fields = &there.reading.fields;
-    let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
+    let of_kind = (&*there.kind, wanted.kind);
+    let access =
+        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?;
+    let check = if wanted.what.draft.is_none() && standing.merging != Merging::Free {
+        for_question(
+            standing,
+            decide(of_kind, place.action, &rule.choice, access.as_ref(), None),
+        )
+    } else {
+        standing
+    };
+    let input = match rule.choice.allows(asker, &wants, fields, check, part) {
         Ok(input) => input,
         Err(no) => return Ok(Err(NotNow::Rule(no).into())),
     };
@@ -1916,7 +1976,6 @@ async fn allowed(
     }
     // A task that came back can be the first to ask about an action shared with other
     // tasks. Keep both reasons so that a task that never went away cannot send it either.
-    let of_kind = (&*there.kind, wanted.kind);
     let needs = needs(tx, here, (place.task, &input), of_kind).await?;
     let kept = asked.iter().any(|one| one.kept)
         || (wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await?);
@@ -1975,6 +2034,42 @@ async fn allowed(
             why: NotNow::AskedOwner,
         }));
     }
+    let decision = decide(
+        of_kind,
+        place.action,
+        &rule.choice,
+        access.as_ref(),
+        Some(&input),
+    );
+    if let Some(reason) = decision.asks_once() {
+        if wanted.what.draft.is_some() {
+            return Ok(not_theirs);
+        }
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                only_link: false,
+                rule: rule.says,
+                kept: true,
+                why: reason.into(),
+                version: there.reading.version,
+                input,
+            }),
+            why: if matches!(decision, RuleAccess::Ended(_)) {
+                NotNow::NeedsAccess
+            } else {
+                NotNow::AskedOwner
+            },
+        }));
+    }
+    if decision == RuleAccess::Owner && wanted.what.draft.is_some() {
+        return Ok(not_theirs);
+    }
+    if decision != RuleAccess::Allowed {
+        return Ok(Err(NotNow::NeedsAccess.into()));
+    }
+    if standing.merging != Merging::Free {
+        return Ok(Err(NotNow::Rule(No::Merging(standing.merging)).into()));
+    }
     Ok(Ok((rule, there, input)))
 }
 
@@ -2032,25 +2127,29 @@ fn effects(
         share: kind.share.as_ref(),
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
-    match choice {
+    let mut all = match choice {
         Some(choice) => does.for_choice(choice),
         None => does.all(),
+    };
+    if act.is_some_and(|one| one.effect == Effect::Merge) && !all.contains(&Action::Merge) {
+        all.push(Action::Merge);
     }
+    all
 }
 
 /// What the page can promise about every use of a rule. The terms of a draft
 /// also cover the actions that depend on the words an agent supplies later.
-async fn rule_questions(
+pub(crate) async fn rule_questions(
     tx: &mut SqliteConnection,
     space: &str,
     about: About<'_>,
     kind: (&str, &OfKind),
-    rule: &RuleView,
+    (action, choice): (&str, &Choice),
 ) -> Result<RuleQuestions> {
-    let fixed = what_it_is(kind, &rule.action, &rule.choice.says_already());
+    let fixed = what_it_is(kind, action, &choice.says_already());
     let always = needs_at(tx, space, about, fixed).await?;
     let asks_to_merge = always.is_none()
-        && rule.choice.leaves_open()
+        && choice.leaves_open()
         && held(tx, space, Action::Merge, about).await?.is_some();
     Ok(RuleQuestions {
         always,
@@ -2335,16 +2434,11 @@ async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &st
 }
 
 async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
-    // Every change of it.
-    sqlx::query_scalar(
-        "SELECT count(*)>0 AND count(*)=count(r.result) FROM lines l
-        LEFT JOIN task_results r ON r.space=l.space AND r.task=l.task AND r.line=l.id
-        WHERE l.space=? AND l.task=? AND l.out_by IS NULL",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_one(tx)
-    .await
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accepted_tasks WHERE space=? AND task=?)")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {

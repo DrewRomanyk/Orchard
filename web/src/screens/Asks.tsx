@@ -39,6 +39,7 @@ export interface Takes {
   by?: string;
   /** Its tool's list says which one that is. */
   listed?: true;
+  needsFullName?: true;
 }
 
 export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Account[] | undefined): (Takes | undefined)[] {
@@ -55,11 +56,14 @@ export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Acco
     const path = from[i];
     const list = path && lists[all.indexOf(path)]?.value?.models;
     const one = by === undefined ? defaultOf(list) : listed(by, list);
-    const model = one ? exactName(one, list!) : by;
+    const model = one?.standsFor ?? (one ? exactName(one, list!) : by);
     const asks = { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) };
-    return { accountId: agent.accountId, ...(!same(asks, {}) && { asks }), ...(by !== undefined && { by }), ...(one && { listed: true }) };
+    const needsFullName = Boolean(path && by && !list?.length && accounts?.find((a) => a.id === agent.accountId)?.kind !== "antigravity") || (one?.standsFor !== undefined && one.standsFor !== model);
+    return { accountId: agent.accountId, ...(needsFullName && { needsFullName: true as const }), ...(!same(asks, {}) && { asks }), ...(by !== undefined && { by }), ...(one && { listed: true }) };
   });
 }
+
+export const WAIT_FOR_NAME = "Wait for the full name of the model or choose another one.";
 
 export const useTakes = (agent: Agent | null | undefined, accounts: Account[] | undefined): Takes | undefined => useAllTakes([agent], accounts)[0];
 
@@ -74,7 +78,8 @@ export function takesChanged(was: Takes | undefined, now: Takes | undefined): st
 export const sentAsks = (of: { asks?: Asks | undefined } | undefined): { asks?: Asks } => (of?.asks && !same(of.asks, {}) ? { asks: of.asks } : {});
 
 /** What a run is or was asked for, inside a sentence. `name` is the account's. */
-export function InWords({ asks: { model, effort }, name }: { asks: Asks; name: string }) {
+export function InWords({ asks: { model, effort }, name, short = false }: { asks: Asks; name: string; short?: boolean }) {
+  if (short && effort === undefined) return model === undefined ? <>Chooses the model</> : <code><Inert text={model} /></code>;
   if (model === undefined) return <><Inert text={name} /> chooses the model{effort === undefined ? " and the effort" : <>, with <Inert text={effort} /> effort</>}</>;
   return <><code><Inert text={model} /></code>{effort === undefined ? <>, and <Inert text={name} /> chooses the effort</> : <> with <Inert text={effort} /> effort</>}</>;
 }

@@ -72,8 +72,20 @@
     "priority": "urgent",
     "starts": {
       "accountId": "claude",
+      "agents": [
+        {
+          "accountId": "codex",
+          "phaseId": "Implement"
+        }
+      ],
       "phases": [
         "Implement"
+      ],
+      "suggestedModels": [
+        {
+          "model": "small",
+          "step": "Review"
+        }
       ]
     },
     "taskId": "t-1",
@@ -125,7 +137,9 @@
             "review"
           ]
         }
-      ]
+      ],
+      "stale": "Ask the Lead for a new list.",
+      "version": "All projects · Version 1"
     }
   }
 ]

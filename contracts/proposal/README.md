@@ -9,6 +9,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | Field | Meaning |
 |---|---|
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
+| `fingerprint` | When `read_plan` gives one with the workflow, send it unchanged. If the copy changed, read the plan again and send a new list. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `design.draft` | In place of `design.text`: the number of a [draft of a connected tool](../reader/README.md) that the owner gave the Lead. The design is then exactly that text, which the Host fills in. |
@@ -32,6 +33,8 @@ The Host refuses the whole list, and says which line and why, if
 - it leaves a `brief` as a draft although nothing is in its way, because the owner would then be asked a second time for the same thing.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
+
+`starts.agents` can suggest exceptions to the task agent for up to 12 steps. Leave out the workflow’s own model on the task account. Each names a `step` in `starts.phases`, an `account` and a `model`. Suggest once per conversation. A suggestion gives no permission. In the tap on a list the owner names the step by its workflow name in `phaseId`, since the step gets an ID only as the task is created.
 
 **Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
 

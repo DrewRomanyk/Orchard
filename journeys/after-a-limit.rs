@@ -749,6 +749,21 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     );
     orchard.until(&held, "Implement", |phase| phase["run"]["generation"] == 2);
 
+    std::fs::write(place.path("tools/models"), "try later").unwrap();
+    ask();
+    let waiting = limited_soon(&orchard, &project, "The list is unavailable");
+    orchard.until(&waiting, "Implement", |phase| {
+        phase["afterLimit"]["stuck"]
+            .as_str()
+            .is_some_and(|s| s.contains("cannot read the models of Codex"))
+    });
+    assert_eq!(after(&orchard, &waiting)["next"], "goes_on");
+    offers("six");
+    ask();
+    orchard.until(&waiting, "Implement", |phase| {
+        phase["run"]["generation"] == 2
+    });
+
     offers("five");
     ask();
     let task = limited_soon(&orchard, &project, "Bells");
@@ -1002,7 +1017,7 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let number = needs_person(&orchard, &project);
     let then = orchard.get(&format!("/api/needs-person/{number}/goes-on"));
     let words = text(&then[0]["says"]);
-    assert!(words.contains("starts once enough of its"), "{then}");
+    assert_eq!(words, first["detail"], "{then}");
     let all = json!([{ "id": then[0]["id"], "about": then[0]["about"] }]);
     let end = json!({ "number": number, "shown": all, "lets": all });
     orchard.tap(&format!("/api/projects/{project}/needs-person/end"), &end);
@@ -1523,13 +1538,16 @@ fn what_waits_for_the_rest_asks_the_tool_no_more() {
     body["pause"] = json!(1);
     orchard.tap(&path, &body);
     let first = orchard.get(&pause)["starts"][0].clone();
-    let says = "Orchard first asks Codex how much of its limit is left";
-    assert!(text(&first["detail"]).starts_with(says), "{first}");
+    let predicted = text(&first["detail"]);
+    assert!(
+        predicted.starts_with("Codex has 5% of its limit"),
+        "{first}"
+    );
     let starts = json!([{ "phaseId": first["phaseId"], "approval": 1 }]);
     let on = format!("/api/projects/{project}/go-on");
     orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
     let why = stuck(&orchard, &task);
-    assert!(why.starts_with("Codex has 5% of its limit"), "{why}");
+    assert_eq!(why, predicted);
 
     let before = codex.calls();
     assert!(

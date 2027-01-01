@@ -196,6 +196,7 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
     done(desk.complete(&over).await?);
     let phase = NewPhase {
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         name: "Implement",
@@ -1056,6 +1057,8 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("agreed_before", "only reads a setting receipt"),
+    ("saved_workflow", "only reads a workflow receipt"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("let_rules_act", "refused, see the next test"),
@@ -1079,6 +1082,7 @@ const STILL: &[(&str, &str)] = &[
     ("change_project", "about a project"),
     ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
+    ("save_workflow", "a copy for future tasks only"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
@@ -1111,6 +1115,7 @@ const STILL: &[(&str, &str)] = &[
     ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
+    ("observed_person", "about the sign-in on an account"),
     ("acted_before", "only reads"),
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
@@ -1257,7 +1262,7 @@ const STILL: &[(&str, &str)] = &[
     ("end_rules", "only takes a right away"),
     ("send_prepared", "refused, see ask-and-hear.rs"),
     ("send_tapped", "the owner's own tap about a thing outside"),
-    ("account_changed", "only says why nothing went out"),
+    ("rule_did_not_start", "only says why nothing went out"),
     (
         "merge_interrupted",
         "records why a merge never left and limits further starts",
@@ -1579,6 +1584,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         words: "Softer".into(),
     }];
     let sends = Sends {
+        others: &[],
+        round: None,
         findings: Some(("r99", &chosen)),
         goes_on: Some(on),
     };
@@ -1623,9 +1630,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
     let said = store
-        .approve_after(tap(), &undecided, approve, "[]", |_| {
-            std::future::ready(true)
-        })
+        .approve_after(
+            tap(),
+            &undecided,
+            approve,
+            &Default::default(),
+            "[]",
+            |_| std::future::ready(true),
+        )
         .await?;
     check("approve_after", said == Tapped::Refused(NO)).await?;
     let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
@@ -1663,6 +1675,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("leave_out_after", said == Tapped::Refused(NO)).await?;
     let said = store.bring_back(tap(), &undecided, "l1").await?;
     check("bring_back", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .bring_back_with_links(tap(), &undecided, "l1", &Default::default())
+        .await?;
+    check("bring_back_with_links", said == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
@@ -1718,7 +1734,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("replace", said == Replaced::Refused(NO)).await?;
     assert_eq!(store.to_continue("home").await?, []);
     assert_eq!(store.to_look("home", 0).await?, []);
-    let said = store.continue_awaited(&run, order).await?;
+    let said = store.continue_awaited(&run, order, None).await?;
     check("continue_awaited", said.unwrap_err() == NO).await?;
     let about = About {
         role: "Another",
@@ -1792,6 +1808,30 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("prepare_action", said.is_none()).await?;
     let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
+    let access = orchard_store::AccessChange {
+        link: letter.link.clone(),
+        number: 1,
+        shown: String::new(),
+        action: "comment".into(),
+        allow: true,
+    };
+    let said = store
+        .set_access(tap(), &access, &orchard_store::OfKind::default(), 4)
+        .await?;
+    check("set_access", said == Tapped::Refused(NO)).await?;
+    let earlier = orchard_store::AccessAnswer {
+        link: letter.link.clone(),
+        shown: String::new(),
+        allow: true,
+    };
+    let said = store
+        .allow_earlier(tap(), &[earlier], &Default::default(), 4)
+        .await?;
+    check(
+        "allow_earlier",
+        said == Tapped::Done(vec![letter.link.clone()]),
+    )
+    .await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;
     let said = store.handle_news(tap(), &letter.link, &held, true);

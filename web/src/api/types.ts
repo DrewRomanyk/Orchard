@@ -77,6 +77,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/tasks/:id/approval-plan    ApprovalPlan Steps that can start when the design is approved, with switched-off step IDs in off.
  * GET    /api/tasks/:id/waits              CouldWait   What one more wait would be about now, and the tasks it cannot wait for, with the reason
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
@@ -154,6 +155,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
+ * GET    /api/step-plan?phaseId=x&source=owner&accountId=x StepPlan    Who would start this step, with which model.
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
@@ -169,12 +171,15 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
  * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
+ * GET    /api/workflow-copies              WorkflowCopy[]  Current copies of Build a change
+ * POST   /api/workflow-copies/:id SaveWorkflow → WorkflowCopy[]  A project or all projects
  * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/artifacts/:id/rule LookAtRule → RuleLook   Reads one choice. Keeps nothing
  * POST   /api/kinds/:kind/override/look LookAtOverride → OverrideLook   What this text would change. Keeps nothing
  * POST   /api/kinds/:kind/override SetOverride → Kinds   This is different for the owner from now on
  * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The kind is as its maker made it again
@@ -195,6 +200,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
  * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
+ * POST   /api/links/earlier      AllowEarlier → AccessResult
+ * POST   /api/links/:id/access   SetTaskAccess → Artifact
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact
  * POST   /api/links/:id/news     HandleNews → Artifact   Held news goes to the next agent, or to nobody

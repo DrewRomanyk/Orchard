@@ -32,7 +32,7 @@ pub struct Rest {
     pub last: Option<String>,
 }
 
-/// What the owner said. It ends if that result is reopened or a design is approved again.
+/// What the owner said. Reopening any accepted step of this change brings the skipped steps back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub id: String,
@@ -115,8 +115,19 @@ impl Store {
 
     /// The owner wants these phases after all. Nothing starts by itself with that.
     pub async fn bring_back(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
+        self.bring_back_with_links(tap, task, id, &Default::default())
+            .await
+    }
+
+    pub async fn bring_back_with_links(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        id: &str,
+        links: &crate::ApprovalLinks,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
-        let what = json(&("bring back", task, id));
+        let what = json(&("bring back", task, id)) + &links.told();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -147,13 +158,12 @@ impl Store {
         if board.look(&board.words()).merge(task, &line).current() {
             return Ok(Refusal::AlreadyMerged.into());
         }
+        let Some(access) = links.checked(&mut tx, space, task).await? else {
+            return Ok(Refusal::Outdated.into());
+        };
         let at = tick(&mut tx).await?;
-        sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
-            .bind(at)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        crate::artifact_access::give(&mut tx, tap, access, at).await?;
+        take_back(&mut tx, space, id, at).await?;
         end_for_line(&mut tx, space, task, &line, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
@@ -161,6 +171,16 @@ impl Store {
         tx.commit().await?;
         Ok(Tapped::Done(()))
     }
+}
+
+async fn take_back(tx: &mut SqliteConnection, space: &str, id: &str, at: i64) -> Result<()> {
+    sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
+        .bind(at)
+        .bind(space)
+        .bind(id)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// What the owner can go on without now: every phase that is left, if each only reads and nobody
@@ -174,7 +194,7 @@ pub(crate) async fn rest(
     let phases: Vec<(String, i64, Option<String>, bool)> = sqlx::query_as(
         "SELECT f.phase, f.publication, (SELECT r.id FROM results r WHERE r.space=f.space
             AND r.phase=f.phase AND r.decision='accepted' AND r.superseded=0),
-        p.read_only AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
+        p.read_only AND NOT p.parallel AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=?1 AND f.task=?2 AND p.line=?3 AND NOT EXISTS (SELECT 1 FROM drops d
             WHERE d.space=?1 AND d.task=?2 AND d.taken_up IS NULL)
@@ -189,15 +209,23 @@ pub(crate) async fn rest(
         .iter()
         .take_while(|(_, _, result, _)| result.is_some());
     let (done, left) = phases.split_at(done.count());
-    let Some((_, publication, Some(result), _)) = done.last() else {
+    let Some((phase, publication, _, _)) = done.last() else {
         return Ok(None);
     };
     if left.is_empty() || !left.iter().all(|(.., can)| *can) {
         return Ok(None);
     }
+    let result = sqlx::query_scalar("SELECT result FROM step_results WHERE space=? AND phase=?")
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(result) = result else {
+        return Ok(None);
+    };
     Ok(Some(Rest {
         publication: *publication,
-        result: result.clone(),
+        result,
         phases: left.iter().map(|(phase, ..)| phase.clone()).collect(),
         last: sqlx::query_scalar(
             "SELECT o.id FROM left_out o JOIN results r ON r.space=o.space AND r.id=o.result
@@ -276,7 +304,15 @@ pub(crate) async fn back_to_earlier(
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
-    let why = if shown.is_some() { WENT_ON } else { OPENED };
+    let why = if let Some(id) = shown {
+        // Reopening a peer can leave the result that closed its group accepted.
+        // End the skip itself so it cannot survive or return with that result.
+        let at = tick(tx).await?;
+        take_back(tx, space, id, at).await?;
+        WENT_ON
+    } else {
+        OPENED
+    };
     end_for_line(tx, space, task, &line, why).await?;
     Ok(true)
 }

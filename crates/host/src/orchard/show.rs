@@ -137,6 +137,19 @@ impl Around {
         self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
     }
 
+    fn held_by_limit(&self, phase: &store::PhaseSummary) -> Option<String> {
+        let account = self.limits.held_start(phase)?;
+        Some(reached_limit(&self.account(account)))
+    }
+
+    fn approved_wait(&self, task: &store::TaskSummary, id: &str) -> Option<String> {
+        task.phases
+            .iter()
+            .find(|phase| phase.id == id)
+            .and_then(|phase| self.held_by_limit(phase))
+            .or_else(|| self.stuck(id))
+    }
+
     fn stuck(&self, phase: &str) -> Option<String> {
         self.stuck.get(phase).map(|(_, why)| why.clone())
     }
@@ -630,6 +643,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }
     };
     Task {
+        workflow_version: super::workflows::label(&view.snapshot),
         change,
         changes,
         // Only who asks the store what the newest design names can tell.
@@ -696,6 +710,32 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         plan: task_plan(design),
         kept: vec![],
         starts_itself: design.plan.starts.as_ref().map(|one| StartsItself {
+            upcoming: (!one.agents.is_empty()).then(|| {
+                one.upcoming
+                    .iter()
+                    .map(|step| StepPlan {
+                        phase_id: step.phase.clone(),
+                        source: if step.again { "retry" } else { "approved" }.into(),
+                        account_id: step.agent.account.clone(),
+                        asks: asks::shown(&step.agent.asks),
+                        may_spend: step.may_spend,
+                        missing: None,
+                        needs_full_name: None,
+                        blocked: around.approved_wait(design, &step.phase),
+                    })
+                    .collect()
+            }),
+            agents: (!one.agents.is_empty()).then(|| {
+                one.agents
+                    .iter()
+                    .map(|(phase, a)| PlannedAgent {
+                        same: one.same_models.contains(phase).then_some(true),
+                        phase_id: phase.clone(),
+                        account_id: a.account.clone(),
+                        asks: asks::shown(&a.asks),
+                    })
+                    .collect()
+            }),
             number: one.number,
             account_id: one.account.clone(),
             phase_ids: one.phases.clone(),
@@ -709,7 +749,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             stuck: (design.phases.iter())
                 .filter(|phase| phase.tries.is_due() || one.phases.contains(&phase.id))
                 .filter(|_| one.ended.is_none())
-                .find_map(|phase| around.stuck(&phase.id)),
+                .find_map(|phase| around.approved_wait(design, &phase.id)),
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
@@ -734,6 +774,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
+        suggested_models: snapshot
+            .as_ref()
+            .ok()
+            .and_then(|s| super::lists::models(&s.workflow)),
         change_reviews: (!view.change_reviews.is_empty())
             .then(|| view.change_reviews.iter().map(change_review).collect()),
     }
@@ -742,6 +786,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
 fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
     let sent = line.sending.as_ref();
     ChangeFacts {
+        accepted_result: line.result.clone(),
         pull_request: sent.map(|one| self::sent(one, around.unasked.get(&one.id))),
         left_out: line.left_out.as_ref().map(|one| LeftOut {
             id: one.id.clone(),
@@ -1210,12 +1255,17 @@ fn phase(
             number: one.number,
             account_id: one.account.clone(),
             holds: one.ended.is_none(),
-            says: match one.ended {
-                Some(why) => goes_no_more(why),
-                None if view.summary.plan.held => "It goes on once the project does.".into(),
-                None => format!("It goes on with {}.", around.account(&one.account)),
+            says: match (one.ended, &one.waiting) {
+                (Some(why), _) => goes_no_more(why),
+                (_, Some(why)) => why.clone(),
+                _ if view.summary.plan.held => "It goes on once the project does.".into(),
+                _ => format!("It goes on with {}.", around.account(&one.account)),
             },
-            stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
+            stuck: one
+                .waiting
+                .clone()
+                .or_else(|| around.stuck(&line.id))
+                .filter(|_| one.ended.is_none()),
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
@@ -1336,6 +1386,9 @@ fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
 
 fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
     let tries = &phase.tries;
+    if let Some(reason) = &tries.waiting {
+        return Some((TryStep::Owner, reason.clone()));
+    }
     let (n, of) = (tries.used + 1, tries.allowed);
     match &tries.next {
         Next::Later => {
@@ -1666,6 +1719,9 @@ fn change_review(one: &store::ChangeReview) -> ChangeReview {
         }),
     });
     ChangeReview {
+        reviewer_ids: (!one.reviewers.is_empty()).then(|| one.reviewers.clone()),
+        complete: (!one.reviewers.is_empty()).then_some(one.complete),
+        round: one.round,
         phase_id: one.phase.clone(),
         result_id: one.result.clone(),
         commit: one.commit.clone(),
@@ -2500,36 +2556,38 @@ pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
         skills: step.skills.clone(),
         part_of: step.phase.clone(),
         shares_agent: step.shares_agent().then_some(true),
+        parallel: step.parallel,
         designs: step.is_design().then_some(true),
         review: step.review,
-        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        optional: (step.optional.is_some()
+            || step.phase_optional.is_some()
+            || step.parallel == Some(true))
+        .then_some(true),
         accept: step.accept.as_ref().and_then(suggested),
     }
 }
 
-pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
+pub fn pack_from(origin: orchard_store::PackOrigin) -> PackFrom {
+    use orchard_store::PackOrigin;
+    match origin {
+        PackOrigin::Orchard => PackFrom::Orchard,
+        PackOrigin::Bundle => PackFrom::Bundle,
+        PackOrigin::Folder => PackFrom::Folder,
+    }
+}
+
+pub fn pack(pack: &packs::Pack, origin: orchard_store::PackOrigin, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
     let workflows = pack.workflows.iter().map(|workflow| {
-        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
-        Workflow {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
-            version: workflow.version.clone(),
-            description: workflow.description.clone(),
-            fingerprint: brief::kept(pack, &workflow.id, own)
-                .expect("the pack has its own workflows")
-                .fingerprint,
-            design_template: workflow.design_template.clone(),
-            brief_template: workflow.brief_template.clone(),
-            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
-            phases,
-        }
+        let kept =
+            brief::kept(pack, &workflow.id, own, origin).expect("the pack has its own workflows");
+        flow(workflow, kept.fingerprint)
     });
     Pack {
-        from,
+        from: pack_from(origin),
         folder: pack.folder.display().to_string(),
         name: pack.name.clone(),
         version: pack.version.clone(),
@@ -2539,6 +2597,20 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     }
 }
 
+pub(super) fn flow(workflow: &packs::Workflow, fingerprint: String) -> Workflow {
+    let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+    Workflow {
+        id: workflow.id.clone(),
+        name: workflow.name.clone(),
+        version: workflow.version.clone(),
+        description: workflow.description.clone(),
+        fingerprint,
+        design_template: workflow.design_template.clone(),
+        brief_template: workflow.brief_template.clone(),
+        optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+        phases,
+    }
+}
 pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
@@ -3033,6 +3105,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         threads: more.threads.into_iter().map(|one| one.id).collect(),
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
+        earlier: None,
     }
 }
 
@@ -3212,7 +3285,7 @@ fn item_of(task: &store::TaskSummary, change: Option<&String>) -> InboxItem {
     }
 }
 
-fn item(task: &store::TaskSummary) -> InboxItem {
+pub(super) fn item(task: &store::TaskSummary) -> InboxItem {
     InboxItem {
         id: task.id.clone(),
         section: Section::Settled,
@@ -3639,10 +3712,9 @@ fn phase_item(
         .clone()
         .or(ended)
         .unwrap_or_else(|| "It ended without a result.".into());
-    if let Some(account) = around.limits.held_start(phase)
+    if let Some(limit) = around.held_by_limit(phase)
         && is_about_to(task, &phase.id)
     {
-        let limit = reached_limit(&around.account(account));
         let detail = match phase.status {
             Status::Result => format!("A result is ready. {limit}"),
             _ => limit,
@@ -3759,8 +3831,25 @@ fn phase_item(
         Status::Ready | Status::Continue | Status::Stopped | Status::Waits | Status::Result
     );
     // It is about to go on. If it cannot, the owner has to know.
-    let stuck = match can && is_about_to(task, &phase.id) {
-        true => Some(around.stuck(&phase.id)?),
+    let waiting = goes_on(task, &phase.id)
+        .filter(|one| one.ended.is_none())
+        .and_then(|one| one.waiting.as_ref())
+        .or(phase.tries.waiting.as_ref())
+        .or_else(|| {
+            task.plan
+                .starts
+                .as_ref()
+                .filter(|one| one.waiting && one.phases.contains(&phase.id))
+                .map(|one| {
+                    around
+                        .stuck
+                        .get(&phase.id)
+                        .filter(|_| around.limits.sign_ins.contains_key(&phase.id))
+                        .map_or(&one.says, |(_, why)| why)
+                })
+        });
+    let stuck = match can && (waiting.is_some() || is_about_to(task, &phase.id)) {
+        true => Some(waiting.cloned().or_else(|| around.stuck(&phase.id))?),
         false => None,
     };
     Some(match phase.status {
@@ -3795,7 +3884,7 @@ fn phase_item(
             InboxItem {
                 kind: InboxKind::Result,
                 section: match &result.offer {
-                    Some(offer) if offer.with_lead => Section::Waiting,
+                    Some(offer) if offer.with_lead && waiting.is_none() => Section::Waiting,
                     _ => Section::NeedsYou,
                 },
                 detail: stuck.or(asks).unwrap_or_else(|| result.summary.clone()),
@@ -3901,6 +3990,7 @@ mod tests {
             stood: Stood::Merged,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let opened = |stood| SendingState::Opened {
             number: 7,
@@ -3909,6 +3999,7 @@ mod tests {
             stood,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let half = || SendingState::Half {
             why: String::new(),
@@ -4185,7 +4276,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .decides = packs::Decides::Owner;
-        let shown = pack(&example, PackFrom::Folder, &example);
+        let shown = pack(&example, orchard_store::PackOrigin::Folder, &example);
         let phases = &shown.workflows[0].phases;
         let expected = SuggestedAccept {
             by: SuggestedWho::LeadWhenSure,

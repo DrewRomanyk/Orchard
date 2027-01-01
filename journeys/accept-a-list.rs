@@ -46,17 +46,20 @@ fn workflows() -> BTreeMap<String, Workflow> {
         read_only: name == "Review",
         review: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: vec!["review".into()],
     });
     let change = Workflow {
+        origin: None,
         name: "Build a change".into(),
         snapshot: r#"{"version":1}"#.into(),
         phases: phases.into(),
         optional: vec![],
     };
     let unused = Workflow {
+        origin: None,
         name: "Unused".into(),
         snapshot: "{}".into(),
         phases: vec![],
@@ -109,6 +112,7 @@ fn example() -> List {
     let format = Line {
         accept: true,
         starts: Some(Suggested {
+            agents: BTreeMap::new(),
             account: "codex".into(),
             phases: PHASES.map(str::to_owned).into(),
         }),
@@ -193,6 +197,7 @@ impl Screen {
         let accounts = self.starts.values().map(|account| (*account, on));
         let bound = orchard_core::may_create::Bound::default();
         let accept = Accept {
+            agents: &BTreeMap::new(),
             tries: 2,
             checks_accept: &self.checks_accept,
             request_checks: false,
@@ -330,6 +335,7 @@ async fn the_tick_is_for_exactly_the_named_steps_even_when_a_setting_changes() -
         },
     });
     let setting = SetWhoAccepts {
+        fingerprint: "shown",
         workflow: "unused",
         snapshot: "{}",
         lead: None,
@@ -892,6 +898,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     later.insert(CHANGE.into(), r#"{"version":2}"#.into());
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
+        agents: &BTreeMap::new(),
         tries: 0,
         checks_accept: &[],
         request_checks: false,
@@ -974,6 +981,7 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
     .await?;
     let started = |account: &str, phase: &str| {
         Some(Suggested {
+            agents: BTreeMap::new(),
             account: account.into(),
             phases: vec![phase.into()],
         })
@@ -1398,6 +1406,7 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
     };
     let starts_with = |phase: &str| {
         Some(Suggested {
+            agents: BTreeMap::new(),
             account: "codex".into(),
             phases: vec![phase.into()],
         })
@@ -2395,5 +2404,53 @@ async fn only_approved_work_in_a_mixed_list_gets_the_right_to_open_a_draft() -> 
     let brief = desk.store.task("home", &tasks["design"]).await?.unwrap();
     assert!(brief.summary.designing.unwrap().accepted.is_some());
     assert_eq!(brief.summary.publication, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_concurrent_copy_stops_both_a_proposal_and_its_acceptance() -> Result<()> {
+    for scope in ["all", "project"] {
+        let desk = Desk::open().await?;
+        let lead = desk.lead().await?;
+        let list = says_nothing_of_starts();
+        let number = desk.sends(&lead, "first", &list).await?;
+        let project = if scope == "all" {
+            None
+        } else {
+            Some(desk.project.as_str())
+        };
+        let new = orchard_store::NewWorkflowVersion {
+            workflow: CHANGE,
+            project,
+            base: None,
+            source: "pack",
+            snapshot: r#"{"copy":1}"#,
+        };
+        let before = desk.store.changes("home", None).await?.cursor;
+        done(desk.store.save_workflow(tap(), "first", new).await?);
+        let seen = desk.store.changes("home", Some(before)).await?;
+        assert!(seen.cursor > before);
+        assert_eq!(seen.everything, project.is_none());
+        if let Some(project) = project {
+            assert_eq!(seen.projects, [project]);
+        }
+        assert_eq!(
+            desk.store
+                .propose(&lead, "first", None, &list, &workflows())
+                .await?,
+            Proposed::Open(number)
+        );
+        assert_eq!(
+            desk.store
+                .propose(&lead, "second", None, &list, &workflows())
+                .await?,
+            Proposed::WorkflowChanged
+        );
+        assert_eq!(
+            desk.accepts(tap(), number).await?,
+            Err(NotAccepted::WorkflowChanged(CHANGE.into()))
+        );
+        assert_eq!(desk.count().await?, 0);
+    }
     Ok(())
 }

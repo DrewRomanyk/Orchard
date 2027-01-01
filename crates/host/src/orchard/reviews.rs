@@ -264,7 +264,7 @@ pub(super) fn kept(own: &Pack) -> Option<brief::Kept> {
     for step in &mut one.steps {
         step.review = Some(true);
     }
-    brief::kept(&pack, WORKFLOW, own)
+    brief::kept(&pack, WORKFLOW, own, orchard_store::PackOrigin::Orchard)
 }
 
 /// Made here, so it leads nowhere else than the place in the settings.

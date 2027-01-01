@@ -367,6 +367,12 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     let doors = Doors::demo();
     let missing = doors.add(43);
 
+    let page = doors.host.get(&missing);
+    let link = &page["links"][0];
+    assert_eq!(link["access"]["change"], false);
+    assert!(doors.orders(43).is_empty());
+    let route = format!("/api/links/{}/access", text(&link["id"]));
+    doors.host.tap(&route, &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
     // Orchard asks for the job at once, and for the merge only once the job passed.
     let now = until("a job that was asked for", || {
         let now = doors.host.get(&missing);

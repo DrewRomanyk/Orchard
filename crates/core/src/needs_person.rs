@@ -250,7 +250,7 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
 
 /// A bot reads no command in the way of a link, and many of them have "merge" in it. Only what is one for
 /// sure goes: it begins with its scheme as a word, and ends before the first sign that is rare in one.
-fn without_links(text: &str) -> String {
+pub(crate) fn without_links(text: &str) -> String {
     let mut left = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("://") {

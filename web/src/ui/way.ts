@@ -21,7 +21,19 @@ export const isText = (at: At): at is TextAt => at === "brief" || at === "design
 
 /** The phases that somebody still has to do, or that nobody did. */
 const open = (task: Task) => task.phaseDetails.filter((phase) => !isFinished(phase));
-const lastOf = (task: Task): Phase | undefined => task.phaseDetails.findLast((phase) => phase.status !== "left_out") ?? task.phaseDetails.at(-1);
+export function lastOf(task: Task): Phase | undefined {
+  const result = task.afterAcceptance?.endsWith ?? task.acceptedResult;
+  if (result) return task.phaseDetails.find((phase) => phase.result?.id === result);
+  const last = task.phaseDetails.findLast((phase) => phase.status !== "left_out") ?? task.phaseDetails.at(-1);
+  // Older sequential tasks have no explicit final result. In a group only the Host knows it.
+  if (last?.result && task.optional?.some((step) => step.reviewGroup && step.name === last.name)) return undefined;
+  return last;
+}
+
+export const afterAccepting = (task: Task, id: string) => {
+  const after = task.afterAcceptance;
+  return after?.endsWith && after.endsWith !== id ? undefined : after;
+};
 
 /** The last result of a task waits for the owner under "Your OK". Any other one stands with its phase. */
 export const isLast = (task: Task, phase: Phase): boolean => lastOf(task)?.id === phase.id;

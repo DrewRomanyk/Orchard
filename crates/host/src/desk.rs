@@ -72,6 +72,7 @@ desk! {
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
         /// What this text would change. It keeps nothing.
+        look_at_rule(owner: &str, artifact: &str, look: LookAtRule) -> RuleLook;
         look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
         set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
         remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;
@@ -120,6 +121,8 @@ desk! {
         end_flag(owner: &str, rollout: &str, new: EndFlag) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
+        allow_earlier(owner: &str, new: AllowEarlier) -> AccessResult;
+        set_task_access(owner: &str, link: &str, set: SetTaskAccess) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
         /// Held news goes to the next agent, or to nobody.
         handle_news(owner: &str, link: &str, handle: HandleNews) -> Artifact;
@@ -133,6 +136,7 @@ desk! {
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
+        approval_plan(task: &str, off: &str) -> ApprovalPlan;
         task(task: &str) -> Task;
         /// By its short name, also with a key that its project had before.
         task_named(name: &str) -> FoundTask;
@@ -182,6 +186,7 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        step_plan(choice: StepChoice) -> StepPlan;
         /// The models that the owner marked, in the order in which they did.
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
@@ -208,6 +213,8 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        workflow_copies() -> Vec<WorkflowCopy>;
+        save_workflow(owner: &str, scope: &str, save: SaveWorkflow) -> Vec<WorkflowCopy>;
         /// How many tasks use each workflow now.
         workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
@@ -581,6 +588,11 @@ told! {
         /// words of the reviewer are data.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         findings: Vec<ReviewToAnswer>,
+        /// When a group reviews a repair, only this step's earlier word and the changes since it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        earlier_review: Option<ReviewToAnswer>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        repair: Option<Changes>,
         /// The base branch came into the work, and nobody handed in a result since.
         #[serde(skip_serializing_if = "Option::is_none")]
         newer_base: Option<NewerBase>,
@@ -975,6 +987,8 @@ told! {
     }
 
     struct ReviewToAnswer {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
         id: Id,
         /// The version of the design that it is about.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1358,6 +1372,8 @@ told! {
     }
 
     struct OfferedWorkflow {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
         id: Id,
         name: String,
         description: String,
@@ -1607,6 +1623,7 @@ taken! {
     struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
+        fingerprint: Option<String>,
         key: String,
         title: String,
         outcome: String,
@@ -1647,7 +1664,8 @@ taken! {
 
     struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
-    struct ProposedStarts { account: Id, phases: Vec<String>, }
+    struct ProposedStarts { account: Id, phases: Vec<String>, #[serde(default)] agents: Vec<ProposedAgent>, }
+    struct ProposedAgent { step: String, account: Id, model: String, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {

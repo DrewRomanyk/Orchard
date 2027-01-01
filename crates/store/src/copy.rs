@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 23] = [
+const ALLOWED: [Allowed; 25] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -204,6 +204,16 @@ const ALLOWED: [Allowed; 23] = [
         table: "interrupts",
         columns: &["started", "ended"],
         ends: "UPDATE interrupts SET ended='gone_back' WHERE started IS NULL AND ended IS NULL",
+    },
+    Allowed {
+        table: "link_access",
+        columns: &[],
+        ends: "DELETE FROM link_access",
+    },
+    Allowed {
+        table: "earlier_publications",
+        columns: &[],
+        ends: "DELETE FROM earlier_publications",
     },
     // Also those that open something new. What one of them began needs that it still counts.
     Allowed {
@@ -527,7 +537,15 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 22] = [
+    const COUNTS: [(&str, &str); 24] = [
+        (
+            "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
+            "SELECT count(*) FROM link_access",
+        ),
+        (
+            "INSERT INTO earlier_publications(space,link,through,kind_number) VALUES ('s','l',1,1)",
+            "SELECT count(*) FROM earlier_publications",
+        ),
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)
@@ -847,6 +865,9 @@ mod tests {
             "ALTER TABLE phases RENAME COLUMN line TO of_later",
             // Its triggers asked for no change either.
             "DROP TRIGGER draft_yes_sent_back",
+            "DROP TRIGGER access_accepted",
+            "DROP TRIGGER access_skipped",
+            "DROP TRIGGER access_done",
         ];
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";

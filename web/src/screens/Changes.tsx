@@ -77,7 +77,7 @@ function Work({ view, artifacts, bar, merges, free, named, asked, pulls, made, l
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
       {pulls}
-      {merges && <MergedYet key={delivered(task)} task={task} />}
+      {merges && <MergedYet key={task.id} task={task} />}
       {listed.length === 0 && !task.design.publication && <p className="text-muted-foreground">{`${task.designing ? "Building" : "Work"} begins after you approve the ${task.designing ? "design" : "brief"}.`}</p>}
       {listed.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
@@ -98,9 +98,11 @@ function Work({ view, artifacts, bar, merges, free, named, asked, pulls, made, l
 /** With a save or a result, its changes lead to what was set aside too. It may still have saved once: that is not here any more after an earlier step was reopened. */
 const onlyAside = (phase: Phase) => !phase.result && !phase.save && asidesOf(phase).length > 0;
 
-/** Once somebody said so, it is in the menu of the task. It stays where the owner just said it. */
+/** A merged result starts in the menu. Once shown here, keep the form so it can compare a new result with what the owner saw. */
 function MergedYet({ task }: { task: Task }) {
-  const [open] = useState(!task.plan.merged.includes(delivered(task) ?? ""));
+  const merged = task.plan.merged.includes(delivered(task) ?? "");
+  const [open, setOpen] = useState(!merged);
+  if (!open && !merged) setOpen(true);
   return open && <Merged task={task} />;
 }
 

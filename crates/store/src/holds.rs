@@ -758,7 +758,7 @@ pub(crate) async fn after_hold(
             Work::LinkedOnly | Work::Accepted
         ),
         Place::OnOpen => work_at(tx, space, artifact, version).await?.0 == Work::Accepted,
-        Place::Out | Place::OnAnother => false,
+        Place::Out | Place::OnAnother | Place::Unread => false,
     };
     Ok(possible.then_some(place))
 }

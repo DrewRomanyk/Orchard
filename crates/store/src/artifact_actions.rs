@@ -198,6 +198,8 @@ impl<'a> NewAction<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
+    /// Only the creating action itself can give a receipt.
+    pub direct: bool,
     pub theirs: &'a str,
     /// Where its kind said that it is.
     pub place: Option<&'a str>,
@@ -629,9 +631,15 @@ impl Store {
         crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
+            let created = made.direct && end.state == ActionState::Did && !sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+                JOIN artifacts other ON other.space=a.space AND other.kind=a.kind AND other.theirs=?3
+                WHERE x.space=?1 AND x.id=?2)"
+            ).bind(space).bind(id).bind(made.theirs).fetch_one(&mut *tx).await?;
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
-            sqlx::query("UPDATE artifact_actions SET made=? WHERE space=? AND id=?")
+            sqlx::query("UPDATE artifact_actions SET made=?,created=? WHERE space=? AND id=?")
                 .bind(artifact)
+                .bind(created)
                 .bind(space)
                 .bind(id)
                 .execute(&mut *tx)
@@ -888,7 +896,10 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+        "SELECT x.space, x.id, x.artifact, x.action, x.runs, x.input, x.settings, x.version, x.digest,
+            x.operation, x.words, x.state, x.by, x.task, x.task_gone, x.why, x.at, x.decided_by,
+            x.rule, x.decided_at, x.ended_at, x.says, x.made, x.after, x.again_of,
+            {COLUMNS}, a.title, a.kind, a.theirs,
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,

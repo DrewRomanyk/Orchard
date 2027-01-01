@@ -744,6 +744,7 @@ impl Shop {
             stood: Stood::Merged,
             merged_as: Some(commit.to_owned()),
             by_us: true,
+            created: false,
         };
         self.desk.store.stands("home", sent, &is_merged).await
     }
@@ -868,6 +869,7 @@ async fn in_kind(desk: &Desk, theirs: &str, task: &str, kind: &str) -> Result<St
 
 async fn new_task(desk: &Desk, design: &str) -> Result<String> {
     let phase = |name| NewPhase {
+        parallel: false,
         name,
         purpose: "",
         proof: "",
@@ -2180,7 +2182,7 @@ async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
     let kinds = BTreeSet::from(["letter".to_owned()]);
     store.end_waits("home", &kinds, &|| 60_000).await?;
     assert_eq!(store.to_continue("home").await?, []);
-    let went = store.continue_awaited(&run.worker, order()).await?;
+    let went = store.continue_awaited(&run.worker, order(), None).await?;
     assert_eq!(went.unwrap_err(), Refusal::Outdated);
     let wait = store.news_waits("home", Some(&shop.task)).await?.remove(0);
     assert_eq!(
@@ -2985,6 +2987,7 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
         }
     }
     let expected = [
+        "artifact_access::permissions gone",
         "artifact_links::why_over gone",
         "artifacts::keep_look gone",
         "flag_ends::places gone",

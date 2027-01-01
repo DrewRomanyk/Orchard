@@ -130,14 +130,14 @@ impl Desk {
                     {"name": "text", "title": "Text", "type": "long_text"},
                     {"name": "draft", "title": "As a draft", "type": "yes_no"}],
                 "changes": "It is open.", "seenByOthers": true, "canBeUndone": false},
-            "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
+            "actions": [{"name": "merge", "effect": "merge", "title": "Merge", "says": "Merges it.", "input": [],
                 "asksBefore": true,
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
                 "seenByOthers": true, "canBeUndone": false},
                 {"name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
                 "input": [], "asksBefore": true, "changes": "It is ready.", "protects": "Its commit is the one you saw.",
                 "sets": ["draft"], "seenByOthers": true, "canBeUndone": true},
-                {"name": "comment", "title": "Comment", "says": "Writes a comment.",
+                {"name": "comment", "effect": "comment", "title": "Comment", "says": "Writes a comment.",
                 "asksBefore": true,
                 "input": [{"name": "text", "title": "Text", "type": "long_text"}],
                 "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
@@ -407,4 +407,33 @@ pub fn go_on(orchard: &Orchard, project: &str) {
 pub fn signs_in(desk: &Desk, login: &str, id: i64) {
     let one = json!({ "login": login, "id": id });
     fs::write(desk.github.join("account"), one.to_string()).unwrap();
+}
+
+pub fn parallel_reviews(desk: &Desk, skip: bool) -> [&'static str; 2] {
+    let pack = desk.place.path("packs/together");
+    let flow = pack.join("workflows/change");
+    fs::create_dir_all(&flow).unwrap();
+    fs::write(
+        pack.join("pack.json"),
+        json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
+        "skills":[], "workflows":["change"]})
+        .to_string(),
+    )
+    .unwrap();
+    let names = ["Code", "Tests"];
+    let reviews = names.map(|name| json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.","skills":[], "readOnly":true, "review":true}));
+    let mut flow_json = json!({"version":"1.0.0","name":"Change","description":"One change.",
+        "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
+        {"name":"Review","parallel":true,"steps":reviews}]});
+    if skip {
+        flow_json["phases"].as_array_mut().unwrap().push(json!({"name":"Later","optional":"When a report helps.","steps":[
+            {"name":"Report","purpose":"Sum up.","proof":"What changed.","skills":[],"readOnly":true}
+        ]}));
+    }
+    fs::write(flow.join("workflow.json"), flow_json.to_string()).unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    for name in ["code", "tests"] {
+        desk.place.script(name, "call get_brief {}\ncall finish_phase {\"summary\":\"Checked.\",\"review\":\"clear\",\"scope\":\"inside\",\"gaps\":[]}\nfinish\n");
+    }
+    names
 }
