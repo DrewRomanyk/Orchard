@@ -211,7 +211,15 @@ async fn find(
     .bind(after_pause)
     .fetch_all(&mut *tx)
     .await?;
-    let one = |row: &sqlx::sqlite::SqliteRow| -> Result<_> {
+    let mut due = Vec::new();
+    for row in &rows {
+        if let Some(id) = row.try_get::<Option<&str>, _>("artifact")?
+            && crate::artifacts::place_rest_in(tx, space, id)
+                .await?
+                .is_some()
+        {
+            continue;
+        }
         let one = ToCreate {
             kind: row.try_get("kind")?,
             project: row.try_get("project")?,
@@ -225,18 +233,7 @@ async fn find(
             came_back: None,
             needs: None,
         };
-        Ok((one, row.try_get("files")?))
-    };
-    let mut due = Vec::new();
-    for row in &rows {
-        if let Some(id) = row.try_get::<Option<&str>, _>("artifact")?
-            && crate::artifacts::place_rest_in(tx, space, id)
-                .await?
-                .is_some()
-        {
-            continue;
-        }
-        due.push(one(row)?);
+        due.push((one, row.try_get("files")?));
     }
     Ok(due)
 }

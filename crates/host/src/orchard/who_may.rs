@@ -1090,9 +1090,9 @@ impl Orchard {
             )
         {
             let title = if there.fields.get("draft") == Some(&Value::YesNo(true)) {
-                "Make the draft ready and merge it when your checks pass"
+                "If your earlier confirmation still applies, make the draft ready and merge it when checks and reviews pass"
             } else {
-                "Merge when your checks pass"
+                "If your earlier confirmation still applies, merge when checks and reviews pass"
             };
             later(yes.task, "confirmed_merge", title, yes.number.to_string());
         }

@@ -26,7 +26,7 @@ pub struct ReviewRule {
 
 impl Store {
     pub async fn reviews_after_move(&self, space: &str, artifact: &str) -> Result<Vec<ReviewRule>> {
-        reviews_if_confirmed(&mut *self.0.begin().await?, space, artifact, None).await
+        review_rules(&mut *self.0.begin().await?, space, artifact, None, true).await
     }
 
     pub async fn reviews_after_accepting(
@@ -35,7 +35,14 @@ impl Store {
         artifact: &str,
         result: &str,
     ) -> Result<Vec<ReviewRule>> {
-        review_rules(&mut *self.0.begin().await?, space, artifact, Some(result)).await
+        review_rules(
+            &mut *self.0.begin().await?,
+            space,
+            artifact,
+            Some(result),
+            false,
+        )
+        .await
     }
 }
 
@@ -46,25 +53,7 @@ async fn review_rules(
     space: &str,
     artifact: &str,
     accepting: Option<&str>,
-) -> Result<Vec<ReviewRule>> {
-    let mut rules = reviews_if_confirmed(tx, space, artifact, accepting).await?;
-    if !rules.is_empty()
-        && crate::artifacts::place_rest_in(tx, space, artifact)
-            .await?
-            .is_some()
-    {
-        for rule in &mut rules {
-            rule.armed = false;
-        }
-    }
-    Ok(rules)
-}
-
-async fn reviews_if_confirmed(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    accepting: Option<&str>,
+    after_move: bool,
 ) -> Result<Vec<ReviewRule>> {
     use crate::needs_person::{About, held};
     use ReviewAction::*;
@@ -102,6 +91,11 @@ async fn reviews_if_confirmed(
          ORDER BY a.number,s.id"
     )).bind(space).bind(artifact).bind(accepting).fetch_all(&mut *tx).await?;
     let mut rules = vec![];
+    let placed = after_move
+        || rows.is_empty()
+        || crate::artifacts::place_rest_in(tx, space, artifact)
+            .await?
+            .is_none();
     for row in rows {
         let task: String = row.try_get("task")?;
         let builder: &str = row.try_get("builder")?;
@@ -113,7 +107,8 @@ async fn reviews_if_confirmed(
         let preview = work
             .as_ref()
             .filter(|(_, id)| Some(id.as_str()) == accepting);
-        let current = row.try_get::<bool, _>("current")?
+        let current = placed
+            && row.try_get::<bool, _>("current")?
             && work.as_ref().is_some_and(|(id, _)| id == sending)
             && (accepting.is_none() || preview.is_some())
             && !crate::review_requests::changing_after(tx, space, artifact, preview).await?
@@ -228,7 +223,7 @@ impl ApprovalRules {
     ) -> Result<Self> {
         let id = &there.id;
         let mut stored = stored_rules(tx, space, RuleTarget::Linked(id)).await?;
-        let reviews = review_rules(tx, space, id, None).await?;
+        let reviews = review_rules(tx, space, id, None, false).await?;
         if crate::review_requests::changing(tx, space, id).await? {
             for row in stored.iter_mut().filter(|r| r.action == "merge") {
                 row.owner_only = true;

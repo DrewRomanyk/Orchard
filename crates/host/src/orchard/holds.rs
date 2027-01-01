@@ -210,7 +210,7 @@ impl Orchard {
             };
             format!("Without the hold it merges by itself once {below}checks and reviews are good{more}.")
         });
-        if own.is_some() && self.store.confirmation_pending(SPACE, &there.id).await? {
+        if own.is_some() && self.store.confirmation_after_hold(SPACE, &there.id).await? {
             let mut confirmed = format!(
                 "Without the hold the merge you confirmed can go ahead once {below}checks and reviews pass."
             );

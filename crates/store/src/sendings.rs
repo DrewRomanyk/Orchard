@@ -792,11 +792,9 @@ async fn what_stops(
     };
     if rule.is_some()
         && let Some(id) = &one.artifact
-        && crate::artifacts::place_rest_in(tx, space, id)
-            .await?
-            .is_some()
+        && let Some(why) = crate::artifacts::place_rest_in(tx, space, id).await?
     {
-        return Ok(Some(Stops::Changed));
+        return Ok(Some(Stops::Place(why)));
     }
     if !of_design && !still_accepted(tx, space, &task, &one.what).await? {
         return Ok(Some(Stops::Changed));

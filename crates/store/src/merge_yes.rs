@@ -1335,6 +1335,11 @@ mod tests {
                     places: &[],
                 };
                 let tap = |request| Tap::new("s", "owner", request);
+                if event == "moved" {
+                    sqlx::query("UPDATE artifacts SET place='now'")
+                        .execute(&mut db)
+                        .await?;
+                }
                 let needs_owner = async || {
                     let there = store.artifact("s", "a").await?.unwrap().artifact;
                     store
@@ -1378,9 +1383,12 @@ mod tests {
                     operation: "op",
                 };
                 if event == "moved" {
-                    sqlx::query("UPDATE artifacts SET place_before='before',place='now'")
+                    assert!(store.confirmation_after_hold("s", "a").await?);
+                    sqlx::query("UPDATE artifacts SET place_before='before'")
                         .execute(&mut db)
                         .await?;
+                    assert!(store.confirmation_pending("s", "a").await?);
+                    assert!(!store.confirmation_after_hold("s", "a").await?);
                     assert!(
                         store
                             .begin_confirmed("s", &order, Some(&words), 5)

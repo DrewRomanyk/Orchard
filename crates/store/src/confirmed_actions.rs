@@ -328,8 +328,21 @@ pub struct ConfirmedStep<'a> {
 }
 
 impl Store {
-    /// Releasing a hold on another card at the same address can unblock this approval too.
     pub async fn confirmation_pending(&self, space: &str, artifact: &str) -> Result<bool> {
+        self.pending_on_any_card(space, artifact, false).await
+    }
+
+    /// Releasing a hold on another card at the same address can unblock this approval too.
+    pub async fn confirmation_after_hold(&self, space: &str, artifact: &str) -> Result<bool> {
+        self.pending_on_any_card(space, artifact, true).await
+    }
+
+    async fn pending_on_any_card(
+        &self,
+        space: &str,
+        artifact: &str,
+        after_hold: bool,
+    ) -> Result<bool> {
         let mut tx = self.0.begin().await?;
         let cards: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT artifact FROM merge_yes WHERE space=?1 AND artifact IN {SAME} AND ended IS NULL"
@@ -342,6 +355,10 @@ impl Store {
             if let Some(yes) = latest(&mut tx, space, &card).await?
                 && yes.can_withdraw
                 && yes.progress != Progress::Ended
+                && (!after_hold
+                    || crate::artifacts::place_rest_in(&mut tx, space, &card)
+                        .await?
+                        .is_none())
             {
                 return Ok(true);
             }
