@@ -11,9 +11,19 @@ use crate::artifact::{
 /// In a fixed text it stands for the version that the yes is about.
 const VERSION: &str = "{version}";
 
+/// Only an explicit declaration can give plain words their own permission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    Comment,
+    Merge,
+    #[default]
+    Change,
+}
+
 /// An action as its kind describes it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Action {
+    pub effect: Option<Effect>,
     pub name: String,
     pub title: String,
     pub says: String,
@@ -1031,6 +1041,16 @@ pub fn same_as(
     None
 }
 
+/// A slash command or mention can address a bot even when no later outcome was declared.
+pub fn addresses_a_bot(values: &Values) -> bool {
+    values.values().any(|one| match one {
+        Value::Text(text) => signs(&crate::needs_person::without_links(&text.to_lowercase()))
+            .iter()
+            .any(|word| word.starts_with(['/', '@'])),
+        _ => false,
+    })
+}
+
 /// How to recognize the orders in a text, whatever else stands in them: by each command such as `/merge`
 /// and each mention, and by the first word of each line. Without its options an order can do the same.
 /// One that begins with the version and has neither could be anything, so its sign is in every text.
@@ -1094,6 +1114,7 @@ fn lines(text: &str) -> impl Iterator<Item = String> {
 
 fn of_kind(action: &Action) -> Effective {
     let Action {
+        effect: _,
         name,
         title,
         says,
@@ -2088,6 +2109,23 @@ mod tests {
                 here.action(name).and_then(|one| one.rests.as_ref()),
                 Some(&all[0].why)
             );
+        }
+    }
+
+    #[test]
+    fn a_link_in_plain_words_is_not_a_command() {
+        let command = |text: &str| {
+            addresses_a_bot(&Values::from([("text".into(), Value::Text(text.into()))]))
+        };
+        assert!(!command("See https://example.org/a"));
+        assert!(!command("See [this](https://example.org/repo/merge/1)"));
+        for text in [
+            "/ci run",
+            "See https://example.org/a, /ci run",
+            "Quoted: `/CI run`",
+            "@bot test",
+        ] {
+            assert!(command(text), "{text}");
         }
     }
 }

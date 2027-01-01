@@ -1,0 +1,32 @@
+[
+  {
+    "available": [
+      "p"
+    ],
+    "changes": 2,
+    "copies": [
+      {
+        "steps": [
+          "p"
+        ],
+        "title": "Page"
+      }
+    ],
+    "open": [
+      "p"
+    ],
+    "reviewRuns": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "reviewers": 0,
+    "runs": [
+      2,
+      4,
+      6,
+      8
+    ]
+  }
+]

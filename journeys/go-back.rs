@@ -1417,6 +1417,9 @@ fn going_back_lets_nothing_act_that_the_owner_only_allowed_before() {
     let mut again = rule;
     again["shown"] = shown(&orchard)["shown"].clone();
     orchard.tap(&rules, &again);
+    if std::env::var_os("ORCHARD_OLDER").is_none() {
+        allow_changes(&orchard, &artifact, &task);
+    }
     look(&orchard, &artifact);
     until("acted", || {
         (outside.says("new-menu")["percent"] == 50).then_some(())
@@ -2002,6 +2005,203 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
+}
+
+#[test]
+fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Earlier approval");
+    let (path, body) = by_itself(&host, &host.task(&task), STAND_IN, &[PART, "Verify"]);
+    let approved = host.tap(&path, &body)["startsItself"].clone();
+    host.stop();
+    for column in [
+        "agent",
+        "person",
+        "model",
+        "effort",
+        "retired",
+        "unidentified",
+        "keep_model",
+    ] {
+        place.rows(&format!(
+            "ALTER TABLE beforehand_phases DROP COLUMN {column}"
+        ));
+    }
+    place.rows("ALTER TABLE beforehand DROP COLUMN lost_phase");
+    place.rows("ALTER TABLE beforehand DROP COLUMN exact_models");
+    place.rows("ALTER TABLE runs DROP COLUMN approved_by");
+    let old = make_older(&place);
+    let host = Orchard::start(&place);
+    let upgraded = host.task(&task)["startsItself"].clone();
+    assert!(
+        place
+            .rows("SELECT phase FROM runs WHERE approved_by IS NOT NULL")
+            .is_empty()
+    );
+    assert!(
+        place
+            .rows("SELECT number FROM beforehand WHERE exact_models<>0")
+            .is_empty()
+    );
+    for key in ["holds", "accountId", "phaseIds", "asks", "number"] {
+        assert_eq!(upgraded[key], approved[key]);
+    }
+    assert!(upgraded.get("agents").is_none());
+    host.stop();
+    went_back(&place, &[], &format!("{old}\n"));
+    assert_eq!(number(&place), old);
+    assert!(
+        place
+            .rows("SELECT name FROM pragma_table_info('beforehand_phases') WHERE name='agent'")
+            .is_empty()
+    );
+    assert!(
+        place
+            .rows("SELECT task FROM beforehand WHERE ended IS NULL")
+            .is_empty()
+    );
+}
+
+#[test]
+fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen() {
+    answer_earlier(true);
+}
+
+#[test]
+fn leaving_all_earlier_publications_off_updates_the_other_device_too() {
+    answer_earlier(false);
+}
+
+fn answer_earlier(grant_first: bool) {
+    let outside = Outside::new();
+    // The example normally proposes another action for each accepted phase.
+    outside.rewrite("main.mjs", |script| {
+        let proposal = script
+            .lines()
+            .find(|line| line.contains("say({ proposals:"))
+            .unwrap();
+        script.replace(proposal, "    say({ proposals: [] });")
+    });
+    let place = &outside.place;
+    place.script("implement", "write menu.txt Lunch\ncall take_messages {}\ncall finish_phase {\"summary\":\"Lunch\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    let host = Orchard::start(place);
+    let project = host.add_project(place);
+    agree(&host);
+    let mut links = vec![];
+    for name in ["first", "second", "third", "closed", "elsewhere"] {
+        outside.switch(name, 10, "Kim");
+        let task = host.add_task(&project, name);
+        let artifact = link(&host, &outside, name, &task);
+        links.push(text(&artifact["links"][0]["id"]).to_owned());
+        if name != "elsewhere" {
+            host.start_phase(&task, "Implement");
+            host.until_checked(&task, "Implement");
+            host.accept(&task, "Implement", true);
+        }
+    }
+    let rule = json!({
+        "kindId":"example/switch-file", "action":"set_percent","who":"by_itself",
+        "conditions":[{"field":"test","is":"passed"}],"input":[{"name":"percent","is":50}],
+        "shown":shown(&host)["shown"],"number":0,
+    });
+    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    host.stop();
+    // The old record said "by us" even when it only matched by author and text.
+    place.sql("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,artifact,by_us,line)
+        SELECT l.space,l.id,l.task,r.id,'github','github.com','shop/menu',0,'main','orchard/'||l.id,
+        'base','save','owner',t.title,'','',1,'owner','sent','opened',t.number,
+        iif(t.title='closed','closed','open'),'yes',l.artifact,1,p.line
+        FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        JOIN phases p ON p.space=l.space AND p.task=l.task
+        JOIN results r ON r.space=l.space AND r.phase=p.id AND r.decision='accepted'");
+    place.rows("ALTER TABLE sendings DROP COLUMN created");
+    let old = make_older(place);
+    let host = Orchard::start(place);
+    let inbox = host.get("/api/inbox");
+    let earlier = inbox["earlier"].as_array().unwrap();
+    assert_eq!(earlier.len(), 3, "{inbox}");
+    assert!(
+        earlier
+            .iter()
+            .all(|one| one["change"] == true && one["comment"] == false)
+    );
+    assert_eq!(place.number("SELECT count(*) FROM link_access"), Some(0));
+    let permissions: Vec<_> = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "action" && item.get("actionId").is_none())
+        .collect();
+    assert_eq!(permissions.len(), 2, "{inbox}");
+    for permission in permissions {
+        assert!(
+            earlier
+                .iter()
+                .all(|one| one["artifactId"] != permission["artifactId"])
+        );
+    }
+    host.stop();
+    place.sql(&format!(
+        "UPDATE sendings SET stood='closed' WHERE id='{}'",
+        links[2]
+    ));
+    let host = Orchard::start(place);
+    let cursor = || place.number("SELECT max(seq) FROM changes").unwrap();
+    let was = cursor();
+    let answers: Vec<_> = earlier.iter().map(|one|json!({"linkId":one["linkId"],"shown":one["shown"],"allow":grant_first && one["linkId"]!=links[1]})).collect();
+    let body = json!({"links":answers,"requestId":new_id()});
+    for _ in 0..2 {
+        let answer = host.tap("/api/links/earlier", &body);
+        assert_eq!(answer["skipped"], json!([links[2]]));
+    }
+    assert!(cursor() > was);
+    let unchecked = earlier
+        .iter()
+        .find(|one| one["linkId"] == links[1])
+        .unwrap();
+    let page = host.get(&format!(
+        "/api/artifacts/{}",
+        text(&unchecked["artifactId"])
+    ));
+    assert_eq!(page["links"][0]["access"]["change"], false);
+    let again = host.get("/api/inbox");
+    assert!(
+        again["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["kind"] != "action"
+                || earlier.iter().all(|one| {
+                    one["linkId"] == links[2] || one["artifactId"] != item["artifactId"]
+                })),
+        "{again}"
+    );
+    let versions = || place.rows("SELECT id||':'||number FROM artifact_links ORDER BY id");
+    let before = versions();
+    let another = json!({"links":answers,"requestId":new_id()});
+    let answer = host.tap("/api/links/earlier", &another);
+    let ids: Vec<_> = earlier.iter().map(|one| &one["linkId"]).collect();
+    assert_eq!(answer["skipped"], json!(ids));
+    assert_eq!(versions(), before);
+    assert_eq!(
+        place.rows("SELECT link||':'||action FROM link_access"),
+        grant_first
+            .then(|| format!("{}:change", links[0]))
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    assert!(host.get("/api/inbox").get("earlier").is_none());
+    host.stop();
+    went_back(place, &[], &format!("{old}\n"));
+    assert_eq!(number(place), old);
+    assert_eq!(place.number("SELECT count(*) FROM link_access"), Some(0));
+    assert_eq!(
+        place.number("SELECT count(*) FROM pragma_table_info('sendings') WHERE name='created'"),
+        Some(0)
+    );
 }
 
 #[test]

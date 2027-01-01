@@ -692,6 +692,7 @@ async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
     let who = BOTH.own.unwrap();
     let now = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("large"),
     };
@@ -862,6 +863,7 @@ async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("best"),
     };
@@ -1933,7 +1935,10 @@ async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
     let next = if manual {
         done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
     } else if news {
-        desk.store.continue_awaited(&second, there).await?.unwrap()
+        desk.store
+            .continue_awaited(&second, there, Some("drew"))
+            .await?
+            .unwrap()
     } else {
         desk.store
             .start_approved("home", &second.phase, "base", there, Some("drew"))
@@ -2009,6 +2014,7 @@ async fn approve_after(
 ) -> Result<()> {
     use orchard_store::{Approve, ByItself};
     let starts = ByItself {
+        agents: &[],
         account: start.account,
         phases: &[(worker.phase.clone(), worker.generation)],
         policy: start.policy,
@@ -2100,6 +2106,7 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            agents: &[],
             checks_accept: None,
             request_checks: false,
             account: order.account,
@@ -2782,7 +2789,10 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     heavy_recovers(&desk, "codex").await?;
     assert!(listed(&desk, "codex", &run.worker.phase).await?);
     let ready = desk.store.to_continue("home").await?;
-    let start = desk.store.continue_awaited(&run.worker, order()).await?;
+    let start = desk
+        .store
+        .continue_awaited(&run.worker, order(), Some("team"))
+        .await?;
     assert_eq!(
         (ready.len(), start),
         (0, Err(Refusal::Handoff(Blocked::Denied)))
@@ -2793,7 +2803,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     assert!(
         desk.store
-            .continue_awaited(&run.worker, order())
+            .continue_awaited(&run.worker, order(), Some("team"))
             .await?
             .is_ok()
     );

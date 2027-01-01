@@ -69,7 +69,7 @@ function Current({ project, lead, accepts, may }: { project: Project; lead: Lead
   return (
     <>
       <ListsWait project={project.id} />
-      {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
+      {lead.detail && <p className="note"><Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <StopLead project={project} generation={run.generation} />

@@ -378,6 +378,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. Only for Orchard's own kind of pull request the form that opens one leaves it out [in the usual case](../../docs/decisions/014-publishing.md#decision). |
 | `didIt` | The program answers `did_it` for it |
+| `effect` | `comment` only for writing words to people. Use `merge` for a merge and `change` for anything else, including an action that can make another artifact. Missing and unknown values count as `change`. |
 | `canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Then the page says it where the owner lets an agent do it, and [what stands in for another action](#what-an-action-can-say) is guarded there too. |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
@@ -406,7 +407,7 @@ The program gets the ID of the entry. The owner chooses it from a list with who 
 **The entry has to be one that Orchard has read and that is not known to be gone.** Orchard refuses any other ID, and an entry of another sort, whoever sends it: the owner, an agent, a rule right after its own look, or your own proposal at a moment. A reading has only [the newest ones](#readings), so an older entry can still be named while each reading says `"more": true`. One without `more` is complete, and what it leaves out is gone. If the entry was edited while the owner's question is open, the question says so. Between the last look and the change only your program can check, so do that.
 
 
-- **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks, and [the owner confirms that](#who-may-trigger-it) before any rule counts for it. `entry` is the ID of what it wrote, such as a comment.
+- **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. An action declared as `comment` cannot return `made`. Only the direct answer to a creating action for this task can prove creation of a new artifact. The answer to `did_it` can still identify what to link. That one is linked to the same tasks, and [the owner confirms that](#who-may-trigger-it) before any rule counts for it. `entry` is the ID of what it wrote, such as a comment.
 - **`refused`** says why nothing happened. Rules of the source always hold.
 - **`held`** says that nothing happened because somebody holds [the merge](#a-merge) at its source. Only a kind with `merge` says it. A sentence alone has the same effect as a sentence with the current version.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
@@ -444,15 +445,15 @@ This is the same for each kind and each action. Orchard knows no path of its own
 - **It counts only for artifacts that the owner linked.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it. **The same goes for what an action made,** whoever triggered that: nobody read then what the rules let happen at the new one, which can be at another place. Its page says which action at which artifact made it, and what can happen by itself after the yes.
 - **Only the owner sets, changes or ends a rule,** on Orchard's page. If a file of the kind changes, its rules rest until the owner says yes to them again. A paused project fires none. One tap ends all rules of a project.
 - **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there: a tap, an answer to a draft or about an unsure action, or another rule for it. What came of an action goes on with its count. So two programs cannot answer each other for ever.
-- **What is over ends the right:**
+- **Every rule waits for the first approval of the task, including a merge.**
 
   | | By itself | The Lead, the worker |
   |---|---|---|
-  | The result of the whole task is accepted | goes on, because a merge often can only happen then | ends, what they want is a draft |
-  | The task was dropped, or its initiative is complete | ends | ends |
+  | The result of the whole task is accepted | Rules continue on an artifact this task created. On existing artifacts Comment and Change end. The owner can do a blocked action once by hand if it is still possible. Declared merges keep their own checks. | ends, what they want is a draft |
+  | The task was dropped, its initiative is complete or the project was archived | ends | ends |
   | The artifact is not linked to the task any more | ends | ends |
 
-  If the owner takes that back, the right is there again. The right of the Lead and the worker also ends with their run, even in the middle of a look.
+  An artifact that Orchard matched later counts as existing. A finished task cannot get a new grant. Opening the work again requires a fresh grant on existing artifacts. A creation receipt for a pull request counts while it stays open and linked. The right of the Lead and the worker also ends with their run, even in the middle of a look.
 - **Each action keeps who or which rule allowed it,** with the words of the rule at that time.
 
 **This holds for what goes through Orchard.** An agent that has a sign-in of its own outside can act past it. The page says so where the owner chooses.

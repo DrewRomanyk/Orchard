@@ -1010,7 +1010,7 @@ sent! {
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
         ;
-        /// The earlier result made final by going on without the remaining steps.
+        /// The result that finishes this change by accepting it or leaving the remaining steps out.
         ends_with: Id,
     }
 
@@ -1073,6 +1073,7 @@ sent! {
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
+        suggested_models: Vec<SuggestedModel>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
         /// The newest review of the change by each step that is one, also after the work went on. Absent
@@ -1086,6 +1087,8 @@ sent! {
     #[derive(Default)]
     struct ChangeFacts {
         ;
+        /// The result that finished this change, including the last reviewer accepted.
+        accepted_result: Id,
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
@@ -1124,6 +1127,8 @@ sent! {
         stands_on: String,
         /// Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too.
         anew: bool,
+        /// Steps already accepted on a change that comes back. Its other steps can start again.
+        accepted_steps: Vec<String>,
         /// It was merged already, so nothing more is built for it.
         merged: bool,
     }
@@ -1218,6 +1223,11 @@ sent! {
         /// The phase whose agent made the change. Only that one can repair something. Absent if there is
         /// none.
         made_by: Id,
+        /// All steps of the group, including any without a word.
+        reviewer_ids: Vec<Id>,
+        complete: bool,
+        /// An approval with at least one shared try left.
+        round: i64,
     }
 
     struct ChangeFinding {
@@ -1329,6 +1339,8 @@ sent! {
         /// What the newest approval chose. False if there is none.
         on: bool,
         ;
+        /// One of the reviews of this phase. At least one stays on.
+        review_group: String,
         /// What the design recommends. Absent if nobody said anything. It switches nothing on.
         advice: OptionalAdvice,
         /// Why the next approval cannot choose otherwise.
@@ -1346,6 +1358,7 @@ sent! {
         generation: i64,
         read_only: bool,
         ;
+        shares_agent: bool,
         part_of: String,
         /// Only if the task has several changes, see `TaskChange.id`.
         change_id: Id,
@@ -1467,6 +1480,52 @@ sent! {
 
     struct LeftBranch { host: String, repository: String, branch: String, }
 
+    /// The name of a workflow step and the suggested model. Only the Lead can suggest an account.
+    struct SuggestedModel {
+        step: String,
+        model: String,
+        ;
+        account_id: Id,
+    }
+
+    /// What a design approval can start with these switches. Each count is indexed
+    /// by the number of retries. A new change borrows the IDs of its templates.
+    struct ApprovalPlan {
+        available: Vec<Id>,
+        open: Vec<Id>,
+        copies: Vec<ApprovalCopy>,
+        runs: Vec<i64>,
+        reviewers: i64,
+        review_runs: Vec<i64>,
+        changes: usize,
+    }
+
+    struct ApprovalCopy {
+        title: String,
+        steps: Vec<Id>,
+    }
+
+    /// The Host resolves a proposed step before showing it and again at approval.
+    struct StepPlan {
+        phase_id: Id,
+        source: String,
+        account_id: Id,
+        may_spend: bool,
+        ;
+        asks: Asks,
+        missing: bool,
+        needs_full_name: bool,
+        blocked: String,
+    }
+
+    struct PlannedAgent {
+        phase_id: Id,
+        account_id: Id,
+        ;
+        same: bool,
+        asks: Asks,
+    }
+
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
     /// waits or the account change, or if the task is dropped.
     struct StartsItself {
@@ -1486,6 +1545,8 @@ sent! {
         /// When the next of them starts and what comes after a no, in sentences.
         says: String,
         ;
+        upcoming: Vec<StepPlan>,
+        agents: Vec<PlannedAgent>,
         /// What each of them asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
@@ -2413,6 +2474,9 @@ sent! {
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
+        ;
+        /// One question about automatic actions on open pull requests published before the update.
+        earlier: Vec<EarlierPublication>,
     }
 
     struct WaitsThere {
@@ -2706,6 +2770,9 @@ sent! {
         /// Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
         phases: Vec<String>,
         ;
+        suggested_models: Vec<SuggestedModel>,
+        /// Once accepted, the owner's exceptions. Here phaseId is the step name, as in the tap.
+        agents: Vec<PlannedAgent>,
         /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
         /// project. Once the list is accepted, the one that the owner took.
         account_id: Id,
@@ -3029,6 +3096,8 @@ sent! {
         /// Present if the agent of that phase does it, in one conversation with the other steps there that
         /// have this. Any other step has an agent of its own.
         shares_agent: bool,
+        /// Reviews the same commit as the other steps of its phase.
+        parallel: bool,
         /// Present if it comes before the approval: it designs, or reviews a design.
         designs: bool,
         /// Present if it is the independent review, which ends with a word.
@@ -3834,6 +3903,7 @@ received! {
 
     struct BringBack {
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         /// `Task.leftOut.id` as on screen.
         left_out: Id,
     }
@@ -3980,6 +4050,7 @@ received! {
 
     struct Approval {
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         effects: Option<Vec<AcceptanceFact>>,
         revision: i64,
         /// The newest revision on screen. Approving an older one is possible, but never by
@@ -4042,9 +4113,30 @@ received! {
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
 
+    /// The choice the Host resolved, before a short model name became a full one.
+    struct StepChoice {
+        phase_id: Id,
+        step_name: Option<String>,
+        project_id: Option<Id>,
+        source: String,
+        account_id: Id,
+        model: Option<String>,
+        effort: Option<String>,
+    }
+
+    /// The complete choice on screen for a step that differs from the task.
+    struct StepAgent {
+        phase_id: Id,
+        account_id: Id,
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+    }
+
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
     /// from its save.
     struct ByItself {
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         account_id: Id,
         /// Each with `Phase.run.generation` on screen, or 0.
         phases: Vec<SeenWorker>,
@@ -4074,6 +4166,9 @@ received! {
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        keep: Option<bool>,
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         request_id: RequestId,
         account_id: Id,
         /// Each with 0, because none had a worker on screen.
@@ -4331,6 +4426,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// Whether this tap finishes the change, even when it sends nothing.
+        finishes: Option<bool>,
         /// The effects of this choice on the final result. Absent means none.
         effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.
@@ -4351,6 +4448,13 @@ received! {
     /// Refused if this is not the newest review of what the phase made any more.
     struct SendFindings {
         /// `ChangeReview.resultId`.
+        review_id: Id,
+        chosen: Vec<FindingChosen>,
+        others: Option<Vec<OtherReview>>,
+        round: Option<i64>,
+    }
+
+    struct OtherReview {
         review_id: Id,
         chosen: Vec<FindingChosen>,
     }
@@ -4757,6 +4861,9 @@ received! {
     }
 
     struct LineStart {
+        /// Here phaseId is the step name.
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         key: String,
         account_id: Id,
         /// `Account.kind` and `Account.signedIn` on screen.

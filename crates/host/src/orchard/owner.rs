@@ -10,9 +10,7 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
-use orchard_core::{
-    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
-};
+use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -72,33 +70,35 @@ fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
     if view.summary.line().only_reads {
         return None;
     }
-    let last = view
-        .summary
+    let id = view
+        .line
+        .ending
+        .as_ref()
+        .filter(|id| Some(*id) != view.line.result.as_ref())?;
+    view.summary
         .phases
         .iter()
-        .rev()
-        .filter(|phase| !phase.designs)
-        .find_map(|phase| {
-            phase
-                .result
-                .as_ref()
-                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
-        })?;
-    (view.line.result.as_ref() != Some(&last.id)).then_some(last)
+        .filter_map(|p| p.result.as_ref())
+        .find(|r| r.id == *id)
 }
 
 fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
     use orchard_core::phase::Status;
-    let last = view
-        .summary
-        .phases
-        .iter()
-        .rev()
-        .find(|p| p.status != Status::LeftOut)?;
-    if last.status != Status::Result || view.summary.line().only_reads {
+    if view.summary.line().only_reads {
         return None;
     }
-    last.result.as_ref()
+    let steps = view.summary.phases.iter().filter(|p| !p.designs);
+    let waiting = steps.clone().find(|p| p.status == Status::Result)?;
+    orchard_core::accept::finishes(
+        &waiting.id,
+        steps.map(|p| {
+            (
+                p.id.as_str(),
+                matches!(p.status, Status::Done | Status::LeftOut),
+            )
+        }),
+    )
+    .then_some(waiting.result.as_ref()?)
 }
 
 fn after_acceptance(
@@ -204,7 +204,7 @@ fn after_acceptance(
         send_draft.push(effect(AcceptanceKind::SendDraft));
     }
     AfterAcceptance {
-        ends_with: None,
+        ends_with: Some(result.id.clone()),
         accept,
         only_accept: merges,
         send,
@@ -584,14 +584,21 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
     }
 }
 
+struct Selections {
+    first: Vec<store::FindingChosen>,
+    others: Vec<(String, Vec<store::FindingChosen>)>,
+}
+
 fn sends<'a>(
     findings: Option<&'a SendFindings>,
-    chosen: &'a [store::FindingChosen],
+    chosen: &'a Selections,
     continues: Option<&'a Continues>,
     asks: &'a store::Asks,
 ) -> Option<store::Sends<'a>> {
     (findings.is_some() || continues.is_some()).then(|| store::Sends {
-        findings: findings.map(|sent| (&*sent.review_id, chosen)),
+        findings: findings.map(|sent| (&*sent.review_id, chosen.first.as_slice())),
+        others: &chosen.others,
+        round: findings.and_then(|sent| sent.round),
         goes_on: continues.map(|on| goes_on(on, asks)),
     })
 }
@@ -615,6 +622,7 @@ pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
         name: &step.name,
         part_of: step.phase.as_deref(),
         shares_agent: step.shares_agent(),
+        parallel: step.parallel == Some(true),
         designs: step.is_design(),
         purpose: &step.purpose,
         proof: &step.proof,
@@ -666,8 +674,13 @@ impl Orchard {
             None => None,
         };
         let waits = self.store.news_waits(SPACE, None).await?;
-        let stuck = lock(&self.stuck).clone();
+        let mut stuck = lock(&self.stuck).clone();
         let (accounts, limits) = self.accounts_with_waits().await?;
+        for (phase, (task, account)) in &limits.sign_ins {
+            if let Some(why) = self.tools.why_not(account) {
+                stuck.insert(phase.clone(), (task.clone(), why));
+            }
+        }
         Ok(Around {
             limits,
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
@@ -753,6 +766,23 @@ impl Orchard {
         }))
     }
 
+    async fn approval_links(&self, links: Option<Vec<LinkChoice>>) -> Reply<store::ApprovalLinks> {
+        let choices = links
+            .unwrap_or_default()
+            .into_iter()
+            .map(|one| store::LinkChoice {
+                link: one.link_id,
+                shown: one.shown,
+                comment: one.comment,
+                change: one.change,
+            })
+            .collect();
+        Ok(store::ApprovalLinks {
+            choices,
+            kinds: self.linked().await?.for_access(),
+        })
+    }
+
     pub(super) async fn full_task(&self, task: &str) -> Reply<Task> {
         // Many actions return this view. Keeping it inline in each one overflows
         // a debug worker's stack when the demo plays several actions together.
@@ -819,8 +849,7 @@ impl Orchard {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
             let merges = self.linked_merges(view, &result.id).await?;
-            let mut after = after_acceptance(view, result, project, openings, merges);
-            after.ends_with = Some(result.id.clone());
+            let after = after_acceptance(view, result, project, openings, merges);
             facts.after_ending = Some(Box::new(after));
         }
         if let Some(result) = final_result(view) {
@@ -848,6 +877,12 @@ impl Orchard {
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
         let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let Some(lead) = &mut shown.lead
+            && lead.starts_itself
+            && lead.detail.is_none()
+        {
+            lead.detail = lock(&self.lead_model_waits).get(&view.id).cloned();
+        }
         if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
             && let Some(run) = &mut shown.run
             && run.ending.is_none()
@@ -901,7 +936,7 @@ impl Orchard {
     ) -> bool {
         let mut all = vec![];
         for (id, due) in endings {
-            let Ok(list) = self.effects_now(task, &id, due, Acceptance::Ending).await else {
+            let Ok((_, list)) = self.effects_now(task, &id, due, Acceptance::Ending).await else {
                 return false;
             };
             all.extend(list);
@@ -915,22 +950,25 @@ impl Orchard {
         id: &str,
         due: Option<store::ToCreate>,
         choice: Acceptance,
-    ) -> Reply<Vec<AcceptanceFact>> {
+    ) -> Reply<(bool, Vec<AcceptanceFact>)> {
         let view = self.task_view(task).await?;
         let Some(view) = view.change_of_result(id) else {
-            return Ok(vec![]);
+            return Ok((false, vec![]));
         };
         let candidate = match choice {
             Acceptance::Ending => earlier_result(&view),
             _ => final_result(&view),
         };
         let Some(result) = candidate.filter(|result| result.id == id) else {
-            return Ok(vec![]);
+            return Ok((false, vec![]));
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
         let merges = self.linked_merges(&view, id).await?;
-        Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
+        Ok((
+            true,
+            after_acceptance(&view, result, &project, openings, merges).facts(choice),
+        ))
     }
 
     pub(super) async fn decide(
@@ -1008,6 +1046,10 @@ impl Orchard {
                 self.store.decide(tap, decide).await?
             }
             (None, _) => {
+                // Older pages knew only ordered steps. No missing answer may finish a group.
+                let together = view.change_reviews.iter().any(|review| {
+                    review.result == decision.result_id && !review.reviewers.is_empty()
+                });
                 let seen = decision.effects.unwrap_or_default();
                 let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
                 self.store
@@ -1019,7 +1061,12 @@ impl Orchard {
                             choice,
                         ))
                         .await
-                        .is_ok_and(|now| now == seen)
+                        .is_ok_and(|(finishes, now)| {
+                            now == seen
+                                && decision
+                                    .finishes
+                                    .map_or(!together || !finishes, |shown| shown == finishes)
+                        })
                     })
                     .await?
             }
@@ -1043,7 +1090,7 @@ impl Orchard {
         tap: Tap<'_>,
         findings: Option<&SendFindings>,
         continues: Option<&Continues>,
-    ) -> Reply<(Vec<store::FindingChosen>, store::Asks)> {
+    ) -> Reply<(Selections, store::Asks)> {
         if let Some(on) = continues
             && !self.store.was_made(tap).await?
         {
@@ -1051,7 +1098,22 @@ impl Orchard {
         }
         let chosen = findings.iter().flat_map(|sent| &sent.chosen).cloned();
         let asks = continues.and_then(|on| on.asks.as_ref());
-        Ok((chosen.map(show::chosen).collect(), asks::asked(asks)))
+        let others = findings
+            .and_then(|one| one.others.as_deref())
+            .unwrap_or_default();
+        let choices = Selections {
+            first: chosen.map(show::chosen).collect(),
+            others: others
+                .iter()
+                .map(|one| {
+                    (
+                        one.review_id.clone(),
+                        one.chosen.iter().cloned().map(show::chosen).collect(),
+                    )
+                })
+                .collect(),
+        };
+        Ok((choices, asks::asked(asks)))
     }
 
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
@@ -1318,6 +1380,15 @@ impl OwnerDesk for Orchard {
         self.show_artifact(&self.all_kinds().await?, artifact).await
     }
 
+    async fn look_at_rule(
+        &self,
+        _owner: &str,
+        artifact: &str,
+        look: LookAtRule,
+    ) -> Reply<RuleLook> {
+        self.preview_rule(artifact, look).await
+    }
+
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;
@@ -1391,6 +1462,51 @@ impl OwnerDesk for Orchard {
 
     async fn change_link(&self, owner: &str, link: &str, new: ChangeLink) -> Reply<Artifact> {
         self.set_link(owner, link, new).await
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        let turn = self.owner_turn.lock().await;
+        let kinds = self.linked().await?.for_access();
+        let answers: Vec<_> = new
+            .links
+            .into_iter()
+            .map(|one| store::AccessAnswer {
+                link: one.link_id,
+                shown: one.shown,
+                allow: one.allow,
+            })
+            .collect();
+        let reply = did(self
+            .store
+            .allow_earlier(tap(owner, &new.request_id), &answers, &kinds, now())
+            .await?)?;
+        drop(turn);
+        let skipped = match reply {
+            Did::Before(about) => serde_json::from_str(&about)
+                .map_err(|_| outdated("The earlier answer is missing."))?,
+            Did::Now(skipped) => {
+                self.changed();
+                for answer in answers
+                    .iter()
+                    .filter(|a| a.allow && !skipped.contains(&a.link))
+                {
+                    if let Ok(id) = self.store.artifact_of_link(SPACE, &answer.link).await {
+                        self.rules_soon(&id);
+                    }
+                }
+                skipped
+            }
+        };
+        Ok(AccessResult { skipped })
+    }
+
+    async fn set_task_access(
+        &self,
+        owner: &str,
+        link: &str,
+        set: SetTaskAccess,
+    ) -> Reply<Artifact> {
+        self.allow_at_link(owner, link, set).await
     }
 
     async fn unlink(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
@@ -1502,14 +1618,20 @@ impl OwnerDesk for Orchard {
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks, true).await?;
+                let why = self
+                    .after_news(&one, &account, true)
+                    .await
+                    .err()
+                    .map(|why| why.message);
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = self
-                    .why_no_agent(&account, &one.asks, counts_the_rest(one.step))
-                    .await?;
+                    .after_reset(&one, &account, true)
+                    .await
+                    .err()
+                    .map(|why| why.message);
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1521,6 +1643,7 @@ impl OwnerDesk for Orchard {
                     false => why,
                 };
                 let then = store::ToContinue {
+                    signed_in: one.known.onto,
                     task: one.task,
                     phase: one.phase,
                     generation: one.generation,
@@ -1578,7 +1701,11 @@ impl OwnerDesk for Orchard {
         let continues = continues.await?;
         let later = continues.is_some();
         for one in continues.unwrap_or_default() {
-            let why = self.why_no_agent(&account, &one.asks, true).await?;
+            let why = self
+                .after_news(&one, &account, true)
+                .await
+                .err()
+                .map(|why| why.message);
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
@@ -1618,6 +1745,12 @@ impl OwnerDesk for Orchard {
         let mut tasks = self.store.task_lines(SPACE, None).await?;
         tasks.retain(|task| !task.archived);
         Ok(self.summaries(&tasks))
+    }
+
+    async fn approval_plan(&self, task: &str, off: &str) -> Reply<ApprovalPlan> {
+        let view = self.task_view(task).await?;
+        let named = self.changes_for_approval(&view).await?.and_then(Result::ok);
+        Ok(super::lines::approval_plan(&view, named, off))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
@@ -1790,6 +1923,10 @@ impl OwnerDesk for Orchard {
             model: one.model,
         };
         Ok(all.into_iter().map(shown).collect())
+    }
+
+    async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
+        self.resolve_step(&choice).await
     }
 
     async fn models(&self, account: &str) -> Reply<Models> {
@@ -2717,8 +2854,49 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &accept.request_id);
         // This can ask a tool, so it comes before the lock. What it says comes in its turn.
         let mut asks = BTreeMap::new();
+        let mut agents = BTreeMap::new();
+        let proposed = if accept
+            .starts
+            .iter()
+            .any(|s| s.choices.is_some() || s.agents.is_some())
+            && !self.store.was_made(tap).await?
+        {
+            Some(self.proposal_of(project, accept.proposal).await?)
+        } else {
+            None
+        };
         for one in &accept.starts {
-            let what = asks::asked(one.asks.as_ref());
+            if let Some(view) = &proposed {
+                let line = view
+                    .list
+                    .tasks
+                    .iter()
+                    .find(|line| line.key == one.key)
+                    .ok_or_else(|| refused(store::Refusal::Outdated))?;
+                let optional = accept
+                    .optional
+                    .iter()
+                    .flatten()
+                    .find(|o| o.key == one.key)
+                    .map(|o| optional::chosen(o.chosen.clone()))
+                    .unwrap_or_default();
+                let phases = view.may_start(line, &optional).unwrap_or_default();
+                self.check_plan(
+                    tap,
+                    one.choices.as_deref(),
+                    &phases,
+                    (&one.account_id, one.asks.as_ref()),
+                    one.agents.as_deref(),
+                )
+                .await?;
+            }
+            self.can_ask_steps(tap, one.agents.as_deref()).await?;
+            let what = super::step_plan::task_asks(
+                false,
+                one.asks.as_ref(),
+                one.choices.as_deref(),
+                one.agents.as_deref(),
+            );
             let can = self.can_ask_later(tap, &one.account_id, &what).await;
             asks.insert(&*one.key, (what, can));
         }
@@ -2772,7 +2950,11 @@ impl OwnerDesk for Orchard {
             }
             let account = self.account(&one.account_id).await?;
             if !made {
-                self.same_person(&account.id, &one.signed_in)?;
+                if one.choices.as_ref().is_none_or(|steps| {
+                    steps.len() != one.agents.as_deref().unwrap_or_default().len()
+                }) {
+                    self.same_person(&account.id, &one.signed_in)?;
+                }
                 if let Some((_, Err(why))) = asks.get(&*one.key) {
                     let why = lists::cannot_start(&line.title, why);
                     let why = format!("Nothing was created. {why}");
@@ -2780,6 +2962,13 @@ impl OwnerDesk for Orchard {
                 }
             }
             let policy = self.tools.policy(&account);
+            if let Some(steps) = &one.agents {
+                agents.insert(
+                    one.key.as_str(),
+                    self.step_agents(tap, Some(steps), one.choices.as_deref())
+                        .await?,
+                );
+            }
             chosen.push((one, policy));
         }
         let mut accounts = BTreeMap::new();
@@ -2820,6 +3009,7 @@ impl OwnerDesk for Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let screen = Accept {
+            agents: &agents,
             number: accept.proposal,
             leaves: &leaves,
             starts: &starts,
@@ -2971,12 +3161,33 @@ impl OwnerDesk for Orchard {
             fits("The brief", text, most_for(&now))?;
         }
         let starts = accept.starts_itself.as_ref();
-        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let asks = starts.map_or(store::Asks::NOTHING, |s| {
+            super::step_plan::task_asks(
+                s.keep == Some(true),
+                s.asks.as_ref(),
+                s.choices.as_deref(),
+                s.agents.as_deref(),
+            )
+        });
+        let steps = starts.and_then(|s| s.agents.as_deref());
+        self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
+            let phases: Vec<_> = starts.phases.iter().map(|p| p.phase_id.clone()).collect();
+            self.check_plan(
+                tap,
+                starts.choices.as_deref(),
+                &phases,
+                (&starts.account_id, starts.asks.as_ref()),
+                steps,
+            )
+            .await?;
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (closes, stops) = (seen(accept.closes), workers(&accept.stops));
+        let agents = self
+            .step_agents(tap, steps, starts.and_then(|s| s.choices.as_deref()))
+            .await?;
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let checks = approved_checks(
             starts.and_then(|s| s.checks_accept),
@@ -2992,7 +3203,7 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             undoes: &accept.undoes,
             starts: self
-                .with_the_yes(tap, starts, checks.as_deref(), &phases, &asks)
+                .with_the_yes(tap, starts, &agents, checks.as_deref(), &phases, &asks)
                 .await?,
         };
         let done = did(self.store.accept_brief(tap, task, shown).await?)?;
@@ -3006,13 +3217,44 @@ impl OwnerDesk for Orchard {
     async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
         let tap = tap(owner, &approval.request_id);
         let starts = approval.starts_itself.as_ref();
-        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let asks = starts.map_or(store::Asks::NOTHING, |s| {
+            super::step_plan::task_asks(
+                s.keep == Some(true),
+                s.asks.as_ref(),
+                s.choices.as_deref(),
+                s.agents.as_deref(),
+            )
+        });
+        let steps = starts.and_then(|s| s.agents.as_deref());
+        self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
+            let phases: Vec<_> = starts.phases.iter().map(|p| p.phase_id.clone()).collect();
+            self.check_plan(
+                tap,
+                starts.choices.as_deref(),
+                &phases,
+                (&starts.account_id, starts.asks.as_ref()),
+                steps,
+            )
+            .await?;
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let made = self.store.was_made(tap).await?;
         let view = self.task_view(task).await?;
+        if !made
+            && starts.is_some_and(|s| s.choices.is_none())
+            && approval.changes.as_ref().is_some_and(|changes| {
+                changes.named.iter().any(|change| {
+                    change
+                        .id
+                        .as_deref()
+                        .is_none_or(|id| view.line(id).is_some_and(|line| line.is_out))
+                })
+            })
+        {
+            return Err(refused(store::Refusal::Outdated));
+        }
         let about = (&*view.summary.project, Some(&view));
         // This asks GitHub, so it comes before the turn.
         let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;
@@ -3041,6 +3283,9 @@ impl OwnerDesk for Orchard {
         let closes = seen(approval.closes);
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
+        let agents = self
+            .step_agents(tap, steps, starts.and_then(|s| s.choices.as_deref()))
+            .await?;
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let changes = lines::Read::of(approval.changes);
         let checks = approved_checks(
@@ -3071,23 +3316,25 @@ impl OwnerDesk for Orchard {
                 (None, _) => None,
             },
             starts: self
-                .with_the_yes(tap, starts, checks.as_deref(), &phases, &asks)
+                .with_the_yes(tap, starts, &agents, checks.as_deref(), &phases, &asks)
                 .await?,
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
             rollouts: &rights.given(),
             changes: changes.shown(),
         };
+        let links = self.approval_links(approval.access).await?;
         let seen = approval.effects.unwrap_or_default();
         let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
         let done = did(self
             .store
-            .approve_after(tap, task, shown, &list, |ending| {
+            .approve_after(tap, task, shown, &links, &list, |ending| {
                 Box::pin(self.ending_agrees(task, ending, &seen))
             })
             .await?)?;
         // Switching off the last steps can make earlier work ready for a project rule.
-        if matches!(done, Did::Now(_)) && !seen.is_empty() {
+        let approved = matches!(done, Did::Now(_));
+        if approved && !seen.is_empty() {
             self.create_soon();
         }
         let done = done.map(|published| published.fenced);
@@ -3095,19 +3342,51 @@ impl OwnerDesk for Orchard {
             .await?;
         self.changed();
         self.flags_soon(task).await?;
-        self.full_task(task).await
+        let current = self.full_task(task).await?;
+        if approved {
+            for link in &current.artifacts {
+                self.rules_soon(&link.artifact.id);
+            }
+        }
+        Ok(current)
     }
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, workers(&new.phases));
-        let asks = asks::asked(new.asks.as_ref());
+        let ids: Vec<_> = new.phases.iter().map(|p| p.phase_id.clone()).collect();
+        self.check_plan(
+            tap,
+            new.choices.as_deref(),
+            &ids,
+            (account, new.asks.as_ref()),
+            new.agents.as_deref(),
+        )
+        .await?;
+        self.can_ask_steps(tap, new.agents.as_deref()).await?;
+        let asks = super::step_plan::task_asks(
+            new.keep == Some(true),
+            new.asks.as_ref(),
+            new.choices.as_deref(),
+            new.agents.as_deref(),
+        );
         self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
-        let starts = self.by_itself(tap, account, &new.signed_in, &asks);
+        let agents = self
+            .step_agents(tap, new.agents.as_deref(), new.choices.as_deref())
+            .await?;
+        let starts = self.by_itself(
+            tap,
+            account,
+            &new.signed_in,
+            &asks,
+            agents.len() < phases.len(),
+        );
         let checks = approved_checks(new.checks_accept, new.checks_shown.clone())?;
         let shown = StartsByItself {
             starts: ByItself {
+                keep: new.keep == Some(true),
+                agents: &agents,
                 phases: &phases,
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
@@ -3161,7 +3440,8 @@ impl OwnerDesk for Orchard {
             let by = StartedBy::Tap;
             let head = self.look_before_first(phase, &start.account_id, by).await?;
             let account = self.account(&start.account_id).await?;
-            self.can_ask(&account, &asks, For::Tap).await?;
+            self.check_tap(phase, &account, &asks, &start.signed_in)
+                .await?;
             head
         };
         let _turn = self.owner_turn.lock().await;
@@ -3211,7 +3491,8 @@ impl OwnerDesk for Orchard {
             let (view, position) = self.phase_in_task(phase).await?;
             let attempt = self.look_and_ask(&view, &resume.account_id).await?;
             let account = self.account(&resume.account_id).await?;
-            self.can_ask(&account, &asks, For::Tap).await?;
+            self.check_tap(phase, &account, &asks, &resume.signed_in)
+                .await?;
             self.bring_together(&view, position, &resume, &attempt)
                 .await?
         };
@@ -3773,6 +4054,7 @@ impl OwnerDesk for Orchard {
         self.ask_in_time(account).await;
         let (orchard, id) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.owner_asked(&id)).await?;
+        lock(&self.asked_in_vain).retain(|_, wait| wait.account != account);
         // What was left is not known any more, and the store cannot tell that.
         self.everything_changed();
         self.maybe_free.notify_one();
@@ -4017,7 +4299,11 @@ impl OwnerDesk for Orchard {
     async fn bring_back(&self, owner: &str, task: &str, bring: BringBack) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &bring.request_id);
-        did(self.store.bring_back(tap, task, &bring.left_out).await?)?;
+        let links = self.approval_links(bring.access).await?;
+        did(self
+            .store
+            .bring_back_with_links(tap, task, &bring.left_out, &links)
+            .await?)?;
         self.changed();
         self.full_task(task).await
     }

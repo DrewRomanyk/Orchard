@@ -136,6 +136,8 @@ struct ToLink {
     /// As the owner would write it, see [`Story::named`].
     names: String,
     role: String,
+    #[serde(default, rename = "allowChange")]
+    allow_change: bool,
 }
 
 /// What the owner wrote to a Lead before.
@@ -320,7 +322,8 @@ impl Visitor {
         for account in self.orchard.accounts().await? {
             self.let_spend(&account.id).await?;
         }
-        let (tasks, ()) = tokio::try_join!(self.add_all(), self.agree_to_kinds())?;
+        let (tasks, ()) =
+            tokio::try_join!(Box::pin(self.add_all()), Box::pin(self.agree_to_kinds()))?;
         let (projects, mut all) = tasks;
         for project in projects.values() {
             self.let_a_flag_go_on(project).await?;
@@ -350,14 +353,7 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            let links = told
-                .links
-                .iter()
-                .map(|link| Box::pin(self.link(task, link)));
-            tokio::try_join!(
-                try_join_all(links),
-                Box::pin(self.bring(task, told, told.to))
-            )?;
+            Box::pin(self.bring(task, told, told.to)).await?;
             if !told.rollout.is_empty() {
                 Box::pin(self.let_its_flag_move(task)).await?;
             }
@@ -583,15 +579,23 @@ impl Visitor {
     }
 
     async fn play_phases(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
-        if to == Stand::Design {
-            return Ok(());
-        }
         let account = self.account(&told.account);
         let asks = self.asks(told.asks.clone());
         let by_itself = to == Stand::Approved || told.tries.is_some();
-        // Hold only one read of the task on the stack. The first step waits several times
-        // before acceptance reads the task again on the same debug worker.
-        let task = Box::pin(self.approve(task, account, &asks, by_itself, told.tries)).await?;
+        let approved = if to == Stand::Design {
+            None
+        } else {
+            Some(Box::pin(self.approve(task, account, &asks, by_itself, told.tries)).await?)
+        };
+        // Approval changes what the link card promises. It must not land between reading and confirming it.
+        if self.only.is_none() {
+            let links = told
+                .links
+                .iter()
+                .map(|link| Box::pin(self.link(task, link)));
+            try_join_all(links).await?;
+        }
+        let Some(task) = approved else { return Ok(()) };
         if to == Stand::Approved {
             return Ok(());
         }
@@ -668,6 +672,8 @@ impl Visitor {
     ) -> Reply<Task> {
         let project = &task.summary.project_id;
         let first = ByItself {
+            choices: None,
+            agents: None,
             starts_from: self.orchard.project_view(project).await?.starts_from(),
             account_id: account.into(),
             phases: vec![SeenWorker {
@@ -689,6 +695,7 @@ impl Visitor {
             checks_shown: None,
         };
         let approval = Approval {
+            access: None,
             effects: None,
             request_id: Self::tap(),
             revision: 1,
@@ -792,6 +799,7 @@ impl Visitor {
             attempt: check.attempt,
         };
         let accept = ResultDecision {
+            finishes: Some(shown.change.after_acceptance.is_some()),
             effects: shown
                 .change
                 .after_acceptance
@@ -1043,7 +1051,36 @@ impl Visitor {
             wants: vec![],
             phase_id: None,
         };
-        desk.link_artifact(owner, link).await.map(drop)
+        let mut artifact = desk.link_artifact(owner, link).await?;
+        if !told.allow_change {
+            return Ok(());
+        }
+        for _ in 0..TRIES {
+            let link = artifact
+                .summary
+                .links
+                .iter()
+                .find(|link| &link.task_id == task_id);
+            if let Some(link) = link
+                && let Some(access) = &link.access
+                && access.change == Some(false)
+            {
+                let allow = SetTaskAccess {
+                    request_id: Self::tap(),
+                    number: link.number,
+                    shown: access.shown.clone(),
+                    action: "change".into(),
+                    allow: true,
+                };
+                match desk.set_task_access(owner, &link.id, allow).await {
+                    Err(refusal) if matches!(refusal.error, Problem::Outdated) => {}
+                    done => return done.map(drop),
+                }
+            }
+            sleep(BETWEEN).await;
+            artifact = desk.artifact(&artifact.summary.id).await?;
+        }
+        Err(too_slow())
     }
 
     /// As the page shows it once everything that the design names is linked and was read.

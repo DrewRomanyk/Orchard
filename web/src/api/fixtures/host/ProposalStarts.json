@@ -1,8 +1,20 @@
 [
   {
     "accountId": "claude",
+    "agents": [
+      {
+        "accountId": "codex",
+        "phaseId": "Implement"
+      }
+    ],
     "phases": [
       "Implement"
+    ],
+    "suggestedModels": [
+      {
+        "model": "small",
+        "step": "Review"
+      }
     ]
   },
   {

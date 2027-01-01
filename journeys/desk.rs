@@ -183,6 +183,7 @@ impl Desk {
             read_only: false,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],
@@ -281,6 +282,7 @@ impl Desk {
         let from = self.starts_from().await?;
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,

@@ -135,7 +135,7 @@ test("no rule acts at a draft, and the tap that ends it names what acts from the
   await audit(page);
   lets(orchard, "close");
   await expect(ask).toContainText("Changed while you were here: what your rules do by themselves.");
-  await expect(ask).toContainText("Close without a merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  await expect(ask).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Write a comment can then happen by itself, by your rule, also right away.");
   const go = ask.getByRole("button", { name: "Make ready for review", exact: true });
   await expect(go).toBeDisabled();
   expect(acted()).toEqual([]);
@@ -189,7 +189,7 @@ test("the yes after a draft names what the Lead may do from then on", async ({ p
   lets(orchard, "close", [], "lead");
   const { id } = await drafted(page, orchard);
   orchard.mock.artifacts.happens(id, "pushed", { draft: false });
-  await expect(rested(page)).toContainText("The Lead can then do this without asking you: Close without a merge.");
+  await expect(rested(page)).toContainText("By your rule, the Lead may then do “Close without a merge” without asking you.");
   await audit(page);
   lets(orchard, "close");
   const yes = rested(page).getByRole("button", { name: "Let my rules act" });

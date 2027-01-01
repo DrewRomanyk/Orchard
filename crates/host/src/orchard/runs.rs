@@ -668,6 +668,7 @@ impl Live {
 
 /// All that one process of a run needs.
 struct Ready<'a> {
+    phase: &'a str,
     account: &'a str,
     who: Option<&'a String>,
     adapter: &'a Arc<dyn Adapter>,
@@ -709,7 +710,7 @@ fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignme
     };
     Assignment {
         task: task.into(),
-        model: assignment.model.or_else(|| talk.model.clone()),
+        model: talk.model.clone().or(assignment.model),
         conversation: talk.kept.clone(),
         ..assignment
     }
@@ -996,8 +997,12 @@ impl Orchard {
             ],
         });
 
+        // A replacement would get the original request. A short name could now start a
+        // different model, so that substitution is not covered by the continuation.
+        let would_change_model = talk.goes_on && asked.is_some() && talk.model.as_deref() != asked;
         loop {
             let ready = Ready {
+                phase: &phase,
                 account,
                 who: who.as_ref(),
                 adapter: &adapter,
@@ -1010,7 +1015,9 @@ impl Orchard {
                 Started::Ended(ended, recorded) => (ended, recorded),
                 Started::Stopped => return Ok(None),
                 // The owner's tap was for the same agent and for no other one.
-                Started::NobodyKnown if standing.interrupts && !stopped(told) => {
+                Started::NobodyKnown
+                    if (standing.interrupts || would_change_model) && !stopped(told) =>
+                {
                     return Err(not_the_same(Agent::New(NotSame::UnknownPerson)));
                 }
                 Started::NobodyKnown => {
@@ -1024,6 +1031,7 @@ impl Orchard {
                 }
             };
             if !stopped(told)
+                && !would_change_model
                 && let Some(new) =
                     (self.new_agent_instead(worker, &adapter, (&talk, &ended), told)).await?
             {
@@ -1045,6 +1053,7 @@ impl Orchard {
     ) -> Reply<Started> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let Ready {
+            phase,
             account,
             who,
             adapter,
@@ -1065,6 +1074,10 @@ impl Orchard {
         self.live.goes_on(worker, talk.has_brief);
         // Another agent can take over in the same run.
         self.live.ear(worker, Ear::Before);
+        let request = orchard_store::Asks {
+            model: assignment.model.clone(),
+            effort: assignment.effort.clone(),
+        };
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1135,6 +1148,8 @@ impl Orchard {
             Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
             Person::Unknown => self.store.person_is_unknown(worker).await?,
         }
+        self.check_launch(worker, account, phase, &request, talk)
+            .await?;
         self.is_as_agreed_at_limit(worker, account).await?;
         self.needs_no_tap(worker).await?;
         fault::point("asked again");
@@ -1149,6 +1164,12 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
+        if talk.goes_on
+            && talk.model.is_none()
+            && let Some(model) = asked
+        {
+            self.note_conversation_model(worker, model).await;
+        }
         let default = self.note_default(worker, account, kind, (asked, talk.model.clone()));
         let ended = self.watch(worker, kind, run, events, told).await?;
         // watch captured the choice and time before this wait. A lost lookup leaves the
@@ -1178,6 +1199,67 @@ impl Orchard {
         let token = self.tokens.fresh(command).await;
         let token = token.and_then(|token| token.for_tool());
         token.map_err(|why| Refusal::new(Problem::Blocked, why))
+    }
+
+    /// Preparation may have waited for room or replaced the conversation.
+    async fn check_launch(
+        &self,
+        worker: &Worker,
+        account: &str,
+        phase: &str,
+        request: &orchard_store::Asks,
+        talk: &Talk,
+    ) -> Reply<()> {
+        use super::resolve_start::{Bound, When};
+        use orchard_core::beforehand::Moment;
+        let terms = self.store.launch_terms(worker).await?;
+        let moment = if terms.answer {
+            Moment::Answer
+        } else {
+            Moment::Start
+        };
+        let at = match terms.exact {
+            Some(false) => When::Legacy(moment),
+            Some(true) => When::Approved(moment),
+            None if terms.automatic => When::Approved(moment),
+            None => When::Tap,
+        };
+        if account != terms.account
+            || request.effort != terms.asks.effort
+            || request.model != terms.asks.model && (!talk.goes_on || request.model != talk.model)
+            || terms.same && !talk.goes_on
+        {
+            return Err(Refusal::new(
+                Problem::Blocked,
+                format!("Choose a model for {phase}."),
+            ));
+        }
+        let current = self.account(account).await?;
+        let bound = Bound {
+            phase: &worker.phase,
+            account: &current,
+            asks: &terms.asks,
+            person: terms.person.as_deref(),
+            limited: terms.limited,
+            same: terms.same,
+        };
+        let conversation = talk.goes_on.then_some(talk.model.as_deref());
+        let resolved = self
+            .resolve_named(
+                phase,
+                bound,
+                at,
+                terms.paused && terms.automatic,
+                conversation,
+            )
+            .await?;
+        if super::asks::asked(resolved.agent.asks.as_ref()) != *request {
+            return Err(Refusal::new(
+                Problem::Blocked,
+                orchard_core::beforehand::choose_model(phase),
+            ));
+        }
+        Ok(())
     }
 
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.

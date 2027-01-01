@@ -242,3 +242,77 @@ test("a task with one change looks as before", async ({ page, orchard }) => {
   await expect(lines(page)).toHaveCount(0);
   await expect(page.locator("#main")).not.toContainText("merged");
 });
+
+test("a new change needs the task agent for Build even when only Review remains on the old one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "done";
+  mock.addRevision(task, task.design.latest.text + "\nAlso build the page.", "Sam");
+  task.namesChanges = { changes: [
+    { name: "data", title: "Keep the time", says: "Goes on with the work so far", id: task.id + "-1" },
+    { name: "page", title: "Show the time", says: "New", anew: true },
+  ], out: [] };
+  mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { model: "gpt-small" } };
+  task.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "claude-opus-5" }];
+  mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
+  mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  mock.world.accounts.find((a) => a.id === "acc-codex")!.budget = "not_set";
+  await orchard.open("tasks/t-logs?show=design");
+  const card = page.getByRole("region", { name: "Approve r2" });
+  await expect(card.getByRole("button", { name: /^Agent for Review:/ })).toContainText(/Opus/i);
+  await expect(card).toContainText(/Build · from the (task|project)/);
+  await expect(card).toContainText(/what Codex may spend/i);
+  await expect(card).toContainText("up to 9 runs");
+  await dock(page).getByRole("button", { name: "Approve and start", exact: true }).click();
+  await expect.poll(() => orchard.sent().filter((one) => one.path.endsWith("/approve")).at(-1)?.body).toMatchObject({
+    startsItself: {
+      accountId: "acc-codex", asks: { model: "gpt-small" },
+      phases: [{ phaseId: build!.id }, { phaseId: review!.id }],
+      agents: [{ phaseId: review!.id, accountId: "acc-claude", asks: { model: "claude-opus-5" } }],
+    },
+  });
+});
+
+test("a merged change only lends its steps to the new change", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "done";
+  review!.status = "left_out";
+  const id = task.id + "-1";
+  mock.addRevision(task, task.design.latest.text + "\nAlso build the page.", "Sam");
+  task.namesChanges = { changes: [
+    { name: "data", title: "Keep the time", says: "Merged already", id, merged: true },
+    { name: "page", title: "Show the time", says: "New", anew: true },
+  ], out: [] };
+  mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { model: "gpt-small" } };
+  await orchard.open("tasks/t-logs?show=design");
+  const card = page.getByRole("region", { name: "Approve r2" });
+  await expect(card).toContainText("up to 5 runs");
+  await expect(dock(page)).toContainText("Then Build of “Show the time”");
+  await dock(page).getByRole("button", { name: /^Approve and start/ }).first().click();
+  await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).toMatchObject({
+    startsItself: { phases: [{ phaseId: build!.id }, { phaseId: review!.id }] },
+  });
+});
+
+test("approval leaves a merged change alone even when the design names no changes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "done";
+  review!.status = "left_out";
+  task.plan.merged = ["accepted"];
+  mock.addRevision(task, task.design.latest.text + "\nKeep the same work.", "Sam");
+  mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { model: "gpt-small" } };
+  await orchard.open("tasks/t-logs?show=design");
+  const card = page.getByRole("region", { name: "Approve r2" });
+  const approve = dock(page).getByRole("button", { name: "Approve r2", exact: true }).first();
+  await expect(approve).toBeEnabled();
+  await expect(card).not.toContainText("up to");
+  await expect(dock(page)).not.toContainText("Then Review");
+  await approve.click();
+  await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).toBeDefined();
+  expect(orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).not.toHaveProperty("startsItself");
+});

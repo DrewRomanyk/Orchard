@@ -343,6 +343,7 @@ pub enum Acted {
         asked: bool,
         version: Option<String>,
         made: Option<Named>,
+        direct: bool,
         entry: Option<String>,
     },
     Refused(String),
@@ -534,6 +535,7 @@ struct WhenFile {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ActionFile {
+    effect: Option<String>,
     name: String,
     title: String,
     says: String,
@@ -1742,8 +1744,19 @@ impl Kind {
         let (answer, body) = one_answer(lines)?;
         match (&*answer, question) {
             ("did", _) => {
-                let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
-                self.did(&body, can_ask)
+                let act = self.action(action);
+                if body.get("made").is_some()
+                    && act.is_some_and(|one| {
+                        one.effect == Some(orchard_core::effective::Effect::Comment)
+                    })
+                {
+                    return Err("An action declared as a comment cannot return made. Declare a change if it creates something.".into());
+                }
+                self.did(
+                    &body,
+                    act.is_some_and(|one| one.later.is_some()),
+                    question == "act",
+                )
             }
             ("accountChanged", "act") if self.asks_before.contains(action) => {
                 Ok(Acted::AccountChanged(says(&body)?))
@@ -1781,7 +1794,7 @@ impl Kind {
         Ok(acted)
     }
 
-    fn did(&self, body: &Json, can_ask: bool) -> Result<Acted, String> {
+    fn did(&self, body: &Json, can_ask: bool, direct: bool) -> Result<Acted, String> {
         let body = fields_of(body, &["says", "asked", "version", "made", "entry"])?;
         let asked = match body.get("asked") {
             None => false,
@@ -1797,6 +1810,7 @@ impl Kind {
             says: says(body.get("says").unwrap_or(&Json::Null))?,
             asked,
             version: optional("version")?,
+            direct,
             made: body.get("made").map(|made| self.named(made)).transpose()?,
             entry: optional("entry")?,
         })
@@ -2187,6 +2201,7 @@ fn creates(file: CreatesFile) -> Result<KindAction, String> {
         "creates needs exactly the inputs title (text), text (long_text) and draft (yes_no)".into()
     })?;
     let as_action = ActionFile {
+        effect: None,
         name: CREATE.into(),
         title: file.title,
         says: file.says,
@@ -2218,6 +2233,7 @@ fn ends(file: EndsFile, fields: &[Titled]) -> Result<Ends, String> {
     })?;
     let as_action = ActionFile {
         name: END.into(),
+        effect: None,
         title: file.title,
         says: file.says,
         input: vec![],
@@ -2345,7 +2361,13 @@ fn action(
         })
     });
     let choices = choices.collect::<Result<_, String>>()?;
+    use orchard_core::effective::Effect;
     Ok(KindAction {
+        effect: file.effect.as_deref().map(|effect| match effect {
+            "comment" => Effect::Comment,
+            "merge" => Effect::Merge,
+            _ => Effect::Change,
+        }),
         name: file.name,
         title: file.title,
         says: file.says,
