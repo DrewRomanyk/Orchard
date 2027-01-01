@@ -625,7 +625,6 @@ mod tests {
         assert_eq!(says(Level::Initiative), of_initiative);
     }
 
-    // Guards rights: every task limit wins in isolation and under a wider limit.
     #[test]
     fn task_action_limits() {
         for action in Action::TASK {

@@ -2481,7 +2481,6 @@ async fn a_concurrent_copy_stops_both_a_proposal_and_its_acceptance() -> Result<
     Ok(())
 }
 
-// Guards rights, start: the proposal binds each line, including one the Lead wants to start.
 #[tokio::test]
 async fn a_stricter_line_stays_with_its_task() -> Result<()> {
     use orchard_core::needs_person::{Action, Level};

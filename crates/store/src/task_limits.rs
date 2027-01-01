@@ -331,7 +331,6 @@ INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','t','[]','[]');
         Ok(())
     }
 
-    // Guards rights, data: the same answer at display and dispatch, through a restart and a restore.
     #[tokio::test]
     async fn task_limits_stay_with_one_line() -> Result<()> {
         let dir = tempfile::tempdir().unwrap();
