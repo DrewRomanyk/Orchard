@@ -1,3 +1,4 @@
+// Decides: rights, start
 //! A separate, read-only run. The model receives numbered conversations and can only give
 //! an opinion on each number. The destination and permission for any answer stay in Orchard.
 use orchard_core::review_requests::Opinion;

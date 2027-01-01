@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! The read-only part of a return to an accepted draft. A worker can name only the numbers
 //! in its own brief. Its assessment has no destination, no authority and no operation ID.
 

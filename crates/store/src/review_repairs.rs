@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! A repair spends a try of the original build approval. Taking back the result and
 //! reserving the next generation must succeed together, including after a restart.
 

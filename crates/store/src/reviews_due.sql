@@ -1,3 +1,4 @@
+-- Decides: rights, start
 -- Repeated before reserving a run, handing it the brief, and sending an answer.
 -- A read-only step may have accepted the same files after the builder.
 SELECT payer.budget, (SELECT waiting FROM review_referrals o WHERE o.space=a.space
