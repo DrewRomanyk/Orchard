@@ -962,6 +962,8 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         was: was.map(|last| percent(last.was)),
         steps,
         now,
+        place_warning: one.unread_place.as_ref().map(|(why, _)| why.clone()),
+        place_read_at: one.unread_place.as_ref().and_then(|(_, at)| at.map(moment)),
         numbers: watched
             .map(|(((watch, id), title), last)| {
                 let last = last.filter(|value| watch.crosses(value) || !missing(one, id));
@@ -1756,6 +1758,7 @@ mod tests {
             flag_title: "menu".into(),
             flag_source: "/shop/flags.json#menu".into(),
             place: None,
+            unread_place: None,
             numbers: vec!["a2".into()],
             schedule: Schedule::read(LINES).unwrap(),
             says: String::new(),
@@ -1899,6 +1902,17 @@ mod tests {
 
     fn page(one: &RolloutView) -> Rollout {
         shown(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_finished_flag_still_shows_when_the_place_last_answered() {
+        let mut one = at(100.0, Next::Stands(Why::Moving));
+        one.ended = Some((RolloutEnd::Done, None, 100));
+        let why = "Orchard could not read “Production”.";
+        one.unread_place = Some((why.into(), Some(123)));
+        let shown = page(&one);
+        assert_eq!(shown.place_warning.as_deref(), Some(why));
+        assert_eq!(shown.place_read_at, Some(moment(123)));
     }
 
     #[test]

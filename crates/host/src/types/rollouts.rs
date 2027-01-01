@@ -128,6 +128,10 @@ sent! {
         was: String,
         /// Since when `now` is so.
         since: String,
+        /// A deployment could not be confirmed, also after the last step.
+        place_warning: String,
+        /// When the place last answered, if it ever did.
+        place_read_at: String,
         /// When Orchard does what `now` ends with.
         next_at: String,
         asks: RolloutAsks,

@@ -883,6 +883,7 @@ mod tests {
             flag_title: title.into(),
             flag_source: "/shop/first.json#menu".into(),
             place: None,
+            unread_place: None,
             numbers: vec![],
             schedule: Schedule::read(lines).unwrap(),
             says: String::new(),

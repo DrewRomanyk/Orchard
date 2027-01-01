@@ -142,6 +142,8 @@ pub struct RolloutView {
     pub flag_title: String,
     pub flag_source: String,
     pub place: Option<String>,
+    /// What a look at the deployment could not establish, and when the place last answered.
+    pub unread_place: Option<(String, Option<i64>)>,
     pub numbers: Vec<String>,
     pub schedule: Schedule,
     pub says: String,
@@ -1440,6 +1442,7 @@ async fn live(
         for_owner.join(" ")
     };
     let mut unknown = false;
+    let mut no = !missing.is_empty();
     if let Some(place) = place.filter(|_| !commits.is_empty()) {
         let there = sqlx::query(
             "SELECT a.contains,a.gone,a.why,EXISTS(SELECT 1 FROM flag_sources s
@@ -1469,7 +1472,10 @@ async fn live(
             match answer.as_ref().map(|one| one.is) {
                 Some(Contains::Yes) => {}
                 Some(Contains::No) if proof.is_none() => return Ok(Live::Not(says())),
-                Some(Contains::No) => missing.push(format!("{name} is not running there")),
+                Some(Contains::No) => {
+                    no = true;
+                    missing.push(format!("{name} is not running there"));
+                }
                 _ if proof.is_none() => return Ok(Live::CannotTell(says())),
                 _ => {
                     unknown = true;
@@ -1480,7 +1486,8 @@ async fn live(
     }
     if !missing.is_empty() {
         let why = missing.join(", ") + ".";
-        return Ok(if unknown {
+        // At the end one known rollback counts even if another commit was not read.
+        return Ok(if unknown && !(finishing && no) {
             Live::CannotTell(why)
         } else {
             Live::Not(why)
@@ -1699,6 +1706,47 @@ async fn row(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<
     found.fetch_optional(tx).await
 }
 
+/// A schedule that ended has no next step to explain a missing deployment reading.
+/// The page needs the same evidence as a task that still waits for this flag.
+async fn unread_place(
+    tx: &mut SqliteConnection,
+    row: &SqliteRow,
+    share: Option<f64>,
+) -> Result<Option<(String, Option<i64>)>> {
+    let Some(place) = row.try_get::<Option<&str>, _>("place")? else {
+        return Ok(None);
+    };
+    if row.try_get::<Option<&str>, _>("required_lines")?.is_none()
+        || !matches!(
+            row.try_get::<Option<&str>, _>("ended")?,
+            None | Some("done")
+        )
+        || !share.is_some_and(|s| is(s, 100.0))
+    {
+        return Ok(None);
+    }
+    let last: Option<(String, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT title,read_at,why IS NOT NULL FROM artifacts WHERE space=?1 AND id=?2
+        AND NOT EXISTS(SELECT 1 FROM flag_ends WHERE space=?1 AND rollout=?3 AND begun IS NOT NULL)",
+    )
+    .bind(row.try_get::<&str, _>("space")?)
+    .bind(place)
+    .bind(row.try_get::<&str, _>("id")?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((title, read_at, failed)) = last else {
+        return Ok(None);
+    };
+    let why = if failed {
+        format!("Orchard could not read “{title}”.")
+    } else if let Live::CannotTell(why) = live_now(tx, row, true).await? {
+        format!("In “{title}”, {why}")
+    } else {
+        return Ok(None);
+    };
+    Ok(Some((why, read_at)))
+}
+
 async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView> {
     let (space, id): (&str, String) = (row.try_get("space")?, row.try_get("id")?);
     let moves = sqlx::query(
@@ -1753,7 +1801,9 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         }
         None => None,
     };
+    let seen = observed(row)?.0;
     Ok(RolloutView {
+        unread_place: unread_place(tx, row, seen).await?,
         logs,
         last_report: from_json(row.try_get("missing_since")?)?,
         needs,
@@ -1774,7 +1824,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         ended,
         turn: row.try_get("turn")?,
         at,
-        seen: observed(row)?.0,
+        seen,
         may_be_open: row.try_get("may_be_open")?,
         unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
@@ -1864,7 +1914,8 @@ fn observed(row: &SqliteRow) -> Result<(Option<f64>, bool)> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reach {
     pub share: f64,
-    pub everyone: bool,
+    /// An unreadable deployment blocks a start without retracting what was last known.
+    pub everyone: Option<bool>,
 }
 
 /// One transaction supplies both the report and the test of it at handout.
@@ -1893,7 +1944,7 @@ pub(crate) async fn current(
     for row in &rows {
         let least = all.entry(row.try_get("task")?).or_insert(Some(Reach {
             share: 100.0,
-            everyone: true,
+            everyone: Some(true),
         }));
         let Some(reach) = least else { continue };
         let (share, agreed) = observed(row)?;
@@ -1938,11 +1989,18 @@ pub(crate) async fn current(
             continue;
         };
         reach.share = reach.share.min(share);
-        reach.everyone = reach.everyone
-            && is(share, 100.0)
-            && (begun
-                || row.try_get::<Option<&str>, _>("required_lines")?.is_none()
-                || live(tx, row, true, board).await? == Live::Yes);
+        if !is(share, 100.0) {
+            reach.everyone = Some(false);
+        } else if reach.everyone != Some(false)
+            && !begun
+            && row.try_get::<Option<&str>, _>("required_lines")?.is_some()
+        {
+            match live(tx, row, true, board).await? {
+                Live::Yes => {}
+                Live::NotMerged | Live::Not(_) => reach.everyone = Some(false),
+                Live::CannotTell(_) | Live::OwnerSays(_) => reach.everyone = None,
+            }
+        }
     }
     Ok(all)
 }
@@ -1964,23 +2022,27 @@ pub(crate) async fn report_flags(
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
     let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
     let source = Source::Connector(CONNECTOR);
+    let about = (&*project, Some(&*task));
     let Some(reach) = known.rollout else {
-        return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
+        return words::cannot_read(tx, space, source, about, None).await;
     };
     let (Some(flag), Some(result)) = (flag, result) else {
         return Ok(());
     };
     let on_for = percent(reach.share);
+    let mut points = vec![(Point::FlagSome, reach.share > 0.0)];
+    if let Some(everyone) = reach.everyone {
+        points.push((Point::FlagEveryone, everyone));
+    } else {
+        words::cannot_read(tx, space, source, about, Some(Point::FlagEveryone)).await?;
+    }
     let says = Report {
         space,
         task: &task,
         source,
         result: &result,
         flag: Some(&flag),
-        points: &[
-            (Point::FlagSome, reach.share > 0.0),
-            (Point::FlagEveryone, reach.everyone),
-        ],
+        points: &points,
         on_for: Some(&on_for),
         proof: rollout,
         first: false,

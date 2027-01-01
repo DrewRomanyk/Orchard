@@ -883,10 +883,10 @@ impl Board {
                     word.fresh &= task.rollout.is_some_and(|reach| {
                         let reached = match word.point {
                             Point::FlagEveryone => reach.everyone,
-                            Point::FlagSome => reach.share > 0.0,
+                            Point::FlagSome => Some(reach.share > 0.0),
                             _ => return false,
                         };
-                        reached == word.reached
+                        reached == Some(word.reached)
                     });
                 }
             }

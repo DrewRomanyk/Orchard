@@ -404,3 +404,19 @@ test("the approval names the changes of this flag and the card says which ones s
   await expect(flag(page).getByText(waiting, { exact: true })).toBeVisible();
   await audit(page);
 });
+
+test("an unreadable deployment keeps its last reading on the finished flag", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-index");
+  const placeReadAt = "2026-10-04T18:30:00.000Z";
+  const placeWarning = "Orchard could not read “Production”.";
+  const one = orchard.mock.rolls(task, { state: "done", share: "100%", now: "All of its steps are over.", placeWarning, placeReadAt });
+  await orchard.open("tasks/t-index");
+  const note = flag(page).getByRole("status").filter({ hasText: placeWarning });
+  await expect(note).toBeVisible();
+  await expect(note.locator("time")).toHaveAttribute("datetime", placeReadAt);
+  await audit(page);
+  delete one.placeWarning;
+  delete one.placeReadAt;
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(note).toHaveCount(0);
+});

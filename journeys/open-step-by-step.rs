@@ -129,6 +129,7 @@ struct Menu {
     runs: Contains,
     /// The same for the merge `c2` of a second change.
     second_runs: Option<Contains>,
+    third_runs: Option<Contains>,
     digest: &'static str,
     /// Whether the kind of the flag can do anything.
     is_usable: bool,
@@ -177,6 +178,7 @@ impl Menu {
             measures: 0,
             runs: Contains::No,
             second_runs: None,
+            third_runs: None,
             digest: DIGEST,
             is_usable: true,
             wrote: vec![],
@@ -419,18 +421,10 @@ impl Menu {
     }
 
     async fn look_at_place(&self) -> Result<i64> {
-        self.look_at_merges(None).await
-    }
-
-    async fn look_with_help(&self) -> Result<i64> {
-        self.look_at_merges(Some(Contained {
-            is: Contains::Yes,
+        let third = self.third_runs.map(|is| Contained {
+            is,
             ..Contained::cannot_tell("c3", "Release 8 is there.")
-        }))
-        .await
-    }
-
-    async fn look_at_merges(&self, third: Option<Contained>) -> Result<i64> {
+        });
         let answer = Contained {
             is: self.runs,
             ..Contained::cannot_tell("c1", "Release 7 is there.")
@@ -1340,8 +1334,7 @@ async fn a_review_after_the_merge_counts_only_for_the_work_that_was_merged() -> 
     Ok(())
 }
 
-#[tokio::test]
-async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<()> {
+async fn at_everyone() -> Result<(Menu, String)> {
     let stays = block(STEPS).replace(
         "14 days after everyone has it",
         "stays, because support needs it",
@@ -1366,6 +1359,124 @@ async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<
     menu.later(DAY).await?;
     menu.later(2 * DAY).await?;
     assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+    Ok((menu, wait))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    Failed,
+    Omitted,
+    Says(Contains),
+}
+
+impl Place {
+    async fn read(self, menu: &mut Menu) -> Result<()> {
+        menu.now += 1000;
+        if matches!(self, Self::Failed) {
+            let kind = OfKind {
+                digest: "places".into(),
+                ..OfKind::default()
+            };
+            menu.keep(&menu.place, &kind, Seen::Unknown("No answer.", None))
+                .await?;
+        } else {
+            menu.third_runs = if let Self::Says(answer) = self {
+                Some(answer)
+            } else {
+                None
+            };
+            menu.look_at_place().await?;
+        }
+        menu.look_at_flag().await?;
+        Ok(())
+    }
+
+    fn known(self) -> Option<bool> {
+        match self {
+            Self::Says(Contains::Yes) => Some(true),
+            Self::Says(Contains::No) => Some(false),
+            _ => None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_place_stops_a_start_without_announcing_a_rollback() -> Result<()> {
+    use Contains::*;
+    use Place::*;
+    for (finished, over) in [(true, true), (true, false), (false, false)] {
+        for first in [Failed, Omitted, Says(CannotTell), Says(Yes), Says(No)] {
+            for next in [Says(Yes), Says(No)] {
+                let (mut menu, wait) = at_everyone().await?;
+                let start = if finished { Yes } else { No };
+                Says(start).read(&mut menu).await?;
+                let last = menu.now;
+                if over {
+                    menu.later(DAY).await?;
+                }
+                assert_eq!(menu.view().await?.ended.is_some(), over);
+                let mut before = menu.desk.plan(&menu.task).await?.done.is_some();
+                assert_eq!(before, finished);
+                let mut seen = 0;
+                menu.desk.news(&mut seen).await?;
+                for read in [first, next] {
+                    read.read(&mut menu).await?;
+                    let case = format!(
+                        "finished {finished}, over {over}, {first:?} then {next:?}, now {read:?}"
+                    );
+                    let warning = menu.view().await?.unread_place;
+                    match read {
+                        Failed => {
+                            let (why, at) = warning.unwrap();
+                            assert!(why.contains("could not read"), "{case}: {why}");
+                            assert_eq!(at, Some(last), "{case}");
+                        }
+                        Omitted | Says(CannotTell) => {
+                            let (why, at) = warning.unwrap();
+                            assert!(why.contains("help"), "{case}: {why}");
+                            assert_eq!(at, Some(menu.now), "{case}");
+                        }
+                        Says(Yes | No) => assert!(warning.is_none(), "{case}"),
+                    }
+                    let desk = &menu.desk;
+                    let starts = desk
+                        .store
+                        .to_start("home")
+                        .await?
+                        .iter()
+                        .any(|one| one.task == wait);
+                    let done = desk.plan(&menu.task).await?.done.is_some();
+                    let news = desk.news(&mut seen).await?;
+                    assert_eq!(starts, read.known() == Some(true), "{case}, {news:?}");
+                    assert_eq!(done, read.known().unwrap_or(before), "{case}, {news:?}");
+                    let about: Vec<_> = news
+                        .iter()
+                        .filter(|one| one.contains("Next menu") || one.contains("The flag of"))
+                        .collect();
+                    if before == done {
+                        assert!(about.is_empty(), "{case}, {news:?}");
+                    } else {
+                        assert_eq!(about.len(), 1, "{case}, {news:?}");
+                        assert!(
+                            about[0].contains(if done {
+                                "on for everyone."
+                            } else {
+                                "not on for everyone any more."
+                            }),
+                            "{case}, {news:?}"
+                        );
+                    }
+                    before = done;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<()> {
+    let (mut menu, wait) = at_everyone().await?;
     let next = menu.later(DAY).await?;
     assert!(
         matches!(&next, Next::Stands(Why::CannotTellLive(why)) if why.contains("help")),
@@ -1392,11 +1503,13 @@ async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<
             .iter()
             .any(|w| w.point == Point::FlagSome && w.reached && w.fresh)
     );
-    menu.look_with_help().await?;
+    menu.third_runs = Some(Contains::Yes);
+    menu.look_at_place().await?;
     desk.store.report_flags("home", &rollout).await?;
     assert!(ready().await?);
     assert!(desk.plan(&menu.task).await?.done.is_some());
     // No new report yet. The old yes cannot start another task after a rollback.
+    menu.third_runs = None;
     menu.look_at_place().await?;
     assert!(!ready().await?);
     Ok(())

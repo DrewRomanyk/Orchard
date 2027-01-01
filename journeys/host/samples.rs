@@ -3280,6 +3280,8 @@ pub fn rollout(state: RolloutState) -> Rollout {
         paused: false,
         shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
+        place_warning: Some(s("Orchard could not read “Production”.")),
+        place_read_at: Some(s(AT)),
         since: Some(s(AT)),
         next_at: Some(s(AT)),
         asks: Some(rollout_asks()),

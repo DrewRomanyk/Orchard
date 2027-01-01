@@ -268,6 +268,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
     let quiet = Rollout {
+        place_warning: None,
+        place_read_at: None,
         share: None,
         was: None,
         since: None,
