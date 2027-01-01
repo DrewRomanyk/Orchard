@@ -373,6 +373,8 @@ impl Store {
                     WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
                     AND waiting.done IS NULL AND r.ended='done'
                     AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))
+                OR EXISTS (SELECT 1 FROM merge_yes y WHERE y.space=a.space
+                    AND y.artifact=a.id AND y.ended IS NULL)
                 OR EXISTS (SELECT 1 FROM merge_failures f WHERE f.space=a.space
                     AND f.artifact=a.id AND f.version=a.version AND f.next_at IS NOT NULL)
                 OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND EXISTS (SELECT 1 FROM action_rules r
@@ -1045,7 +1047,7 @@ async fn action_of(
     }))
 }
 
-async fn views(
+pub(crate) async fn views(
     tx: &mut SqliteConnection,
     space: &str,
     id: Option<&str>,

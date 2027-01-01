@@ -223,6 +223,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
             <Head task={whole} accounts={accounts} />
             {task.design.publication && !switches && <TaskActions limits={task.limits} choices={task.optional} />}
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
+            {task.mergeHistory && <section aria-label="Merge history">{task.mergeHistory.map((line, index) => <p key={index}>{line}</p>)}</section>}
             <Covered value={covers}>
               <Place id="task" />
               {dropped && <Dropped task={whole} />}

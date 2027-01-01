@@ -51,6 +51,14 @@ A change can need the work of another one. Then it stands on that one.
 - **A squash makes another commit of the lower one,** so git finds lines of both sides where nobody disagrees. Orchard knows where the upper one began, and compares from there.
 - **No right merges a change that the design left out,** whatever was allowed for its task before.
 
+## One yes for several changes
+
+The list names each change and the commit on its open pull request. It offers the same review as opening that pull request alone. The owner can leave a change out, accept it, or also confirm its merge. An accepted change has only the merge choice left. Merging without checks always needs a choice on that one change.
+
+The Host reads each comparison before taking the SQLite write lock. It tries the selection from the bottom up in one transaction and rolls it back to show what would happen together. The tap names the same selection, reviews and effects. A change that moved is left out with its reason. The Host tries the next one against what still stands, leaving it out too if it would do more than the owner saw.
+
+The acceptances, individual merge confirmations and one receipt for the request commit together. Repeating the tap returns that receipt. Each confirmation then waits, resumes or ends by the same rules as a confirmation given alone.
+
 ## A task from before
 
 It gets one line, and everything that was built and sent for it is of that one. No approval, right, result or decision is touched, so no old yes counts for more. A review of somebody else's pull request has one line too, which nobody can merge.

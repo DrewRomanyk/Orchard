@@ -764,6 +764,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
+        merge_history: None,
         rules_rest: None,
         drafts: None,
         review: view.review.as_ref().map(super::reviews::shown),

@@ -2764,8 +2764,70 @@ fn linked_request(
 }
 
 #[test]
+fn an_approval_cannot_clear_findings_from_the_review_in_orchard() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    pull_kind(&desk);
+    desk.place.script("review", &CLEAR.replace(
+        r#""review": "clear""#,
+        r#""review": "findings", "findings": [{"weight":"matters", "text":"Wrong time.", "evidence":"Read the title."}]"#,
+    ));
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let (task, path, _) = last_of(&orchard, &project);
+    let there = linked_request(&desk, &orchard, &task, false, 0, 0);
+    let result = phase(&orchard.task(&task), "Review")["result"]["id"].clone();
+    // This is the reviewed result already on the open request.
+    desk.place.in_database(async |db| {
+        let sent = sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+                parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,request_there,stood,artifact,line)
+            SELECT p.space,'sent',p.task,r.id,'github','github.com','tide/timer',0,'main','orchard/x',
+                'base',r.files,'Owner','Timer','','',1,'owner',?,'opened',42,'yes','open',?,p.line
+            FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            WHERE r.id=? AND p.review AND r.review='findings'")
+            .bind(text(&there["version"])).bind(text(&there["id"])).bind(text(&result)).execute(db).await.unwrap();
+        assert_eq!(sent.rows_affected(), 1);
+    });
+    let mut rule = rule_by_itself(&orchard, "merge");
+    rule["artifactId"] = there["id"].clone();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let shown = orchard.task(&task);
+    for tap in ["accept", "onlyAccept"] {
+        let after = &shown["afterAcceptance"][tap];
+        assert!(
+            text(&after[0]["says"]).contains("Only you can merge"),
+            "{after}"
+        );
+        assert_eq!(after[0]["fact"]["then"], json!([]));
+    }
+    let (_, tap) = decide(&shown, "Review", "only_accept");
+    orchard.tap(&path, &tap);
+    let file = desk.github.join("all");
+    let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    all[0]["extra"]["approvals"] = 1.into();
+    fs::write(file, all.to_string()).unwrap();
+    orchard.tap(
+        &format!("/api/artifacts/{}/look", text(&there["id"])),
+        &json!({}),
+    );
+    let page = orchard.task(&task);
+    assert!(text(&page["merging"]).contains("Only you can merge"));
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+}
+
+#[test]
 fn only_accept_names_each_independent_merge_even_during_a_pause() {
-    for state in ["waiting", "paused", "queued", "uncertain"] {
+    for state in [
+        "unrequested",
+        "kind only",
+        "waiting",
+        "paused",
+        "queued",
+        "uncertain",
+    ] {
         let desk = Desk::new();
         follows_its_branch(&desk.there, &desk.github);
         works(&desk, "", None);
@@ -2780,7 +2842,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             &orchard,
             &task,
             state == "queued",
-            u32::from(!waiting),
+            u32::from(!waiting && !matches!(state, "unrequested" | "kind only")),
             u32::from(waiting),
         );
         if state != "queued" {
@@ -2788,7 +2850,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             rule["artifactId"] = there["id"].clone();
             if state == "uncertain" {
                 desk.set("kind-lost-merge", true);
-            } else {
+            } else if state != "kind only" {
                 rule["conditions"] = json!([{"field":"approvals","atLeast":1}]);
             }
             orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
@@ -2807,7 +2869,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         let after = &shown["afterAcceptance"];
         assert_eq!(after["accept"], after["onlyAccept"]);
         let kind = match state {
-            "waiting" | "paused" => "merge",
+            "unrequested" | "kind only" | "waiting" | "paused" => "merge",
             _ => state,
         };
         let one = &after["accept"][0];
@@ -2828,6 +2890,22 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         assert_eq!(orchard.refused(&path, &stale).0, 409);
         orchard.tap(&path, &tap);
         assert_eq!(desk.merges(), usize::from(state == "uncertain"));
+        if matches!(state, "unrequested" | "kind only") {
+            assert!(text(&one["says"]).contains("tide/timer#42"), "{one}");
+            assert_eq!(one["fact"]["then"], json!([]), "independent of acceptance");
+            let file = desk.github.join("all");
+            let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            all[0]["extra"]["approvals"] = 1.into();
+            fs::write(file, all.to_string()).unwrap();
+            orchard.tap(
+                &format!("/api/artifacts/{}/look", text(&there["id"])),
+                &json!({}),
+            );
+            until(
+                "the announced rule merges without a request for review",
+                || desk.merges() == 1,
+            );
+        }
         assert!(desk.asked("create").is_empty());
         orchard.stop();
     }
@@ -3127,31 +3205,7 @@ fn accept_together(first: &str, last: &str, how: Together) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let pack = desk.place.path("packs/together");
-    let flow = pack.join("workflows/change");
-    fs::create_dir_all(&flow).unwrap();
-    fs::write(
-        pack.join("pack.json"),
-        json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
-        "skills":[], "workflows":["change"]})
-        .to_string(),
-    )
-    .unwrap();
-    let names = ["Code", "Tests"];
-    let reviews = names.map(|name| json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.","skills":[], "readOnly":true, "review":true}));
-    let mut flow_json = json!({"version":"1.0.0","name":"Change","description":"One change.",
-        "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
-        {"name":"Review","parallel":true,"steps":reviews}]});
-    if skip {
-        flow_json["phases"].as_array_mut().unwrap().push(json!({"name":"Later","optional":"When a report helps.","steps":[
-            {"name":"Report","purpose":"Sum up.","proof":"What changed.","skills":[],"readOnly":true}
-        ]}));
-    }
-    fs::write(flow.join("workflow.json"), flow_json.to_string()).unwrap();
-    fs::write(flow.join("design.md"), DESIGN).unwrap();
-    for name in ["code", "tests"] {
-        desk.place.script(name, "call get_brief {}\ncall finish_phase {\"summary\":\"Checked.\",\"review\":\"clear\",\"scope\":\"inside\",\"gaps\":[]}\nfinish\n");
-    }
+    let names = parallel_reviews(&desk, skip);
     if reopen {
         desk.place.script("tests", r#"call get_brief {}
 call take_messages {}

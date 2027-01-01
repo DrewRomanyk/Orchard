@@ -201,7 +201,7 @@ test("guided choice keeps keyboard focus across steps and keeps the field open w
   await expect(choices.getByRole("button", { name: /^Pull request/ })).toBeFocused();
 
   // Pick Flag (no URL, only `theirs`) and link it directly without calling /api/artifacts/find.
-  await choices.getByRole("button", { name: /^Flag/ }).click();
+  await choices.getByRole("button", { name: /^Flag.*1 known in this project/ }).click();
   const knownFlags = box.getByRole("list", { name: "Known Flag in this project" });
   await knownFlags.getByRole("button", { name: /On.*who-pays/ }).click();
   expect(findCalls, "picking an already-read artifact never calls /api/artifacts/find").toEqual([]);

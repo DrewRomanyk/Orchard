@@ -215,6 +215,7 @@ export class Artifacts {
   readonly folders = new Map<string, T.Kind>();
   /** Empty, so that the story of the tests is about its tasks. */
   readonly all = new Map<string, Kept>();
+  readonly mergeReviews = new Map<string, T.MergeReview>();
   /** By project. */
   readonly #rules = new Map<string, T.ActionRule[]>();
   #number = 0;
@@ -827,6 +828,16 @@ export class Artifacts {
       delete one.held;
     }
     else if (part === "hold") one.held = one.held?.on === undefined && one.held || { number: ++this.#number, by: this.owner, at: at(0) };
+    else if (part === "confirm-merge") {
+      const review = this.mergeReviews.get(id);
+      if (!review?.shown || review.shown !== (body as T.ConfirmMerge).shown || one.version !== review.head || one.mergeOffer?.waiting) throw this.#refuse("outdated", "This change needs another review.");
+      one.mergeOffer = { taskId: review.taskId, number: review.number, waiting: "Waiting for checks.", withdraw: ++this.#number };
+    }
+    else if (part === "withdraw-merge") {
+      const { taskId, number } = body as T.WithdrawMerge;
+      if (one.mergeOffer?.withdraw !== number || one.mergeOffer.taskId !== taskId) throw this.#refuse("outdated", "The confirmation has changed.");
+      one.mergeOffer = { taskId, number: one.mergeOffer.number };
+    }
     else if (part === "after-draft") {
       const { version, again, byItself } = body as T.YesAfterDraft;
       if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");

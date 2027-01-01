@@ -94,6 +94,24 @@ impl From<Listed> for ChangedName {
 }
 
 impl Project {
+    /// All paths as bytes, modes and full object IDs on both sides. The
+    /// preview can omit binary files or clip patches, so it cannot identify
+    /// the difference that the owner approved.
+    pub fn own_difference(&self, from: &Commit, to: &Commit) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        if !self.is_ancestor(from, to)? {
+            return failed("The comparison does not start in the history of this change");
+        }
+        let files = self
+            .diff(
+                &["--raw", "-z", "--no-abbrev", "--ignore-submodules=none"],
+                from,
+                to,
+            )
+            .run(b"")?;
+        Ok(format!("{:x}", Sha256::digest(files)))
+    }
+
     /// A renamed file shows as one removed and one added.
     pub fn changes(&self, from: &Commit, to: &Commit) -> Result<Changes> {
         let counted = self.diff(&["--numstat", "-z"], from, to).run(b"")?;

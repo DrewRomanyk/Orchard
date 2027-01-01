@@ -9,6 +9,7 @@ mod github;
 mod opening;
 mod places;
 mod program;
+mod reviewed;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 mod shop;
@@ -2016,6 +2017,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .and_then(|right| right.get(0)?.get("command"))
         .is_some();
     let one = match field {
+        "picks" => {
+            let mut other = right.unwrap().clone();
+            other[0]["merge"] = json!(true);
+            return vec![other];
+        }
         "acceptUnder" => json!(99),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {
@@ -2358,6 +2364,58 @@ fn tap_a_review(taps: &mut Taps, place: &Place, project: &str) {
     let path = format!("{project}/reviews");
     let start = starting(&shown, &shown["checks"]);
     taps.tap("POST /api/projects/:id/reviews", &path, &start);
+}
+
+fn tap_a_confirmed_merge(left: &mut Vec<taps::Tap>) {
+    let (desk, orchard, task, at, _) = reviewed::reviewed_change();
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    orchard.tap(&format!("{at}/hold"), &json!({}));
+    let shown = orchard.get(&format!("{at}/review-merge"));
+    let line = desk
+        .place
+        .rows(&format!("SELECT id FROM lines WHERE task='{task}'"));
+    let list = format!("/api/tasks/{task}/decide-changes");
+    let picks = json!([{"line":line[0],"artifact":at.trim_start_matches("/api/artifacts/"),
+        "head":shown["head"],"review":shown["shown"],"merge":false,"withoutChecks":false}]);
+    let preview = orchard.tap(&list, &json!({"picks":picks,"shown":"preview"}));
+    assert!(preview["shown"].is_string(), "{preview}");
+    assert_eq!(
+        orchard.get(&format!("{at}/review-merge"))["accepted"],
+        false
+    );
+    let receipt = taps.tap(
+        "POST /api/tasks/:id/decide-changes",
+        &list,
+        &json!({"picks":picks,"shown":preview["shown"]}),
+    );
+    assert_eq!(receipt["rows"], preview["rows"]);
+    let shown = orchard.get(&format!("{at}/review-merge"));
+    assert_eq!(shown["accepted"], true);
+    assert!(desk.place.rows("SELECT number FROM merge_yes").is_empty());
+    let page = taps.tap(
+        "POST /api/artifacts/:id/confirm-merge",
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    let number = &page["mergeOffer"]["withdraw"];
+    assert!(number.is_number(), "{page}");
+    let end = taps.tap(
+        "POST /api/artifacts/:id/withdraw-merge",
+        &format!("{at}/withdraw-merge"),
+        &json!({"taskId":task,"number":number}),
+    );
+    assert!(end["mergeOffer"]["withdraw"].is_null());
+    *left = taps.left;
+    orchard.stop();
+    assert_eq!(
+        desk.place.rows("SELECT ended FROM merge_yes"),
+        ["withdrawn"]
+    );
+    assert_eq!(desk.merges(), 0);
 }
 
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
@@ -4136,6 +4194,7 @@ finish
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
+    tap_a_confirmed_merge(&mut taps.left);
     tap_what_came_back(&mut taps.left);
     tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);

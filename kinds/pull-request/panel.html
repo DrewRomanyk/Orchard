@@ -201,7 +201,7 @@ function conversations({ data, entries, drafts }) {
       said.slice(-3).map(({ by, text }) => h("div", { class: "said" }, h("b", {}, by ?? "Somebody"),
         h("p", { class: "words" }, text))),
       h("div", { class: "row" },
-        draft ? button(`draft-${last}`, "Look at the prepared answer…", () => orchard.suggest("answer", draft.input, draft.id)) : button(`answer-${last}`, "Answer…", () => orchard.suggest("answer", { comment: last })),
+        last && (draft ? button(`draft-${last}`, "Look at the prepared answer…", () => orchard.suggest("answer", draft.input, draft.id)) : button(`answer-${last}`, "Answer…", () => orchard.suggest("answer", { comment: last }))),
         said.at(-1)?.link && out(`open-${last}`, "Open there", said.at(-1).link)));
   };
   return h("section", {}, h("h2", {}, many ? count(many, "open conversation") : "All conversations are resolved"),

@@ -100,7 +100,7 @@ Times are as in GitHub's API, and `link` can be `null`. If all of it is too larg
 | `reviews` | One for each account: its last approval or wish for changes, or else its last review. Those who want changes come first, then the newest. `id`, `by`, `app` (it is no person), `state` (`approved`, `changes_requested`, `commented`, `dismissed`), `may_approve`, `current` (about the newest commit), `at`, `link`. |
 | `awaited` | `name` of a person or team, `code_owner` |
 | `unapproved` | The names behind the field `asked_without_approval`. It is only there if there are any. |
-| `conversations` | `file`, `line` where it is now or `null`, `resolved`, `outdated`, `comments` with the IDs of their entries, the newest 50. Open ones come first. The ID of any comment is the input of `answer`. |
+| `conversations` | Stable thread `id`, `file`, `line` where it is now or `null`, `resolved`, `outdated`, `comments` with the IDs of the entries in this reading, at most the newest 50. `partial` if comments were hidden or left out. Open ones come first. The ID of any comment is the input of `answer`. |
 | `chain` | `number`, `title`, `link`, `head`, `base`, `draft`, `here`. Open pull requests that build on each other, the lowest first, about 20 at most. `here` is this one. Alone, it is the only item. |
 | `queue` | `position` and `state` in the merge queue, or `null` |
 
