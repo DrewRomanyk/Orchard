@@ -199,7 +199,7 @@ test("a change that is out offers nothing that the Host refuses, and one that is
   const design = { ...structuredClone(task.phaseDetails[0]!), id: "t-late-design", name: "Design", designs: true, status: "done" as const };
   const gone = new Set([...onPage!.phaseIds, ...watch!.phaseIds]);
   task.phaseDetails = [design, ...task.phaseDetails.filter(({ id }) => !gone.has(id))];
-  const sent = { ...data!.pullRequest!, shown: { id: "sent-page", tries: 1 }, number: 8, state: "half" as const, stands: undefined, beforeYes: true, draft: true, problem: "GitHub did not answer." };
+  const sent = { ...data!.pullRequest!, shown: { id: "sent-page", tries: 1 }, number: 8, state: "half" as const, stands: undefined, beforeYes: true, holdsAccepted: false, draft: true, problem: "GitHub did not answer." };
   Object.assign(onPage!, { state: "out", out: true, says: "Not in the design any more.", phaseIds: [], pullRequest: sent });
   Object.assign(watch!, { state: "out", out: true, says: "Not in the design any more.", phaseIds: [] });
   Object.assign(task.plan, { words: [], flag: "late-saves" });

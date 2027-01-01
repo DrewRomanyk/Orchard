@@ -2,7 +2,7 @@
 //! two taps that send it. The runner does the sending. See decision 014.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     fmt::Write as _,
     path::PathBuf,
@@ -55,6 +55,28 @@ use crate::types::{
     ResultDecision, SendPullRequest, SendingShown, Sends, SendsThen, StaysThere, Verdict,
     WishToSend,
 };
+
+/// Two windows can send the same change. A refusal or replay ends only its own attempt.
+#[derive(Clone, Default)]
+pub(super) struct Accepting(HashMap<String, usize>);
+
+impl Accepting {
+    pub(super) fn begin(&mut self, change: &str) {
+        *self.0.entry(change.to_owned()).or_default() += 1;
+    }
+
+    pub(super) fn end(&mut self, change: &str) {
+        let count = self.0.get_mut(change).expect("the attempt began");
+        *count -= 1;
+        if *count == 0 {
+            self.0.remove(change);
+        }
+    }
+
+    pub(super) fn contains(&self, change: &str) -> bool {
+        self.0.contains_key(change)
+    }
+}
 
 /// What Orchard writes below the words of somebody else, too.
 pub(super) fn signed(credit: &str) -> String {
@@ -775,6 +797,7 @@ struct Earlier<'a> {
     id: &'a str,
     number: i64,
     what: &'a NewSending,
+    accepted: Option<&'a str>,
     named: Option<&'a String>,
     artifact: Option<&'a String>,
     as_sent: bool,
@@ -832,13 +855,18 @@ impl Earlier<'_> {
     fn speaks_against(&self, result: &str, to: &UpstreamView) -> Option<String> {
         let Self { number, what, .. } = self;
         let (branch, repository) = (&what.branch, &what.repository);
-        let same = what.result == result;
+        // A draft can be sent before there is an accepted result.
+        let same = self.accepted == Some(result) || what.result == result;
         let same_place =
             (&what.host, repository, &what.base) == (&to.host, &to.repository, &to.branch);
         Some(match self.stood {
             Stood::Open if same => {
                 format!("Pull request #{number} was opened for this result already.")
             }
+            Stood::Merged if same && !self.as_sent => format!(
+                "Pull request #{number} was merged after its branch changed. Check whether your work is in {}.",
+                what.base
+            ),
             Stood::Merged if same => format!(
                 "Pull request #{number} was merged with this result, so there is nothing to send. \
                  If Orchard does not find your work in {}, say it by hand.",
@@ -1491,7 +1519,7 @@ impl Orchard {
         let (owner, task, phase) = (owner.to_owned(), task.to_owned(), phase.to_owned());
         self.to_the_end(|orchard| async move {
             // A right to open must not send it first, without the words that the owner saw.
-            lock(&orchard.accepting).insert(change.clone());
+            Arc::make_mut(&mut lock(&orchard.accepting)).begin(&change);
             let done = async {
                 let how = super::owner::Acceptance::Send {
                     draft: send.draft.unwrap_or_default(),
@@ -1503,7 +1531,7 @@ impl Orchard {
                 sent.map_err(accepted)
             };
             let done = done.await;
-            lock(&orchard.accepting).remove(&change);
+            Arc::make_mut(&mut lock(&orchard.accepting)).end(&change);
             done
         })
         .await
@@ -1830,11 +1858,23 @@ impl Orchard {
     /// The one that was opened for the task last, with how it stands now. An old answer is not
     /// enough, because a pull request can be merged at any moment.
     async fn opened_before<'a>(&self, one: &'a SendingView) -> Reply<Option<Earlier<'a>>> {
-        let (id, number, what, named, artifact) = match (&one.state, &one.before) {
-            (SendingState::Opened { number, .. }, _) => {
-                (&one.id, *number, &one.what, &one.named, &one.artifact)
-            }
-            (_, Some(it)) => (&it.id, it.number, &it.what, &it.named, &it.artifact),
+        let (id, number, what, accepted, named, artifact) = match (&one.state, &one.before) {
+            (SendingState::Opened { number, .. }, _) => (
+                &one.id,
+                *number,
+                &one.what,
+                &one.accepted,
+                &one.named,
+                &one.artifact,
+            ),
+            (_, Some(it)) => (
+                &it.id,
+                it.number,
+                &it.what,
+                &it.accepted,
+                &it.named,
+                &it.artifact,
+            ),
             (_, None) => return Ok(None),
         };
         let request = self.request(what)?;
@@ -1854,6 +1894,7 @@ impl Orchard {
             return Ok(None);
         };
         Ok(Some(Earlier {
+            accepted: accepted.as_deref(),
             id,
             number,
             what,
@@ -2004,26 +2045,32 @@ impl Orchard {
             return Ok(all);
         }
         let ids: Vec<_> = changes.iter().map(|(task, _)| &*task.id).collect();
-        // Before what was sent. The other way round, one that goes out in between is in neither, and
-        // the owner would be asked for what they just did.
-        let accepting = lock(&self.accepting).clone();
-        let due = self.store.to_create(SPACE).await?;
-        fault::point("way read");
-        let sent = self.store.sendings_of(SPACE, &ids).await?;
+        // An owner can accept and send between these reads. Compare snapshots by identity:
+        // even a tap that began and ended while we read the store leaves a different Arc.
+        let (accepting, sent) = loop {
+            let accepting = Arc::clone(&lock(&self.accepting));
+            fault::point("way read");
+            let sent = self.store.sendings_of(SPACE, &ids).await?;
+            if Arc::ptr_eq(&accepting, &lock(&self.accepting)) {
+                break (accepting, sent);
+            }
+        };
         let projects = self.store.projects(SPACE).await?;
         let noes = self.store.noes_to_wishes(SPACE).await?;
         let requests: Vec<_> = linked.pull_requests().collect();
         let ids: Vec<_> = requests.iter().map(|one| one.id.as_str()).collect();
         let by_hand = self.store.linked_changes(SPACE, &ids).await?;
         for (task, change) in changes {
-            let Some(result) = show::last_result(task, change) else {
+            // Review can be reopened after the inbox was read. Only ask about work that
+            // was still accepted when we read what was sent.
+            let Some(result) = sent.accepted.get(change).map(String::as_str) else {
                 continue;
             };
-            let mut last = sent.get(&task.id).into_iter().flatten();
+            let mut last = sent.by_task.get(&task.id).into_iter().flatten();
             let last = last.find(|one| one.line == *change);
             let project = projects.iter().find(|one| one.id == task.project);
             // What another change sent takes this one no further.
-            let own = sent.get(&task.id).into_iter().flatten();
+            let own = sent.by_task.get(&task.id).into_iter().flatten();
             let own: Vec<_> = own.filter_map(|one| one.artifact.as_ref()).collect();
             let words = task.plan.words.iter().rev();
             let mut by_owner = words.filter(|word| {
@@ -2071,7 +2118,8 @@ impl Orchard {
                 opens_itself: accepting.contains(change)
                     || match (
                         project,
-                        due.iter()
+                        sent.due
+                            .iter()
                             .find(|one| super::may_create::covers(one, change)),
                     ) {
                         (Some(project), Some(one)) => self.opening(one, project).await?.is_some(),
@@ -2097,7 +2145,7 @@ impl Orchard {
                     Some(project) if is_base(project, &one.what.base) => &one.what.base,
                     _ => "the project's base branch",
                 },
-                newest: one.what.result == result,
+                newest: one.accepted.as_deref() == Some(result),
                 let_be: one.let_be,
             });
             all.insert(change.clone(), show::after_yes(last, way));

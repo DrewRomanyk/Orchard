@@ -850,7 +850,7 @@ export class Mock {
     const rests = { section: "waiting", kind: "waiting", detail: "It is accepted and not merged, and nobody works on it." } as const;
     if (phaseDetails.some(({ delivery }) => delivery?.state === "failed") || wish?.state === "asks") return undefined;
     if (sent) {
-      const newest = sent.resultId === this.#delivered(task);
+      const newest = sent.holdsAccepted;
       if (sent.state !== "opened" && !(sent.state === "half" && sent.letBe)) return undefined;
       if (sent.stands === "open") return newest ? undefined : opens("What you accepted last is not in its pull request yet.");
       if (newest && sent.stands === "merged" && !this.#saidNotMerged(task)) {
@@ -860,7 +860,7 @@ export class Mock {
     const isOpen = ({ id, kindId, fields, links }: Pick<T.Artifact, "id" | "kindId" | "fields" | "links">) => kindId === "orchard/pull-request" && id !== sent?.artifactId
       && fields.some(({ name, value }) => name === "state" && value === "open") && links.some(({ taskId, confirmed }) => taskId === task.id && confirmed);
     if ([...this.artifacts.all.values()].some(isOpen)) return undefined;
-    if (sent && (sent.state === "half" || sent.resultId === this.#delivered(task))) return rests;
+    if (sent && (sent.state === "half" || sent.holdsAccepted)) return rests;
     return saidNo || !this.project(task.projectId).upstream ? rests : opens(`It is accepted${withoutOf(phaseDetails)}. Its pull request waits for you to open it.`);
   }
 
@@ -2056,7 +2056,7 @@ export class Mock {
     const id = randomUUID();
     task.pullRequest = {
       ...(before ?? { left: [], changed: false, notLinked: false }), shown: { id, tries: 1 }, state: "sending", resultId: phase.result.id, work: phase.result.commit, host, repository, base, branch: before?.branch ?? `orchard/${task.id}`,
-      commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, allowedBy: task.drafts.says,
+      commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, holdsAccepted: false, allowedBy: task.drafts.says,
     };
     if (!before) this.#becomes.add(task.id);
     task.afterAcceptance = { hasWork: true, accept: [], onlyAccept: [], sendDraft: [], send: [], nothing: "The draft is on its way." };
@@ -2161,7 +2161,7 @@ export class Mock {
     const { artifactId } = task.pullRequest ?? {};
     if (sends.becomes && !sends.onto) this.#becomes.add(task.id);
     else if (!sends.onto) this.#becomes.delete(task.id);
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, beforeYes: false, work: now.changes.to, notLinked: false };
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, beforeYes: false, holdsAccepted: true, work: now.changes.to, notLinked: false };
     if (sends.onto) Object.assign(task.pullRequest, { onto: true, ...(artifactId !== undefined && { artifactId }), number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
     delete task.wish;
     this.#noes.delete(task.id);
@@ -3479,6 +3479,8 @@ export class Mock {
       if (b.findings && !this.reviews.sent(phase, b.findings)) throw outdated("There is a newer review than the one on your screen.");
       this.#backAgain(task);
       this.#openFor(task, b.opens);
+      const sent = this.#one(task, { result: b.resultId }).pullRequest;
+      if (sent) sent.holdsAccepted = false;
       for (const p of undone) delete p.result;
       // They begin anew. The reopened one goes on.
       for (const p of later) this.#wrote.delete(p.id);
@@ -3524,7 +3526,10 @@ export class Mock {
         this.#staged(task);
         if (task.wish?.state === "waits") task.wish.state = "asks";
         const [sent, last] = [task.pullRequest, task.phaseDetails.findLast((p) => !p.readOnly)?.result];
-        if (sent?.beforeYes && last?.commit === sent.work) Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
+        if (sent?.beforeYes) {
+          sent.beforeYes = false;
+          if (last?.commit === sent.work) Object.assign(sent, { holdsAccepted: true, resultId: this.#delivered(task) });
+        }
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);

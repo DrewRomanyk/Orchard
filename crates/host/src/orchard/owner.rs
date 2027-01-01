@@ -181,7 +181,7 @@ fn after_acceptance(
         .line
         .sending
         .as_ref()
-        .is_some_and(|s| s.of_design && view.line.result.as_ref() != Some(&s.what.result))
+        .is_some_and(|s| s.of_design && s.accepted.is_none())
         && sent
             .is_some_and(|s| s.work == result.commit && (sending || open.is_some() && !s.changed));
     let nothing = if sending {
@@ -1072,7 +1072,7 @@ impl Orchard {
                     ..becomes
                 });
             }
-            sent.before_yes = one.of_design && view.line.result.as_ref() != Some(&one.what.result);
+            sent.before_yes = one.of_design && view.line.result.is_none();
         }
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;

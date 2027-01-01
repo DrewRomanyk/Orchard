@@ -317,6 +317,7 @@ test("a project without a repository on GitHub leads to its settings", async ({ 
 function later(task: ReturnType<typeof accepted>, id = "res-later") {
   const last = task.phaseDetails.at(-1)!;
   last.result = { ...last.result!, id };
+  if (task.pullRequest) task.pullRequest.holdsAccepted = task.pullRequest.resultId === id;
 }
 
 test("another one takes the place of what stopped, once, and says what stays at GitHub", async ({ page, orchard }) => {
@@ -444,7 +445,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250",
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, holdsAccepted: true, work: "8fb29250",
   };
   mock.sent(task);
   await expect(part).toContainText("Did not finish.");
@@ -502,7 +503,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, draft: false, notLinked: false, beforeYes: false, holdsAccepted: true, work: "8fb29250", number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);
@@ -543,7 +544,7 @@ test("the filled button is what helps now: more work while something is wrong th
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, holdsAccepted: true, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);
@@ -617,7 +618,7 @@ function mergeable(orchard: Orchard): string {
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, holdsAccepted: true, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);
@@ -736,7 +737,7 @@ test("a later commit is no draft and opens nothing", async ({ page, orchard }) =
   const task = accepted(orchard);
   task.pullRequest = {
     shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-index", commit: "8fb29250",
-    title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com/tide/timer/pull/7",
+    title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, holdsAccepted: false, work: "8fb29250", number: 7, address: "https://github.com/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   await card(page).getByRole("button", { name: "Add latest commit" }).click();
@@ -777,6 +778,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   await expect(part).not.toContainText("by themselves");
 
   task.pullRequest!.resultId = "res-older";
+  task.pullRequest!.holdsAccepted = false;
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Add latest commit" }).click();
   await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
@@ -962,7 +964,7 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, holdsAccepted: true, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);
@@ -1039,7 +1041,7 @@ for (const where of ["local", "send", "open", "automatic", "offline", "waiting",
       if (where === "merging") task.merging = "The merge is in progress.";
       if (where === "automatic") task.merging = "GitHub can merge it automatically.";
       const pr = orchard.mock.artifacts.get(mergeable(orchard));
-      Object.assign(task.pullRequest!, { beforeYes: true, work: last.result!.commit });
+      Object.assign(task.pullRequest!, { beforeYes: true, holdsAccepted: false, work: last.result!.commit });
       pr.fields.push({ name: "auto_merge", title: "Automatic merge", type: "yes_no", value: where === "automatic" });
       orchard.mock.artifacts.changed(pr);
     }

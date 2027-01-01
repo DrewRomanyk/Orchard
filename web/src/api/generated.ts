@@ -5783,8 +5783,10 @@ export type SentPullRequest = {
   /** Send it back with Finish, or with one that comes after it. */
   shown: SendingShown,
   state: SendingState,
-  /** The accepted result that it has. The task can have a later one. */
+  /** The result it was sent for. */
   resultId: string,
+  /** It holds the current accepted result, even after a second review of the same work. */
+  holdsAccepted: boolean,
   host: string,
   repository: string,
   base: string,
@@ -5813,7 +5815,7 @@ export type SentPullRequest = {
   /** It was opened as a draft, or should be. */
   draft: boolean,
   /**
-   * The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+   * The approved design let Orchard send it, and this change has no accepted result yet.
    * `result_id` can then be one that waits for its checks, or that was sent back.
    */
   beforeYes: boolean,

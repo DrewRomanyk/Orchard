@@ -200,7 +200,7 @@ pub use rollouts::{
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
-    SendingView, Stood, There, Unlinked,
+    SendingView, Sendings, Stood, There, Unlinked,
 };
 pub use sessions::Role;
 pub use sqlx::Error;
