@@ -1104,7 +1104,7 @@ fn before_log_readers(place: &Place) {
             ))
             .remove(0)
     };
-    let facts = view("phase_facts").replace("p.rollout, ", "");
+    let facts = view("phase_facts").replace("p.rollout, p.review_task, ", "");
     place.rows(&format!("DROP VIEW phase_facts; {facts}"));
     place.rows(
         "DROP VIEW phase_owners;
@@ -1119,6 +1119,7 @@ fn before_log_readers(place: &Place) {
         "DROP TABLE log_readings",
         "DROP TABLE log_readers",
         "DROP TABLE logs_go_to",
+        "ALTER TABLE phases DROP COLUMN review_task",
         "ALTER TABLE phases DROP COLUMN rollout",
         "ALTER TABLE rollouts DROP COLUMN found",
     ] {
@@ -1149,9 +1150,12 @@ fn going_back_before_log_readers_restores_the_previous_views_and_data() {
     let now = schema();
     assert_eq!(now.len(), 7);
     for view in ["phase_owners", "phase_facts"] {
-        assert!(now.iter().any(
-            |sql| sql.starts_with(&format!("CREATE VIEW {view} ")) && sql.contains("p.rollout")
-        ));
+        assert!(
+            now.iter()
+                .any(|sql| sql.starts_with(&format!("CREATE VIEW {view} "))
+                    && sql.contains("p.rollout")
+                    && sql.contains("p.review_task"))
+        );
     }
     assert!(place.rows("SELECT provider FROM logs_go_to").is_empty());
     assert_eq!(orchard.task(&task)["id"], task);
