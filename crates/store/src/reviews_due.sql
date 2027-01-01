@@ -17,6 +17,7 @@ FROM review_rights a
 JOIN phases p ON p.space=a.space AND p.task=a.task AND p.id=a.builder AND NOT p.read_only
 JOIN beforehand f ON f.number=a.starts_with AND f.task=a.task AND f.space=a.space AND f.ended IS NULL
 JOIN beforehand_phases h ON h.number=f.number AND h.phase=p.id AND NOT h.retired AND h.request_stop IS NULL
+JOIN accounts payer ON payer.space=a.space AND payer.id=coalesce(h.agent,f.account)
 JOIN plans plan ON plan.space=a.space AND plan.task=a.task AND plan.done IS NULL AND plan.version=f.plan
 JOIN draft_rights g ON g.space=a.space AND g.task=a.task AND g.number=a.draft AND g.ended_at IS NULL
 JOIN kind_yes y ON y.space=a.space AND y.number=a.kind_yes AND y.kind=g.kind AND y.ended_at IS NULL
@@ -68,4 +69,3 @@ AND NOT EXISTS (SELECT 1 FROM drops WHERE space=a.space AND task=a.task AND (tak
 AND NOT EXISTS (SELECT 1 FROM link_news u WHERE u.space=l.space AND u.link=l.id AND u.seq=n.seq AND u.state='dismissed')
 AND NOT EXISTS (SELECT 1 FROM held_tasks WHERE space=a.space AND task=a.task)
 AND NOT EXISTS (SELECT 1 FROM left_out WHERE space=a.space AND task=a.task AND at>=a.at)
-ORDER BY a.number,n.seq

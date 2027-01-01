@@ -172,6 +172,9 @@ use orchard_core::{Disposition, Trigger, review_requests::MOST};
 pub struct ReviewPermission {
     pub builder: String,
     pub account: String,
+    // Observed by the Host. A repeat of the original tap need not observe it again.
+    #[serde(skip)]
+    pub known_as: Option<String>,
     pub reviewers: Vec<String>,
     pub starts: i64,
     pub rounds: i64,
@@ -239,14 +242,17 @@ pub(crate) async fn approve(
     }
     let saved = sqlx::query(
         "INSERT INTO review_rights(space,task,publication,builder,revision,pause,starts_with,draft,
-            kind_yes,overrides,reviewers,since,starts,rounds,answer,owner,at)
+            kind_yes,overrides,reviewers,since,starts,rounds,answer,owner,at,sign_outs,known_as)
         SELECT d.space,d.task,d.publication,p.id,d.revision,d.pause,b.number,d.number,y.number,
             (SELECT coalesce(max(number),0) FROM kind_overrides WHERE space=d.space AND kind=d.kind),?5,
-            (SELECT coalesce(max(seq),0) FROM events),?6,?7,?8,?9,CAST(unixepoch('subsec')*1000 AS INTEGER)
+            (SELECT coalesce(max(seq),0) FROM events),?6,?7,?8,?9,CAST(unixepoch('subsec')*1000 AS INTEGER),
+            payer.sign_outs,?10
         FROM draft_rights d JOIN kind_yes y ON y.space=d.space AND y.kind=d.kind AND y.ended_at IS NULL
         JOIN beforehand b ON b.space=d.space AND b.task=d.task AND b.publication=d.publication
             AND b.revision=d.revision AND b.ended IS NULL AND b.answers IS NULL AND NOT b.designs
         JOIN beforehand_phases h ON h.number=b.number AND h.space=b.space AND coalesce(h.agent,b.account)=?4
+        JOIN accounts payer ON payer.space=b.space AND payer.id=?4 AND payer.signed_out IS NOT 1
+            AND (?10 IS NULL OR payer.checked_name=?10)
         JOIN phases p ON p.space=b.space AND p.task=b.task AND p.id=h.phase AND p.id=?3
             AND p.line IS NOT NULL AND NOT p.read_only AND NOT p.designs
         WHERE d.space=?1 AND d.task=?2 AND d.ended_at IS NULL
@@ -258,7 +264,7 @@ pub(crate) async fn approve(
     )
     .bind(space).bind(task).bind(&choice.builder).bind(&choice.account)
     .bind(json(&choice.reviewers)).bind(choice.starts).bind(choice.rounds).bind(choice.answer)
-    .bind(tap.owner).execute(tx).await?;
+    .bind(tap.owner).bind(&choice.known_as).execute(tx).await?;
     Ok(saved.rows_affected() == 1)
 }
 
@@ -317,11 +323,21 @@ async fn pending(
     now: i64,
 ) -> Result<Vec<PendingReview>> {
     let mut found = vec![];
-    let rows = sqlx::query(include_str!("reviews_due.sql"))
-        .bind(space)
-        .bind(task)
-        .fetch_all(&mut *tx)
-        .await?;
+    let rows = sqlx::query(concat!(
+        include_str!("reviews_due.sql"),
+        " AND ",
+        crate::beforehand::confirmed_sign_in!(
+            "payer",
+            "iif(h.agent IS NULL,f.signed_in,h.person)",
+            "a.sign_outs",
+            "a.known_as"
+        ),
+        " ORDER BY a.number,n.seq"
+    ))
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
     for row in rows {
         let task: String = row.try_get("task")?;
         if Touches::Task(&task).refused(tx, space).await?.is_some() {
@@ -519,6 +535,16 @@ impl Store {
         let worker = next_run(&mut tx, space, &phase, None, agent.base, &order, true)
             .await?
             .worker;
+        sqlx::query(
+            "UPDATE runs SET allowed_as=(SELECT known_as FROM review_rights WHERE number=?)
+             WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(one.permission)
+        .bind(space)
+        .bind(&phase)
+        .bind(worker.generation)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO run_deadlines(space,phase,generation,at) VALUES (?,?,1,unixepoch()+900)",
         )

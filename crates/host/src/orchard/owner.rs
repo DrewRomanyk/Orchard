@@ -3465,9 +3465,14 @@ impl OwnerDesk for Orchard {
             changes: changes.shown(),
         };
         let mut links = self.approval_links(approval.access).await?;
+        let known_as = match &approval.reviews {
+            Some(choice) if !made => self.confirm_sign_in(tap, &choice.account_id).await?,
+            _ => None,
+        };
         links.reviews = approval.reviews.map(|choice| store::ReviewPermission {
             builder: choice.phase_id,
             account: choice.account_id,
+            known_as,
             reviewers: choice.reviewers,
             starts: choice.starts,
             rounds: choice.rounds,

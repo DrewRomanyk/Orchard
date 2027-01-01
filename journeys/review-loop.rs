@@ -639,7 +639,12 @@ fn lifting_a_personal_hold_neither_posts_a_waiting_answer_nor_starts_a_reader() 
     }
 }
 
-fn review_permissions(answer: Option<bool>, lift: Option<&str>) {
+#[test]
+fn an_unidentified_return_cannot_start_a_review_after_acceptance() {
+    review_permissions(Some(true), Some("sign_out"));
+}
+
+fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
     let program = review_build(&place);
@@ -716,7 +721,33 @@ finish
     look(&orchard, &change);
     look(&orchard, &change);
     assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
-    if let Some(action) = lift {
+    if stop == Some("sign_out") {
+        use orchard_store::{SignIn, Store};
+        orchard.stop();
+        let database = place.data().join("private/orchard.db");
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let store = Store::open(&database).await.unwrap();
+            let waiting = || store.pending_reviews("home", Some(&task), i64::MAX);
+            assert_eq!(waiting().await.unwrap().len(), 2);
+            for sign_in in [SignIn::Uncertain, SignIn::In(None)] {
+                store
+                    .observed_person("home", STAND_IN, sign_in)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(waiting().await.unwrap().len(), 2);
+            for sign_in in [SignIn::Out, SignIn::In(None)] {
+                store
+                    .observed_person("home", STAND_IN, sign_in)
+                    .await
+                    .unwrap();
+            }
+            assert!(waiting().await.unwrap().is_empty());
+            store.close().await;
+        });
+        return;
+    }
+    if let Some(action) = stop {
         let path = format!("/api/projects/{project}/needs-person");
         let held = orchard.tap(&path, &json!({"action":action}));
         let choice = held
@@ -740,7 +771,7 @@ finish
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
     let orchard = start();
-    if answer.is_none() || lift == Some("start") {
+    if answer.is_none() || stop == Some("start") {
         look(&orchard, &change);
         assert!(orchard.task(&task)["drafts"].get("reviews").is_none());
         assert_eq!(
@@ -751,7 +782,7 @@ finish
         assert!(service.questions("act").is_empty());
         return;
     }
-    if answer == Some(false) || lift == Some("answer") {
+    if answer == Some(false) || stop == Some("answer") {
         until("both questions reach the owner", || {
             place.number("SELECT count(*) FROM review_referrals") == Some(2)
         });

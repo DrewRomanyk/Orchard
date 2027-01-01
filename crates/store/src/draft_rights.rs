@@ -285,7 +285,7 @@ pub(crate) async fn view(
     };
     let current = sqlx::query(
         "SELECT a.builder, coalesce(h.agent,b.account) AS account,
-        a.reviewers, a.starts, a.rounds, a.answer FROM review_rights a
+        a.reviewers, a.starts, a.rounds, a.answer, a.known_as FROM review_rights a
         JOIN beforehand b ON b.number=a.starts_with AND b.ended IS NULL
         JOIN beforehand_phases h ON h.number=b.number AND h.phase=a.builder AND NOT h.retired
         WHERE a.space=? AND a.task=? AND a.draft=? AND a.ended IS NULL",
@@ -300,6 +300,7 @@ pub(crate) async fn view(
             Ok(crate::ReviewPermission {
                 builder: row.try_get("builder")?,
                 account: row.try_get("account")?,
+                known_as: row.try_get("known_as")?,
                 reviewers: from_json(row.try_get("reviewers")?)?,
                 starts: row.try_get("starts")?,
                 rounds: row.try_get("rounds")?,

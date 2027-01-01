@@ -208,6 +208,7 @@ impl Orchard {
     async fn start_reading_reviews(&self, one: &PendingReview) -> Reply<()> {
         let account = self.account(&one.account).await?;
         let rest = self.reader_can_begin(&account, &one.asks).await?;
+        self.name_when_asked(&account.id).await?;
         let bound = Bound {
             phase: &one.builder,
             account: &account,

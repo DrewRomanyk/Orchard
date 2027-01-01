@@ -3407,6 +3407,8 @@ CREATE TABLE IF NOT EXISTS review_rights (
     pause INTEGER NOT NULL,
     starts_with INTEGER NOT NULL REFERENCES beforehand(number),
     draft INTEGER NOT NULL REFERENCES draft_rights(number),
+    sign_outs INTEGER,
+    known_as TEXT,
     kind_yes INTEGER NOT NULL,
     overrides INTEGER NOT NULL DEFAULT 0,
     reviewers TEXT NOT NULL CHECK (json_type(reviewers) = 'array' AND json_array_length(reviewers) > 0),
