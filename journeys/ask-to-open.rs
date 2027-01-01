@@ -3094,21 +3094,36 @@ fn a_link_by_hand_leaves_the_other_change_waiting_to_open() {
 #[test]
 fn only_the_last_acceptance_of_a_review_group_opens_the_pull_request() {
     for [first, last] in [["Tests", "Code"], ["Code", "Tests"]] {
-        accept_together(first, last, false, false);
+        accept_together(first, last, Together::End);
     }
 }
 
 #[test]
 fn accepting_a_peer_changes_what_the_other_tap_will_do() {
-    accept_together("Tests", "Code", true, false);
+    accept_together("Tests", "Code", Together::Race);
 }
 
 #[test]
 fn skipping_a_step_after_parallel_review_opens_the_result_that_closed_the_group() {
-    accept_together("Tests", "Code", false, true);
+    accept_together("Tests", "Code", Together::Skip);
 }
 
-fn accept_together(first: &str, last: &str, race: bool, skip: bool) {
+#[test]
+fn reopening_a_peer_brings_back_the_report_before_the_next_acceptance() {
+    accept_together("Tests", "Code", Together::Reopen);
+}
+
+enum Together {
+    End,
+    Race,
+    Skip,
+    Reopen,
+}
+
+fn accept_together(first: &str, last: &str, how: Together) {
+    let race = matches!(how, Together::Race);
+    let skip = matches!(how, Together::Skip | Together::Reopen);
+    let reopen = matches!(how, Together::Reopen);
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
@@ -3137,11 +3152,24 @@ fn accept_together(first: &str, last: &str, race: bool, skip: bool) {
     for name in ["code", "tests"] {
         desk.place.script(name, "call get_brief {}\ncall finish_phase {\"summary\":\"Checked.\",\"review\":\"clear\",\"scope\":\"inside\",\"gaps\":[]}\nfinish\n");
     }
+    if reopen {
+        desk.place.script("tests", r#"call get_brief {}
+call take_messages {}
+call finish_phase {"summary":"Checked.","review":"clear","scope":"inside","gaps":[],"handled":"$ids"}
+finish
+"#);
+        desk.place.script(
+            "report",
+            "call get_brief {}\ncall finish_phase {\"summary\":\"Ready.\",\"gaps\":[]}\nfinish\n",
+        );
+    }
     let orchard = Orchard::start(&desk.place);
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     merges_by_itself(&orchard, &project);
-    allow(&orchard, &project, ("by_itself", false, false));
+    if !reopen {
+        allow(&orchard, &project, ("by_itself", false, false));
+    }
     let id = orchard.draft_task(&project, "Alarms", "together/change", DESIGN);
     let mut yes = approval(&orchard.task(&id));
     yes["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
@@ -3181,8 +3209,47 @@ fn accept_together(first: &str, last: &str, race: bool, skip: bool) {
         orchard.until_status(&id, last, "result");
     }
     let shown = orchard.task(&id);
-    let (path, body) = decide(&shown, last, "accept");
-    if skip {
+    let (path, mut body) = decide(&shown, last, "accept");
+    if reopen {
+        let page = orchard.tap(&path, &body);
+        assert_eq!(page["rest"]["resultId"], body["resultId"]);
+        let left = orchard.tap(
+            &format!("/api/tasks/{id}/leave-out"),
+            &json!({"rest":page["rest"]}),
+        );
+        assert_eq!(left["acceptedResult"], body["resultId"]);
+        assert_eq!(phase(&left, "Report")["status"], "left_out");
+        let peer = phase(&left, first);
+        let path = format!("/api/phases/{}/reopen", text(&peer["id"]));
+        let mut undo = json!({"resultId":peer["result"]["id"],"publication":1,"undoes":[],
+            "closes":[], "saves":[], "note":"Check again."});
+        assert_eq!(orchard.refused(&path, &undo).0, 409);
+        undo["leftOut"] = left["leftOut"]["id"].clone();
+        let open = orchard.tap(&path, &undo);
+        assert!(open["leftOut"].is_null());
+        assert!(open["acceptedResult"].is_null());
+        assert_eq!(phase(&open, "Report")["status"], "blocked");
+        allow(&orchard, &project, ("by_itself", false, false));
+        orchard.resume(&id, first);
+        let ready = orchard.until_status(&id, first, "result");
+        let (path, accept) = decide(&ready, first, "accept");
+        assert_eq!(accept["finishes"], false);
+        assert_eq!(accept["effects"], json!([]));
+        let page = orchard.tap(&path, &accept);
+        assert!(page["acceptedResult"].is_null());
+        assert_eq!(phase(&page, "Report")["status"], "ready");
+        assert!(desk.asked("create").is_empty());
+        assert_eq!(desk.merges(), 0);
+        orchard.start_phase(&id, "Report");
+        let ready = orchard.until_status(&id, "Report", "result");
+        let (path, report) = decide(&ready, "Report", "accept");
+        assert_eq!(report["finishes"], true);
+        assert_eq!(report["effects"][0]["kind"], "open");
+        assert!(text(&ready["afterAcceptance"]["accept"][0]["says"]).contains("merge"));
+        let done = orchard.tap(&path, &report);
+        assert_eq!(done["acceptedResult"], report["resultId"]);
+        body = report;
+    } else if skip {
         assert_eq!(body["effects"], json!([]));
         let page = orchard.tap(&path, &body);
         assert_eq!(page["rest"]["resultId"], body["resultId"]);
