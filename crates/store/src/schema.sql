@@ -1921,6 +1921,7 @@ CREATE TABLE IF NOT EXISTS results (
     decision TEXT CHECK (decision IN ('accepted', 'sent_back')),
     decided_by TEXT,
     decided_at TEXT,
+    finished_review INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
@@ -2262,16 +2263,6 @@ CREATE TABLE IF NOT EXISTS left_out (
 
 CREATE INDEX IF NOT EXISTS left_out_by_task ON left_out (space, task);
 
--- Those that still count, at most one for each change of a task. Every phase of that `line` after
--- `position` is left out.
-CREATE VIEW IF NOT EXISTS left_out_now AS
-SELECT o.*, p.position, p.line FROM left_out o
-JOIN results r ON r.space = o.space AND r.id = o.result
-    AND r.decision = 'accepted' AND r.superseded = 0
-JOIN phases p ON p.space = r.space AND p.id = r.phase
-WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
-    WHERE b.space = o.space AND b.task = o.task);
-
 -- A review phase stands as a whole. A word from its last step alone does not finish it.
 CREATE VIEW IF NOT EXISTS unfinished_reviews AS
 SELECT p.space, p.task, p.line, p.part_of FROM phases p
@@ -2280,6 +2271,31 @@ WHERE p.parallel = 1
     AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0);
 
+-- What would finish a change at each accepted step. A parallel group ends at
+-- its last enabled position, but the result belongs to the last acceptance.
+CREATE VIEW IF NOT EXISTS step_results AS
+SELECT p.space, p.task, p.line, p.id AS phase, p.position, r.id AS result
+FROM phases p JOIN results r ON r.space = p.space AND r.phase =
+    CASE WHEN p.parallel = 1 THEN (
+        SELECT q.id FROM phases q JOIN results a ON a.space = q.space AND a.phase = q.id
+        WHERE q.space = p.space AND q.line = p.line AND q.part_of = p.part_of AND q.parallel = 1
+            AND a.decision = 'accepted' AND a.superseded = 0
+            AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = q.space AND x.phase = q.id)
+        ORDER BY a.finished_review DESC, q.position DESC LIMIT 1) ELSE p.id END
+    AND r.decision = 'accepted' AND r.superseded = 0
+WHERE p.task IS NOT NULL AND p.designs = 0
+    AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = p.space AND x.phase = p.id)
+    AND (p.parallel = 0 OR NOT EXISTS (SELECT 1 FROM phases q WHERE q.space = p.space AND q.line = p.line
+            AND q.part_of = p.part_of AND q.parallel = 1 AND q.position > p.position
+            AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = q.space AND x.phase = q.id)));
+
+-- Every phase after the whole group is left out, even when its first member finished last.
+CREATE VIEW IF NOT EXISTS left_out_now AS
+SELECT o.*, p.position, p.line FROM left_out o
+JOIN step_results p ON p.space = o.space AND p.result = o.result
+WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
+    WHERE b.space = o.space AND b.task = o.task);
+
 -- The accepted result of each whole change of a task: the one of its last phase that is on and was not left
 -- out. Never one of a phase that designs, because that is no work anybody could merge. `is_out` is 1 for a
 -- change that the design does not have any more. Somebody can still merge that one, but nothing is sent.
@@ -2287,12 +2303,10 @@ CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn,
     EXISTS (SELECT 1 FROM lines n WHERE n.space = p.space AND n.id = p.line
         AND n.out_by IS NOT NULL) AS is_out
-FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
-    AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND p.designs = 0
-    AND (p.parallel = 0 OR NOT EXISTS (SELECT 1 FROM unfinished_reviews u
+FROM step_results e JOIN phases p ON p.space = e.space AND p.id = e.phase
+JOIN results r ON r.space = e.space AND r.id = e.result
+WHERE (p.parallel = 0 OR NOT EXISTS (SELECT 1 FROM unfinished_reviews u
         WHERE u.space = p.space AND u.task = p.task AND u.line IS p.line AND u.part_of = p.part_of))
-    AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = p.space AND x.phase = p.id)
     AND NOT EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.line = p.line AND o.position < p.position)
     AND NOT EXISTS (SELECT 1 FROM phases earlier

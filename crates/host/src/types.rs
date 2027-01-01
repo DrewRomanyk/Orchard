@@ -1010,7 +1010,7 @@ sent! {
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
         ;
-        /// The earlier result made final by going on without the remaining steps.
+        /// The result that finishes this change by accepting it or leaving the remaining steps out.
         ends_with: Id,
     }
 
@@ -1088,6 +1088,8 @@ sent! {
     #[derive(Default)]
     struct ChangeFacts {
         ;
+        /// The result that finished this change, including the last reviewer accepted.
+        accepted_result: Id,
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
@@ -1485,6 +1487,23 @@ sent! {
         model: String,
         ;
         account_id: Id,
+    }
+
+    /// What a design approval can start with these switches. Each count is indexed
+    /// by the number of retries. A new change borrows the IDs of its templates.
+    struct ApprovalPlan {
+        available: Vec<Id>,
+        open: Vec<Id>,
+        copies: Vec<ApprovalCopy>,
+        runs: Vec<i64>,
+        reviewers: i64,
+        review_runs: Vec<i64>,
+        changes: usize,
+    }
+
+    struct ApprovalCopy {
+        title: String,
+        steps: Vec<Id>,
     }
 
     /// The Host resolves a proposed step before showing it and again at approval.
@@ -4431,6 +4450,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// Whether this tap finishes the change, even when it sends nothing.
+        finishes: Option<bool>,
         /// The effects of this choice on the final result. Absent means none.
         effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.

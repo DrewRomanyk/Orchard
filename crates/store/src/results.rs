@@ -1104,14 +1104,20 @@ impl Proposal {
         result: &str,
         decided: &Decided<'_>,
     ) -> Result<()> {
+        // The acceptance triggers read task_results during this update, before result_decisions exists.
+        let turn = tick(tx).await?;
         sqlx::query(
             "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?,
+            finished_review=CASE WHEN EXISTS (
+                SELECT 1 FROM phases p WHERE p.space=results.space AND p.id=results.phase AND p.parallel=1
+            ) THEN ? ELSE 0 END,
             decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE space=? AND id=?",
         )
         .bind(decided.verdict)
         .bind(decided.by)
         .bind(decided.note)
         .bind(decided.despite_checks)
+        .bind(if decided.verdict == "accepted" { turn } else { 0 })
         .bind(space)
         .bind(result)
         .execute(&mut *tx)
@@ -1124,7 +1130,6 @@ impl Proposal {
             Stands::NotRun(names) => Some(names),
             _ => None,
         };
-        let turn = tick(tx).await?;
         sqlx::query(
             "INSERT INTO result_decisions(space,result,role,permission,setting,beforehand,generation,reason,
                 checks,turn,only_accept,not_run,reviews)

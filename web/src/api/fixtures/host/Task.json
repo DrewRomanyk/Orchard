@@ -129,6 +129,7 @@
     "workflow": "Build a change"
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -479,6 +480,7 @@
     ],
     "changes": [
       {
+        "acceptedResult": "r",
         "afterAcceptance": {
           "accept": [
             {

@@ -1722,6 +1722,21 @@ pub fn left_run() -> LeftRun {
     }
 }
 
+pub fn approval_plan() -> ApprovalPlan {
+    ApprovalPlan {
+        available: vec!["p".into()],
+        open: vec!["p".into()],
+        copies: vec![ApprovalCopy {
+            title: "Page".into(),
+            steps: vec!["p".into()],
+        }],
+        runs: vec![2, 4, 6, 8],
+        reviewers: 0,
+        review_runs: vec![0; 4],
+        changes: 2,
+    }
+}
+
 pub fn step_plan() -> StepPlan {
     StepPlan {
         phase_id: s("p"),
@@ -2541,7 +2556,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "effects": [acceptance_effect().fact], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "effects": [acceptance_effect().fact], "finishes": true, "despiteChecks": true, "decision": "send_back", "note": "n",
             "findings": {"reviewId": "r3", "chosen": [{"finding": 2, "choice": "set_aside", "words": ""}]},
             "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
                 "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
@@ -3010,6 +3025,7 @@ pub fn an_account() -> Account {
 
 pub fn change_facts() -> ChangeFacts {
     ChangeFacts {
+        accepted_result: Some(s("r")),
         after_ending: Some(Box::new(AfterAcceptance {
             ends_with: Some(s("r")),
             accept: vec![acceptance_effect()],

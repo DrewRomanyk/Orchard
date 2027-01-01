@@ -10,6 +10,7 @@ const ANSWERS: Record<string, string> = {
   "/api/repository": "Repository",
   "/api/folders": "Folders",
   "/api/new-folder": "NewFolder",
+  "/api/tasks/*/approval-plan": "ApprovalPlan",
   "/api/step-plan": "StepPlan",
   "/api/accounts": "Account",
   "/api/favorites": "Favorite",

@@ -132,6 +132,7 @@ desk! {
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
+        approval_plan(task: &str, off: &str) -> ApprovalPlan;
         task(task: &str) -> Task;
         /// By its short name, also with a key that its project had before.
         task_named(name: &str) -> FoundTask;

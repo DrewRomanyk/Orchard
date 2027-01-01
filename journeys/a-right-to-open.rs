@@ -1947,6 +1947,30 @@ impl Office {
         Ok(all.pop().expect("it is linked").link)
     }
 
+    async fn grant_change(&self, task: &str, id: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let link = store
+            .artifact("home", id)
+            .await?
+            .unwrap()
+            .artifact
+            .links
+            .into_iter()
+            .find(|l| l.task == task)
+            .unwrap();
+        let access = store.link_access("home", id, task, &kind()).await?.unwrap();
+        assert_eq!(access.change, Some(false));
+        let change = orchard_store::AccessChange {
+            link: link.id,
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow: true,
+        };
+        done(store.set_access(tap(), &change, &kind(), 8).await?);
+        Ok(())
+    }
+
     /// The owner adds it by hand, whatever it is for them. `link` is empty if it has none.
     async fn adds(&self, task: &str, kind: &str, theirs: &str, link: &str) -> Result<String> {
         let mut new = outside::letter(theirs, task);
@@ -3416,6 +3440,7 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
             office.reads(&id, &at, "sent-7", Some(draft)).await?;
         }
         done(office.says_yes(&id, "sent-7").await?);
+        office.grant_change(&task, &id).await?;
         by_hand.push(id);
     }
     assert_eq!(office.acts().await?, [&*task; 5]);
@@ -3437,6 +3462,12 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     sqlx::query("UPDATE sendings SET artifact=NULL WHERE number=8")
         .execute(&desk.raw)
         .await?;
+    // The address identifies the draft, but no longer proves this task created it.
+    assert_eq!(
+        office.begins(&task, &ids[1]).await?,
+        Allowed::No(NotNow::NeedsAccess)
+    );
+    office.grant_change(&task, &ids[1]).await?;
     let begun = office.begins(&task, &ids[1]).await?;
     assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
     Ok(())
