@@ -358,6 +358,14 @@ impl Store {
         space: &str,
         requests: &[&str],
     ) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        Self::linked_changes_in(&mut *self.0.acquire().await?, space, requests).await
+    }
+
+    pub(crate) async fn linked_changes_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        requests: &[&str],
+    ) -> Result<BTreeMap<String, BTreeSet<String>>> {
         let mut found = BTreeMap::<String, BTreeSet<String>>::new();
         if !requests.is_empty() {
             let rows: Vec<(String, String)> = sqlx::query_as(
@@ -368,7 +376,7 @@ impl Store {
             )
             .bind(space)
             .bind(json(&requests))
-            .fetch_all(&self.0)
+            .fetch_all(tx)
             .await?;
             for (artifact, line) in rows {
                 found.entry(artifact).or_default().insert(line);

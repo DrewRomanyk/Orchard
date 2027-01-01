@@ -760,8 +760,17 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
-        let mut tx = self.0.begin().await?;
-        let Some(there) = known(&mut tx, space, artifact).await? else {
+        Self::rules_here_in(&mut *self.0.begin().await?, space, artifact, kind, now).await
+    }
+
+    pub(crate) async fn rules_here_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+    ) -> Result<Vec<RuleHere>> {
+        let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
         let tasks: Vec<(String, String)> = sqlx::query_as(
@@ -786,31 +795,31 @@ impl Store {
                 artifact,
                 action,
             };
-            let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
+            let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
                 continue;
             };
-            if is_over(&mut tx, space, (task, artifact), rule.choice.who).await? {
+            if is_over(tx, space, (task, artifact), rule.choice.who).await? {
                 continue;
             }
             let says = rule.choice.says_already();
             let of = (&rule, &says);
-            let standing = standing(&mut tx, place, of, &there, kind, now).await?;
+            let standing = standing(tx, place, of, &there, kind, now).await?;
             let next_try = match standing.last.and_then(|last| last.next_in) {
-                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
+                Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
                 _ => None,
             };
             let came_back = match rule.choice.who {
                 Who::ByItself => {
                     let what = (ByItself::Act(artifact, action), rule.number);
-                    still_asks(&mut tx, space, task, what).await?
+                    still_asks(tx, space, task, what).await?
                 }
-                _ => came_back(&mut tx, space, task).await?,
+                _ => came_back(tx, space, task).await?,
             };
             let here = (space, artifact, action.as_str());
             let of = (&**task, &*rule.says);
-            let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+            let asked = asked_owner(tx, here, &there.reading.version, of).await?;
             let questions = rule_questions(
-                &mut tx,
+                tx,
                 space,
                 About::Artifact { artifact, task },
                 (&there.kind, kind),
@@ -827,7 +836,7 @@ impl Store {
             let may = answer(standing);
             let merges = crate::holds::merges((&there.kind, kind), action, &says);
             let needs_answer = !asked.is_empty()
-                || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
+                || merges && took_it_back(tx, here, &there.reading.version).await?;
             // A rest or an unanswered push can end without another tap. The
             // warning at release must cover what the rule can do then.
             let after_hold = if merges
@@ -843,7 +852,7 @@ impl Store {
                     }),
                     Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
                 ) {
-                crate::holds::after_hold(&mut tx, space, artifact, &there.reading.version).await?
+                crate::holds::after_hold(tx, space, artifact, &there.reading.version).await?
             } else {
                 None
             };

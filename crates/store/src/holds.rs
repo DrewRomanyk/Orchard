@@ -1063,9 +1063,18 @@ impl Store {
         kind: &OfKind,
         result: &str,
     ) -> Result<Merging> {
-        let mut tx = self.0.begin().await?;
-        let (here, _) =
-            in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
+        Self::merge_after_acceptance_in(&mut *self.0.begin().await?, space, there, kind, result)
+            .await
+    }
+
+    pub(crate) async fn merge_after_acceptance_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        result: &str,
+    ) -> Result<Merging> {
+        let (here, _) = in_orchard(tx, (space, &there.id), &there.version, Some(result)).await?;
         Ok(Merging::of(kind.merge.as_ref(), &there.fields, here))
     }
 
@@ -1077,10 +1086,19 @@ impl Store {
         kind: &OfKind,
         accepting: Option<&str>,
     ) -> Result<Option<(Merging, String)>> {
+        Self::merge_after_lower_in(&mut *self.0.begin().await?, space, there, kind, accepting).await
+    }
+
+    pub(crate) async fn merge_after_lower_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        accepting: Option<&str>,
+    ) -> Result<Option<(Merging, String)>> {
         use orchard_core::merging::Place;
-        let mut tx = self.0.begin().await?;
         let (mut here, below) =
-            in_orchard(&mut tx, (space, &there.id), &there.version, accepting).await?;
+            in_orchard(tx, (space, &there.id), &there.version, accepting).await?;
         if here.place != Place::OnOpen || !(here.sending || here.work == Work::Accepted) {
             return Ok(None);
         }
