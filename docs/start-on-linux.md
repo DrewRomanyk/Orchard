@@ -48,7 +48,7 @@ On Ubuntu 24.04.5 ARM64 with Ubuntu's kernel `6.8.0-147-generic`, bubblewrap 0.9
 - **Codex 0.179.0** ran commands in its own sandbox, changed a file and reached only the gateway.
 - **Claude Code 2.1.354** reached only the gateway. Every command failed before it ran. Its `apply-seccomp` helper got `Permission denied` writing `/proc/self/setgroups`, even without Orchard's network around it. See [Claude Code #43454](https://github.com/anthropics/claude-code/issues/43454) and [sandbox-runtime #429](https://github.com/anthropics/sandbox-runtime/issues/429).
 
-Only the computer's owner can decide whether to give bubblewrap a wider AppArmor profile (`flags=(unconfined)` with `userns`). This lets **any program of any user** start through bubblewrap with all rights in a namespace of its own. We recommend choosing another tool.
+In a separate trial on the same disposable machine, Claude Code ran its commands with a wider AppArmor profile for bubblewrap (`flags=(unconfined)` with `userns`). This lets **any program of any user** start through bubblewrap with all rights in a namespace of its own. Only the computer’s owner can make that choice. We recommend choosing another tool.
 
 Some [tests](https://github.com/Zulbi-Labs/Orchard/issues/81) also put the Host itself inside an extra sandbox or change network interfaces to simulate a network. The Host needs neither permission in ordinary use.
 

@@ -778,6 +778,20 @@ test("a limit that ends by the clock goes away by itself", async ({ page, orchar
   await expect(page.getByText("Codex is at its usage limit")).toHaveCount(0);
 });
 
+test("Agents and plans can check a command warning again after a repair", async ({ page, orchard }) => {
+  const claude = orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!;
+  const why = "Claude Code can't run commands on this computer. Choose another tool.";
+  Object.assign(claude, { available: false, why, commandWarning: "this-check" });
+  await orchard.open("accounts");
+  await expect(page.getByText(why)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
+  orchard.mock.toolSays = { available: true, why: undefined, commandWarning: undefined } as object;
+  await page.getByRole("button", { name: "Ask Claude Code again" }).click();
+  await expect(page.getByText(": Claude Code is ready.")).toBeVisible();
+  await expect(page.getByText(why)).toHaveCount(0);
+  expect(orchard.sent().map((one) => one.path)).toEqual(["/api/accounts/acc-claude/ask"]);
+});
+
 for (const [task, action, why] of [
   ["logs", "Start", "Claude Code can't run commands on this computer. Choose another tool."],
   ["drafts", "Continue", "Orchard couldn't tell whether Claude Code can run commands on this computer. Ask again or choose another tool."],

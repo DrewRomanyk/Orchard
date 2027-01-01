@@ -1679,7 +1679,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         available,
         asking: None,
         reach: s("Its worktree"),
-        command_warning: (!available && kind == AccountKind::Claude).then(|| s("this version")),
+        command_warning: None,
         extra_access: (kind == AccountKind::Antigravity)
             .then(|| s("Commands can use the shared temporary folder.")),
         pays: s("Your plan"),
