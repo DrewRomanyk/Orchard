@@ -434,6 +434,14 @@ impl Orchard {
     ) -> Reply<()> {
         use orchard_core::beforehand::Moment;
         self.ask_before_start(&one.account).await?;
+        let old = store::Worker {
+            space: SPACE.into(),
+            phase: one.phase.clone(),
+            generation: one.generation,
+        };
+        let allowed = self.store.name_before_news(&old).await?;
+        self.check_named_sign_in(&one.account, allowed.as_deref())
+            .await?;
         let bound = Bound {
             phase: &one.phase,
             account,

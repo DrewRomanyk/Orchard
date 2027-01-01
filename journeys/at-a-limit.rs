@@ -3142,3 +3142,34 @@ async fn waiting_for_a_reset_can_use_the_name_given_when_asked() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_choice_says_what_is_known_about_the_sign_in() -> Result<()> {
+    for earlier in [true, false] {
+        let mut desk = desk().await?;
+        let mut choice = reset();
+        choice.person = None;
+        choice.onto_person = None;
+        choice.known = KnownAs::default();
+        done(desk.choose(Some(choice)).await?);
+        let expected = if earlier {
+            sqlx::raw_sql(
+                "ALTER TABLE runs DROP COLUMN sign_outs;
+                 ALTER TABLE limit_choices DROP COLUMN sign_in_end;
+                 PRAGMA user_version=105;",
+            )
+            .execute(&desk.raw)
+            .await?;
+            desk.restart().await?;
+            "Orchard doesn't know who was signed in when you allowed this"
+        } else {
+            desk.store
+                .observed_person("home", "codex", orchard_store::SignIn::Out)
+                .await?;
+            "an account in your choice signed out"
+        };
+        let ended = desk.chosen().await?.unwrap().ended.unwrap();
+        assert_eq!(ended.words(), expected);
+    }
+    Ok(())
+}

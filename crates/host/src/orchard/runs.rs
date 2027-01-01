@@ -1172,9 +1172,11 @@ impl Orchard {
         if self.tools.who(account).as_ref() != who {
             return Err(self.somebody_else(account).await);
         }
-        if !self.store.still_signed_in(worker).await? {
-            let name = self.account(account).await?.name;
-            return Err(Refusal::new(Problem::Blocked, super::check_sign_in(&name)));
+        if let Some(change) = self.store.sign_in_change(worker).await? {
+            return Err(Refusal::new(
+                Problem::Blocked,
+                super::check_sign_in(&change),
+            ));
         }
         self.live.can_hear_soon(worker);
         let last = told.clone();
@@ -1237,6 +1239,10 @@ impl Orchard {
         use super::resolve_start::{Bound, When};
         use orchard_core::beforehand::Moment;
         let terms = self.store.launch_terms(worker).await?;
+        if terms.automatic {
+            self.check_named_sign_in(account, terms.allowed_as.as_deref())
+                .await?;
+        }
         let moment = if terms.answer {
             Moment::Answer
         } else {
