@@ -406,7 +406,7 @@ impl Store {
             return Ok(None);
         };
         let policy = stored_policy(&mut tx, space, &lead.account).await?;
-        Ok(policy.and_then(|policy| only_by_tap(lead.allowed, policy)))
+        Ok(policy.and_then(|policy| lead.only_by_tap(policy)))
     }
 
     /// The phases of this task whose results the Lead may accept, as the owner set it and as the Lead
@@ -433,7 +433,7 @@ impl Store {
             return Ok(all);
         };
         let policy = stored_policy(&mut tx, space, &lead.account).await?;
-        if policy.is_none_or(|policy| only_by_tap(lead.allowed, policy).is_some()) {
+        if policy.is_none_or(|policy| lead.only_by_tap(policy).is_some()) {
             return Ok(all);
         }
         for (phase, _) in phases {
@@ -714,6 +714,11 @@ pub(crate) struct Lead {
 }
 
 impl Lead {
+    fn only_by_tap(&self, policy: RoutePolicy) -> Option<OnlyByTap> {
+        let check = self.sign_in_notice.is_some();
+        only_by_tap(self.allowed || check, check, policy)
+    }
+
     pub async fn read(
         tx: &mut SqliteConnection,
         space: &str,

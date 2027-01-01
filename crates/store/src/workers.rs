@@ -930,7 +930,7 @@ pub(crate) async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> 
     sqlx::query_scalar(concat!(
         "SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
         WHERE r.space=? AND r.phase=? AND r.generation=? AND ",
-        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs"),
+        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
         ")"
     ))
     .bind(&worker.space)
@@ -945,7 +945,7 @@ impl Store {
     pub async fn sign_in_change(&self, worker: &Worker) -> Result<Option<crate::CheckSignIn>> {
         let row = sqlx::query(concat!(
             "SELECT a.name AS check_account, ",
-            crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs"),
+            crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
             " AS sign_in_change FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
             WHERE r.space=? AND r.phase=? AND r.generation=?"
         ))

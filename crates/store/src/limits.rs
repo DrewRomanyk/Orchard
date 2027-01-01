@@ -441,11 +441,11 @@ impl Store {
 
     /// The tool of this run's account said who is signed in when it was asked for it. The same as
     /// [`Store::runs_for`], for the tools that say it only then.
-    pub async fn runs_known_as(&self, worker: &Worker, known: &str) -> Result<()> {
+    pub async fn runs_known_as(&self, worker: &Worker, known: &str, separate: bool) -> Result<()> {
         let mut tx = self.write().await?;
         // Preparing a new conversation cannot replace the name on the permission.
         sqlx::query("UPDATE runs SET allowed_as=? WHERE space=? AND phase=? AND generation=? AND allowed_as IS NULL")
-            .bind(known)
+            .bind(separate.then_some(known))
             .bind(&worker.space)
             .bind(&worker.phase)
             .bind(worker.generation)
@@ -1047,7 +1047,7 @@ async fn read(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
             c.ended, c.sign_in_end, sign.name AS check_account,
             iif(r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL,NULL,",
-        crate::beforehand::sign_in_change!("sign", "r.signed_in", "r.sign_outs"),
+        crate::beforehand::sign_in_change!("sign", "r.signed_in", "r.sign_outs", "r.allowed_as"),
         ") AS sign_in_change,
             c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",

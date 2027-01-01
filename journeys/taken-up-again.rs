@@ -1393,3 +1393,73 @@ async fn an_earlier_wait_asks_once_and_keeps_the_news() -> Result<()> {
     waits.is_told_once(&desk).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_wait_keeps_the_last_name_when_the_tool_says_nothing_more() -> Result<()> {
+    use orchard_store::{CheckSignIn, SignIn};
+    for separate in [false, true] {
+        let mut desk = free().await?;
+        let task = desk.ready("A").await?;
+        let worker = done(desk.start(&task, 0).await?).worker;
+        if separate {
+            desk.store.runs_known_as(&worker, "kim", true).await?;
+        } else {
+            desk.store.runs_for(&worker, "kim").await?;
+        }
+        let waits = Waits::with(&desk, task, worker, 0, "signed").await?;
+        waits.news_comes(&desk.store).await?;
+        host_looks(&desk.store).await?;
+        let person = (!separate).then_some("kim");
+        for name in [Some("lee"), None, Some("kim")] {
+            let primary = if separate {
+                None
+            } else {
+                name.map(str::to_owned)
+            };
+            desk.store
+                .observed_person("home", "codex", SignIn::In(primary))
+                .await?;
+            if separate {
+                desk.store.observed_name("home", "codex", name).await?;
+            }
+            if name == Some("kim") {
+                assert_eq!(desk.store.to_continue("home").await?.len(), 1);
+                let next = desk
+                    .store
+                    .continue_awaited(&waits.run, order(), person)
+                    .await?
+                    .unwrap();
+                assert_eq!(
+                    events(
+                        &desk
+                            .store
+                            .lease(&next.worker, order().policy)
+                            .await?
+                            .unwrap()
+                    ),
+                    ["signed"]
+                );
+            } else {
+                assert!(desk.store.to_continue("home").await?.is_empty());
+                assert_eq!(
+                    desk.store
+                        .continue_awaited(&waits.run, order(), person)
+                        .await?
+                        .unwrap_err(),
+                    Refusal::Outdated
+                );
+                let view = desk
+                    .store
+                    .news_waits("home", Some(&waits.task))
+                    .await?
+                    .remove(0);
+                assert_eq!(
+                    view.check_account,
+                    Some(CheckSignIn::Another("Codex".into()))
+                );
+                desk.restart().await?;
+            }
+        }
+    }
+    Ok(())
+}

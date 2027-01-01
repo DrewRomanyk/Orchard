@@ -440,7 +440,7 @@ impl Orchard {
             generation: one.generation,
         };
         let allowed = self.store.name_before_news(&old).await?;
-        self.check_named_sign_in(&one.account, allowed.as_deref())
+        self.check_named_sign_in(&old, &one.account, allowed.as_deref())
             .await?;
         let bound = Bound {
             phase: &one.phase,

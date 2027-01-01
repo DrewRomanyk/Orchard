@@ -1064,6 +1064,10 @@ async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
     let lead = store.projects("home").await?.remove(0).lead.unwrap();
     let notice = Some("Orchard doesn't know who was signed in when you allowed this.");
     assert_eq!(lead.sign_in_notice, notice);
+    assert_eq!(
+        store.lead_only_by_tap("home", &menu.desk.project).await?,
+        Some(orchard_core::lead::OnlyByTap::CheckSignIn)
+    );
     assert!(!lead.starts_itself);
     assert_eq!(menu.view().await?.logs.unwrap().sign_in_notice, notice);
     done(
@@ -1117,7 +1121,12 @@ async fn questions_and_logs_use_the_name_given_when_asked() -> Result<()> {
     menu.look_at_place().await?;
     assert_eq!(menu.tick().await?, watching(0, DAY));
     menu.desk.restart().await?;
-    for (who, changed) in [(None, false), (Some("lee"), true), (Some("kim"), false)] {
+    for (who, changed) in [
+        (None, false),
+        (Some("lee"), true),
+        (None, true),
+        (Some("kim"), false),
+    ] {
         let store = &menu.desk.store;
         store.observed_name("home", "codex", who).await?;
         let lead = store.projects("home").await?.remove(0).lead.unwrap();
@@ -1131,7 +1140,9 @@ async fn questions_and_logs_use_the_name_given_when_asked() -> Result<()> {
             changed.then_some("The sign-in changed.")
         );
         if changed {
-            menu.later(DAY).await?;
+            // The first reading is due after a day. A waiting reader retries after five minutes.
+            menu.later(if who.is_some() { DAY } else { 5 * 60_000 })
+                .await?;
             assert_eq!(menu.agents().await?, 0);
         }
     }
@@ -1139,5 +1150,103 @@ async fn questions_and_logs_use_the_name_given_when_asked() -> Result<()> {
     let worker = menu.view().await?.logs.unwrap().reads.unwrap();
     let terms = menu.desk.store.launch_terms(&worker).await?;
     assert_eq!(terms.allowed_as.as_deref(), Some("kim"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_starts_remember_the_last_confirmed_name() -> Result<()> {
+    use orchard_store::{LeadSetting, SignIn};
+    #[derive(Debug, Clone, Copy)]
+    enum Answer {
+        Same,
+        Other,
+        Unnamed,
+        Key,
+        Out,
+    }
+    use Answer::*;
+    let answers = [Same, Other, Unnamed, Key, Out];
+    let mut menu = Menu::with_logs().await?;
+    menu.logs.as_mut().unwrap().known_as = Some("kim");
+    let store = &menu.desk.store;
+    store
+        .observed_person("home", "codex", SignIn::In(None))
+        .await?;
+    store.observed_name("home", "codex", Some("kim")).await?;
+    let lead = LeadSetting {
+        account: "codex",
+        starts_itself: true,
+        asks: &Asks::NOTHING,
+        known_as: Some("kim"),
+    };
+    done(
+        store
+            .choose_lead(tap(), &menu.desk.project, Some(lead), None, None)
+            .await?,
+    );
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    let task = menu.desk.ready("Another").await?;
+    let run = done(menu.desk.start(&task, 0).await?).worker;
+    menu.desk.store.runs_known_as(&run, "kim", true).await?;
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(&menu.desk.raw)
+        .await?;
+    let allowed = menu.desk.copy().await?;
+    for first in answers {
+        for second in answers {
+            for restart in [false, true] {
+                menu.desk = allowed.copy().await?;
+                let mut ask = false;
+                for (index, answer) in [first, second].into_iter().enumerate() {
+                    if index == 1 && restart {
+                        menu.desk.restart().await?;
+                    }
+                    let store = &menu.desk.store;
+                    match answer {
+                        Same | Other | Unnamed => {
+                            store
+                                .observed_person("home", "codex", SignIn::In(None))
+                                .await?;
+                            let name = match answer {
+                                Same => Some("kim"),
+                                Other => Some("lee"),
+                                _ => None,
+                            };
+                            store.observed_name("home", "codex", name).await?;
+                        }
+                        // A key says nothing about who is signed in.
+                        Key => {
+                            store.observed_name("home", "codex", None).await?;
+                        }
+                        Out => store.observed_person("home", "codex", SignIn::Out).await?,
+                    }
+                    ask = match answer {
+                        Same => false,
+                        Other | Out => true,
+                        Unnamed | Key => ask,
+                    };
+                    let lead = store.projects("home").await?.remove(0).lead.unwrap();
+                    let logs = menu.view().await?.logs.unwrap();
+                    let task = store.sign_in_change(&run).await?;
+                    assert_eq!(
+                        store.lead_only_by_tap("home", &menu.desk.project).await?,
+                        ask.then_some(orchard_core::lead::OnlyByTap::CheckSignIn),
+                        "{first:?} then {second:?}, restart {restart}, at {index}"
+                    );
+                    assert_eq!(
+                        (
+                            task.is_some(),
+                            !lead.starts_itself,
+                            logs.sign_in_notice.is_some()
+                        ),
+                        (ask, ask, ask),
+                        "{first:?} then {second:?}, restart {restart}, at {index}"
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }

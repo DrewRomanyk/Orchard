@@ -245,7 +245,8 @@ words! {
     /// - `no_budget`: the owner set none for the account.
     /// - `account_asks`: work on the account never starts by itself, as the owner chose.
     /// - `lead_asks`: this Lead never starts by itself, as the owner chose.
-    enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, }
+    /// - `check_sign_in`: check the sign-in in the Lead setting.
+    enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, CheckSignIn, }
     /// `artifact` is news of a linked artifact, in the words of its kind and of others.
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, Artifact, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }

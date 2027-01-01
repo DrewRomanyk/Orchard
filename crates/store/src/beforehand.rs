@@ -1628,24 +1628,33 @@ impl CheckSignIn {
     }
 }
 
-// A matching name proves a return. When either side lacks a name, only
-// uninterrupted sign-in counts. An earlier permission has no count.
+// Either name can prove a return, but neither can contradict the permission.
+// SQL comparisons with a missing name leave the decision to the other name
+// or, if neither is known on both sides, to the count.
 macro_rules! sign_in_change {
-    ($account:literal, $person:literal, $count:literal) => {
+    ($account:literal, $person:literal, $count:literal, $name:literal) => {
         concat!(
             "(CASE WHEN ",
             $account,
             ".signed_out=1 THEN 'out' ",
             "WHEN ",
             $person,
-            "=",
-            $account,
-            ".observed_person THEN NULL ",
-            "WHEN ",
-            $person,
             "<>",
             $account,
-            ".observed_person THEN 'another' ",
+            ".observed_person OR ",
+            $name,
+            "<>",
+            $account,
+            ".checked_name THEN 'another' ",
+            "WHEN ",
+            $person,
+            "=",
+            $account,
+            ".observed_person OR ",
+            $name,
+            "=",
+            $account,
+            ".checked_name THEN NULL ",
             "WHEN ",
             $count,
             " IS NULL THEN 'earlier' ",
@@ -1663,32 +1672,7 @@ macro_rules! confirmed_sign_in {
     ($account:literal, $person:literal, $count:literal, $name:literal) => {
         concat!(
             "(",
-            $account,
-            ".signed_out IS NOT 1 AND CASE WHEN ",
-            $account,
-            ".checked_name IS NOT NULL AND ",
-            $name,
-            " IS NOT NULL THEN ",
-            $name,
-            "=",
-            $account,
-            ".checked_name AND (",
-            $person,
-            " IS NULL OR ",
-            $account,
-            ".observed_person IS NULL OR ",
-            $person,
-            "=",
-            $account,
-            ".observed_person) ELSE ",
-            crate::beforehand::confirmed_sign_in!($account, $person, $count),
-            " END)"
-        )
-    };
-    ($account:literal, $person:literal, $count:literal) => {
-        concat!(
-            "(",
-            crate::beforehand::sign_in_change!($account, $person, $count),
+            crate::beforehand::sign_in_change!($account, $person, $count, $name),
             " IS NULL)"
         )
     };
@@ -1730,9 +1714,9 @@ impl Store {
         }
         let returning: Vec<String> = sqlx::query_scalar(concat!(
             "SELECT DISTINCT r.account FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
-            WHERE r.space=? AND r.signed_in IS NOT NULL AND r.generation=(
+            WHERE r.space=? AND (r.signed_in IS NOT NULL OR r.allowed_as IS NOT NULL) AND r.generation=(
                 SELECT max(w.generation) FROM workers w WHERE w.space=r.space AND w.phase=r.phase)
-            AND NOT ", confirmed_sign_in!("a", "r.signed_in", "r.sign_outs"),
+            AND NOT ", confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
             " AND (EXISTS (SELECT 1 FROM news_waits n WHERE n.space=r.space AND n.phase=r.phase
                 AND n.generation=r.generation AND n.by_news=1)
             OR EXISTS (SELECT 1 FROM after_limits l JOIN limit_choices c ON c.number=l.choice
@@ -1747,12 +1731,14 @@ impl Store {
     }
 
     /// Some tools identify the person separately from their sign-in status.
+    /// Silence cannot undo an earlier observation. Only a sign-out clears it.
     pub async fn observed_name(
         &self,
         space: &str,
         account: &str,
         name: Option<&str>,
     ) -> Result<bool> {
+        let Some(name) = name else { return Ok(false) };
         let mut tx = self.write().await?;
         let result = sqlx::query(
             "UPDATE accounts SET checked_name=?3 WHERE space=?1 AND id=?2
@@ -1794,7 +1780,7 @@ impl Store {
             }
             SignIn::In(who) => {
                 sqlx::query(
-                    "UPDATE accounts SET signed_out=0, observed_person=? WHERE space=? AND id=?",
+                    "UPDATE accounts SET signed_out=0, observed_person=coalesce(?,observed_person) WHERE space=? AND id=?",
                 )
                 .bind(who)
                 .bind(space)

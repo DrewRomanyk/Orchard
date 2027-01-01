@@ -38,6 +38,7 @@ impl Orchard {
                 Only::NoBudget => OnlyByTap::NoBudget,
                 Only::AccountAsks => OnlyByTap::AccountAsks,
                 Only::LeadAsks => OnlyByTap::LeadAsks,
+                Only::CheckSignIn => OnlyByTap::CheckSignIn,
             }),
         })
     }

@@ -1352,7 +1352,7 @@ async fn it_is_for_the_person_who_was_signed_in() -> Result<()> {
             let sql = format!("UPDATE runs SET account='{account}' WHERE ending IS NULL");
             desk.by_hand(&sql).await?;
             match asked {
-                true => desk.store.runs_known_as(&worker, who).await?,
+                true => desk.store.runs_known_as(&worker, who, true).await?,
                 false => desk.store.runs_for(&worker, who).await?,
             }
             let ended = desk.chosen().await?.unwrap().ended;

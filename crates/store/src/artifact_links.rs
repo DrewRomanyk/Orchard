@@ -958,7 +958,7 @@ pub(crate) async fn news_for_limits(
 
 async fn waiting_as(tx: &mut SqliteConnection, old: &Worker) -> Result<Option<String>> {
     sqlx::query_scalar(
-        "SELECT coalesce(r.allowed_as,c.person) FROM runs r LEFT JOIN conversations c
+        "SELECT coalesce(r.allowed_as,iif(r.signed_in IS NULL,c.person,NULL)) FROM runs r LEFT JOIN conversations c
         ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase) AND c.began=r.conversation
         WHERE r.space=? AND r.phase=? AND r.generation=?",
     )
@@ -981,7 +981,7 @@ async fn news_came(
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
         JOIN accounts a ON a.space=r.space AND a.id=r.account
         WHERE w.space=? AND w.by_news=1 AND ",
-        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs"),
+        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
         " AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
         ORDER BY w.ended"
@@ -1686,7 +1686,7 @@ async fn waits(
         // began. For earlier news only changes since the agent's reading count.
         "SELECT w.*, min(s.at) AS first, max(s.at) AS last,
             a.name AS check_account, CASE WHEN w.by_news THEN ",
-        crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs"),
+        crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
         " END AS sign_in_change
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation

@@ -759,6 +759,9 @@ impl Orchard {
                 *pending = Some(sign_in.clone());
                 self.store.observed_person(SPACE, id, sign_in).await?;
                 *pending = None;
+                if when == Ask::Waiting {
+                    self.name_when_asked(id).await?;
+                }
             }
             self.everything_changed();
             // The owner may have signed in again.

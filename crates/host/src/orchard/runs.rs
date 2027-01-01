@@ -1142,7 +1142,7 @@ impl Orchard {
             _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
             same = self.is_still_signed_in(account, who.cloned()) => same?,
         }
-        match self.is_still_there(talk, who, adapter).await? {
+        match self.is_still_there(account, talk, who, adapter).await? {
             Person::Same => {}
             Person::Another => return Err(self.somebody_else(account).await),
             Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
@@ -1240,7 +1240,7 @@ impl Orchard {
         use orchard_core::beforehand::Moment;
         let terms = self.store.launch_terms(worker).await?;
         if terms.automatic {
-            self.check_named_sign_in(account, terms.allowed_as.as_deref())
+            self.check_named_sign_in(worker, account, terms.allowed_as.as_deref())
                 .await?;
         }
         let moment = if terms.answer {
