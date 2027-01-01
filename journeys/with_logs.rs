@@ -1039,7 +1039,10 @@ async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
     done(menu.lets_go("codex", true).await?);
     done(menu.approve(1, 1, 0, true).await?);
     sqlx::raw_sql(
-        "ALTER TABLE projects DROP COLUMN lead_person;
+        "ALTER TABLE accounts DROP COLUMN checked_name;
+         ALTER TABLE projects DROP COLUMN lead_known_as;
+         ALTER TABLE log_readers DROP COLUMN known_as;
+         ALTER TABLE projects DROP COLUMN lead_person;
          ALTER TABLE projects DROP COLUMN lead_sign_outs;
          ALTER TABLE log_readers DROP COLUMN person;
          ALTER TABLE log_readers DROP COLUMN sign_outs;
