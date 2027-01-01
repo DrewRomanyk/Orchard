@@ -800,6 +800,7 @@ impl Visitor {
             attempt: check.attempt,
         };
         let accept = ResultDecision {
+            finishes: Some(shown.change.after_acceptance.is_some()),
             effects: shown
                 .change
                 .after_acceptance

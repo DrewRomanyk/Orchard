@@ -342,7 +342,7 @@ export type AfterAcceptance = {
   nothing: string,
   /** This exact work is in a draft or on its way there already. */
   hasWork: boolean,
-  /** The earlier result made final by going on without the remaining steps. */
+  /** The result that finishes this change by accepting it or leaving the remaining steps out. */
   endsWith?: string,
 };
 
@@ -1249,6 +1249,8 @@ export type ChangeAnswer = {
 
 /** What was sent of one change of a task, and what the owner said about its end. */
 export type ChangeFacts = {
+  /** The result that finished this change, including the last reviewer accepted. */
+  acceptedResult?: string,
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
@@ -4898,6 +4900,8 @@ export type ResultDecision = {
   publication: number,
   /** Every required check and its state as shown. "outdated" if any of them differs now. */
   checks: Array<SeenCheck>,
+  /** Whether this tap finishes the change, even when it sends nothing. */
+  finishes?: boolean,
   /** The effects of this choice on the final result. Absent means none. */
   effects?: Array<AcceptanceFact>,
   /** Needed to accept while a check failed, is missing or is still running. */
@@ -6351,6 +6355,8 @@ export type Task = {
   initiativeId?: string,
   /** The account of the agent that worked on it last. Absent if none ever did. */
   agent?: string,
+  /** The result that finished this change, including the last reviewer accepted. */
+  acceptedResult?: string,
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
@@ -6404,6 +6410,8 @@ export type TaskChange = {
   standsOn?: string,
   /** The design left it out, whatever became of it since. It can be merged all the same. */
   out?: boolean,
+  /** The result that finished this change, including the last reviewer accepted. */
+  acceptedResult?: string,
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,

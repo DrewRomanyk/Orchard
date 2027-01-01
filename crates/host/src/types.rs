@@ -1010,7 +1010,7 @@ sent! {
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
         ;
-        /// The earlier result made final by going on without the remaining steps.
+        /// The result that finishes this change by accepting it or leaving the remaining steps out.
         ends_with: Id,
     }
 
@@ -1094,6 +1094,8 @@ sent! {
     #[derive(Default)]
     struct ChangeFacts {
         ;
+        /// The result that finished this change, including the last reviewer accepted.
+        accepted_result: Id,
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
@@ -4415,6 +4417,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// Whether this tap finishes the change, even when it sends nothing.
+        finishes: Option<bool>,
         /// The effects of this choice on the final result. Absent means none.
         effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.

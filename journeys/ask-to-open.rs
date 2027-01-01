@@ -3090,3 +3090,89 @@ fn a_link_by_hand_leaves_the_other_change_waiting_to_open() {
     orchard.tap("/api/artifacts", &new);
     assert_eq!(waiting(), [approved["changes"][1]["id"].clone()]);
 }
+
+#[test]
+fn only_the_last_acceptance_of_a_review_group_opens_the_pull_request() {
+    for [first, last] in [["Tests", "Code"], ["Code", "Tests"]] {
+        accept_together(first, last, false);
+    }
+}
+
+#[test]
+fn accepting_a_peer_changes_what_the_other_tap_will_do() {
+    accept_together("Tests", "Code", true);
+}
+
+fn accept_together(first: &str, last: &str, race: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let pack = desk.place.path("packs/together");
+    let flow = pack.join("workflows/change");
+    fs::create_dir_all(&flow).unwrap();
+    fs::write(
+        pack.join("pack.json"),
+        json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
+        "skills":[], "workflows":["change"]})
+        .to_string(),
+    )
+    .unwrap();
+    let names = ["Code", "Tests"];
+    let reviews = names.map(|name| json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.","skills":[], "readOnly":true, "review":true}));
+    fs::write(flow.join("workflow.json"), json!({"version":"1.0.0","name":"Change","description":"One change.",
+        "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
+        {"name":"Review","parallel":true,"steps":reviews}]}).to_string()).unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    for name in ["code", "tests"] {
+        desk.place.script(name, "call get_brief {}\ncall finish_phase {\"summary\":\"Checked.\",\"review\":\"clear\",\"scope\":\"inside\",\"gaps\":[]}\nfinish\n");
+    }
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    merges_by_itself(&orchard, &project);
+    allow(&orchard, &project, ("by_itself", false, false));
+    let id = orchard.draft_task(&project, "Alarms", "together/change", DESIGN);
+    let mut yes = approval(&orchard.task(&id));
+    yes["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &yes);
+    orchard.start_phase(&id, "Implement");
+    orchard.until_status(&id, "Implement", "result");
+    orchard.accept(&id, "Implement", true);
+
+    orchard.start_phase(&id, first);
+    orchard.until_status(&id, first, "result");
+    if race {
+        orchard.start_phase(&id, last);
+        orchard.until_status(&id, last, "result");
+    }
+    let shown = orchard.task(&id);
+    let stale = race.then(|| decide(&shown, last, "accept"));
+    let (path, body) = decide(&shown, first, "accept");
+    assert_eq!(body["effects"], json!([]));
+    assert!(shown["afterAcceptance"].is_null());
+    orchard.tap(&path, &body);
+    assert!(desk.asked("create").is_empty());
+    assert_eq!(desk.merges(), 0);
+    if let Some((path, mut stale)) = stale {
+        assert_eq!(orchard.refused(&path, &stale).0, 409);
+        stale["decision"] = json!("only_accept");
+        assert_eq!(orchard.refused(&path, &stale).0, 409);
+        stale.as_object_mut().unwrap().remove("finishes");
+        assert_eq!(orchard.refused(&path, &stale).0, 409);
+    } else {
+        orchard.start_phase(&id, last);
+        orchard.until_status(&id, last, "result");
+    }
+    let shown = orchard.task(&id);
+    let (path, body) = decide(&shown, last, "accept");
+    assert_eq!(body["effects"][0]["kind"], "open");
+    assert!(text(&shown["afterAcceptance"]["accept"][0]["says"]).contains("merge"));
+    orchard.tap(&path, &body);
+    until("merged", || desk.merges() == 1);
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(
+        orchard.task(&id)["pullRequest"]["resultId"],
+        body["resultId"]
+    );
+    orchard.stop();
+}

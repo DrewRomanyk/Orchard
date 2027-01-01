@@ -1934,6 +1934,7 @@ CREATE TABLE IF NOT EXISTS results (
     decision TEXT CHECK (decision IN ('accepted', 'sent_back')),
     decided_by TEXT,
     decided_at TEXT,
+    finished_review INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
@@ -2289,7 +2290,14 @@ CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn,
     EXISTS (SELECT 1 FROM lines n WHERE n.space = p.space AND n.id = p.line
         AND n.out_by IS NOT NULL) AS is_out
-FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
+FROM phases p JOIN results r ON r.space = p.space AND r.phase =
+    -- The last position still guards the whole change. Its peer may have closed it.
+    CASE WHEN p.parallel = 1 THEN coalesce((
+        SELECT q.id FROM phases q JOIN results a ON a.space = q.space AND a.phase = q.id
+        WHERE q.space = p.space AND q.line = p.line AND q.part_of = p.part_of AND q.parallel = 1
+            AND a.decision = 'accepted' AND a.superseded = 0 AND a.finished_review > 0
+            AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = q.space AND x.phase = q.id)
+        ORDER BY a.finished_review DESC LIMIT 1), p.id) ELSE p.id END
     AND r.decision = 'accepted' AND r.superseded = 0
 WHERE p.task IS NOT NULL AND p.designs = 0
     AND (p.parallel = 0 OR NOT EXISTS (SELECT 1 FROM unfinished_reviews u
