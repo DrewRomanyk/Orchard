@@ -95,7 +95,10 @@ mod tests {
         let mut decision = Decision::default();
         decision.add(true, Reason::Unlisted);
         decision.add(true, Reason::OtherCard);
-        assert_eq!(Forecast::rule(&decision), When(Reason::Unlisted.ends_when()));
+        assert_eq!(
+            Forecast::rule(&decision),
+            When(Reason::Unlisted.ends_when())
+        );
         decision.add(true, Reason::Held);
         assert_eq!(Forecast::rule(&decision), NotAutomatic);
     }

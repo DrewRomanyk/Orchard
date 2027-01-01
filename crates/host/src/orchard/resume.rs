@@ -143,7 +143,7 @@ impl Orchard {
             artifacts
                 .iter()
                 .find(|one| one.id == id)
-                .expect("the store only considers the supplied artifacts")
+                .ok_or_else(|| super::owner::outdated("the project"))
         };
         for one in then.unchecked {
             let words = super::who_may::unchecked_rules(std::iter::once(one.action.as_str()));
@@ -155,7 +155,7 @@ impl Orchard {
             );
         }
         for (id, one, forecast) in then.rules {
-            let there = find(&id);
+            let there = find(&id)?;
             let known = all
                 .named(&there.kind)
                 .expect("only approved kinds supplied");
@@ -182,7 +182,7 @@ impl Orchard {
             add(id, one.rule.action, one.task, says);
         }
         for (id, task, step, forecast) in then.confirmed {
-            let there = find(&id);
+            let there = find(&id)?;
             let what = match step {
                 Step::MakeReady => "mark ready and then merge",
                 Step::Merge => "merge",

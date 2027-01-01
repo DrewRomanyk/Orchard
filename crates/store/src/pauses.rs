@@ -1,10 +1,10 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
 use orchard_core::{
-    artifact::Who,
+    artifact::{Value, Who},
     merging::{
         Merging,
-        confirmed::{Next, Step, Waiting},
+        confirmed::{Next, Progress, Step, Waiting},
     },
     resume::{Forecast, InProject},
 };
@@ -42,6 +42,60 @@ pub struct UncheckedRule {
     pub title: String,
     pub task: String,
     pub action: String,
+}
+
+impl AfterPause {
+    fn rules_for(
+        &mut self,
+        there: &crate::ArtifactView,
+        tasks: &BTreeSet<String>,
+        kind: Option<&crate::OfKind>,
+        rules: crate::ApprovalRules,
+    ) {
+        use crate::RuleOutcome::{Impossible, OnCard, OwnerOnly};
+        let mut stored = BTreeSet::new();
+        let mut checked = BTreeSet::new();
+        let mut unchecked = BTreeSet::new();
+        for row in &rules.stored {
+            if !tasks.contains(&row.task) {
+                continue;
+            }
+            let key = (row.task.as_str(), row.action.as_str());
+            stored.insert(key);
+            match rules.resolve(row, there) {
+                OwnerOnly | Impossible => {}
+                OnCard(Some(_)) => {
+                    checked.insert(key);
+                }
+                OnCard(None) => {
+                    unchecked.insert(key);
+                }
+            }
+        }
+        for &(task, action) in &unchecked {
+            self.unchecked.push(UncheckedRule {
+                artifact: there.id.clone(),
+                title: there.title.clone(),
+                task: task.into(),
+                action: action.into(),
+            });
+        }
+        let Some(kind) = kind else { return };
+        for one in rules.effective {
+            let key = (one.task.as_str(), one.rule.action.as_str());
+            if !tasks.contains(&one.task)
+                || one.rule.choice.who != Who::ByItself
+                || (stored.contains(&key) && !checked.contains(&key))
+                || unchecked.contains(&key)
+            {
+                continue;
+            }
+            let when = Forecast::rule(&one.automatic_decision(kind));
+            if when != Forecast::NotAutomatic {
+                self.rules.push((there.id.clone(), one, when));
+            }
+        }
+    }
 }
 
 /// A source hold can disappear at the next reading. The owner's hold
@@ -301,54 +355,31 @@ impl Store {
                     now,
                 )
                 .await?;
-                let mut unchecked = BTreeSet::new();
-                for row in &rules.stored {
-                    if tasks.contains(&row.task)
-                        && matches!(rules.resolve(row, &there), crate::RuleOutcome::OnCard(None))
-                    {
-                        unchecked.insert((row.task.clone(), row.action.clone()));
-                    }
-                }
-                all.unchecked
-                    .extend(unchecked.iter().map(|(task, action)| UncheckedRule {
-                        artifact: id.clone(),
-                        title: there.title.clone(),
-                        task: task.clone(),
-                        action: action.clone(),
-                    }));
-                let Some(PauseArtifact { kind, places, .. }) = known else {
-                    continue;
-                };
-                for one in rules.effective {
-                    if one.rule.project != project
-                        || one.rule.choice.who != Who::ByItself
-                        || unchecked.contains(&(one.task.clone(), one.rule.action.clone()))
-                    {
-                        continue;
-                    }
-                    let when = Forecast::rule(&one.automatic_decision(kind));
-                    if when != Forecast::NotAutomatic {
-                        all.rules.push((id.clone(), one, when));
-                    }
-                }
+                all.rules_for(&there, &tasks, known.map(|one| &one.kind), rules);
                 if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
                     && yes.ended.is_none()
-                    && project_of(&mut tx, space, &yes.task).await?.as_deref() == Some(project)
+                    && tasks.contains(&yes.task)
                 {
-                    let at = crate::ReviewAt {
-                        task: &yes.task,
-                        artifact: id,
-                        sending: &yes.sending,
-                        result: &yes.result,
-                        target: &yes.target,
-                        kind,
-                        places,
+                    let next = if let Some(PauseArtifact { kind, places, .. }) = known {
+                        let at = crate::ReviewAt {
+                            task: &yes.task,
+                            artifact: id,
+                            sending: &yes.sending,
+                            result: &yes.result,
+                            target: &yes.target,
+                            kind,
+                            places,
+                        };
+                        yes.next(&mut tx, space, &at, yes.progress).await?
+                    } else {
+                        yes.expected().next(yes.progress, None)
                     };
-                    let next = yes.next(&mut tx, space, &at, yes.progress).await?;
                     // Missing evidence can return. A known different head has no confirmation.
-                    if next == Next::Wait(Waiting::Evidence) && sqlx::query_scalar::<_,bool>(
-                        "SELECT version<>? AND why IS NULL AND read_at IS NOT NULL FROM artifacts WHERE space=? AND id=?"
-                    ).bind(&yes.target.head).bind(space).bind(id).fetch_one(&mut *tx).await? {
+                    if next == Next::Wait(Waiting::Evidence)
+                        && there.version != yes.target.head
+                        && there.why.is_none()
+                        && there.read_at.is_some()
+                    {
                         continue;
                     }
                     let facts = if let Next::Wait(Waiting::Merge(why)) = next {
@@ -357,6 +388,13 @@ impl Store {
                         InProject::default()
                     };
                     if let Some((step, when)) = facts.confirmed(next) {
+                        let step = if yes.progress == Progress::Pending
+                            && there.fields.get("draft") == Some(&Value::YesNo(true))
+                        {
+                            Step::MakeReady
+                        } else {
+                            step
+                        };
                         all.confirmed.push((id.clone(), yes.task, step, when));
                     }
                 }
