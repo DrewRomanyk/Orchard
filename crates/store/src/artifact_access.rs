@@ -191,7 +191,7 @@ async fn permissions(
     proposal: bool,
 ) -> Result<Option<LinkAccess>> {
     let row = sqlx::query(
-        "SELECT l.id,l.number,a.kind,a.version,a.place,a.reading,a.title,t.title AS task_title,a.gone,l.confirmed,
+        "SELECT l.id,l.number,a.kind,a.version,a.place,a.place_before,a.theirs,a.link,a.acts_as,a.fields,a.title,t.title AS task_title,a.gone,l.confirmed,
          (SELECT count(*) FROM drops d WHERE d.space=l.space AND d.task=l.task) AS drops,
          (SELECT max(number) FROM action_rules WHERE space=l.space AND project=t.project) AS rules,
          (SELECT count(*) FROM action_rules WHERE space=l.space AND project=t.project AND ended_at IS NOT NULL) AS ended,
@@ -300,7 +300,15 @@ async fn permissions(
         id,
         row.try_get::<i64, _>("number")?,
         row.try_get::<i64, _>("drops")?,
-        row.try_get::<i64, _>("reading")?,
+        // A new timestamp in the source's history can advance the reading
+        // without changing the target, identity or terms of this grant.
+        (
+            row.try_get::<&str, _>("theirs")?,
+            row.try_get::<Option<&str>, _>("link")?,
+            row.try_get::<Option<&str>, _>("acts_as")?,
+            row.try_get::<Option<&str>, _>("place_before")?,
+            row.try_get::<&str, _>("fields")?,
+        ),
         row.try_get::<&str, _>("title")?,
         row.try_get::<&str, _>("task_title")?,
         row.try_get::<Option<&str>, _>("version")?,
