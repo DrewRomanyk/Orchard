@@ -1021,7 +1021,12 @@ finish
             Some("repair" | "failed" | "read_only" | "merge" | "unchanged" | "stopped")
         );
     if repair {
-        // $ids would also pick up the external comment IDs within the messages.
+        // $ids also includes the external comment IDs. Only the question gets an extra answer.
+        let handled = if stop == Some("question") {
+            r#"["m1","m2","m3"]"#
+        } else {
+            r#"["m1","m2"]"#
+        };
         place.script(
             "implement",
             &WORKER.split_once("== run 3").unwrap().0
@@ -1038,7 +1043,7 @@ finish
                     "== run 2",
                     if reset {
                         "== run 2\ncall get_brief {}\nlimit 3600\n== run 3\ncall get_brief {}"
-                    } else if stop==Some("question") {
+                    } else if stop == Some("question") {
                         r#"== run 2
 call get_brief {}
 call request_help {"kind":"clarification","goal":"Keep alarms on","situation":"Several alarms","ask":"Which alarm?","blocking":true,"safeDefault":"Wait.","options":[{"label":"All","consequence":"All ring."},{"label":"None","consequence":"None rings."}],"recommendation":"All"}
@@ -1049,7 +1054,7 @@ call get_brief {}"#
                         "== run 2\ncall get_brief {}"
                     },
                 )
-                .replace("\"$ids\"", r#"["m1","m2"]"#),
+                .replace("\"$ids\"", handled),
         );
         place.script("review-request",r#"
 call get_brief {}
@@ -1366,7 +1371,8 @@ finish
         };
         until("a repair or a referral", || {
             *generation(&orchard.task(&task)) == 2
-                || place.number("SELECT count(*) FROM review_referrals") == Some(2)
+                || place.number("SELECT count(*) FROM review_referrals WHERE waiting IS NULL")
+                    == Some(2)
         });
         let now = orchard.task(&task);
         assert_eq!(*generation(&now), 2);
@@ -1401,6 +1407,8 @@ finish
             let (path, mut body) = program::answer(&asked, one);
             body["requestId"] = new_id().into();
             orchard.tap(&path, &body);
+            orchard.until_status(&task, STEP, "continue");
+            orchard.resume(&task, STEP);
             let page = orchard.until_status(&task, STEP, "result");
             assert_eq!(*generation(&page), 3);
             assert!(

@@ -229,7 +229,7 @@ pub(crate) async fn carry_repair(
     .await?;
     let Some(seq) = seq else { return Ok(None) };
     Ok(Some(
-        authorized(tx, old, seq, order.policy, Some(order.account)).await?,
+        Box::pin(authorized(tx, old, seq, order.policy, Some(order.account))).await?,
     ))
 }
 
