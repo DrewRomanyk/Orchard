@@ -332,10 +332,10 @@ impl Orchard {
         };
         if let Some(now) = self.name_when_asked(account).await?
             && now != allowed
-            && !self
+            && self
                 .tools
                 .who(account)
-                .is_some_and(|who| hash(&who) == allowed)
+                .is_none_or(|who| hash(&who) != allowed)
         {
             let name = self.account(account).await?.name;
             let change = orchard_store::CheckSignIn::Another(name);
