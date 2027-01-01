@@ -11,7 +11,7 @@ use orchard_core::{
 use orchard_store::{self as store, ProjectView, TaskLine};
 
 use super::{Orchard, Reply, SPACE, runs::now, show::title_of};
-use crate::types::WouldGoOn;
+use crate::types::{StoppedRepair, WouldGoOn};
 
 fn wait(when: Forecast) -> String {
     match when {
@@ -110,7 +110,7 @@ impl Orchard {
         project: &ProjectView,
         tasks: &[TaskLine],
         shown: &std::collections::BTreeSet<&str>,
-    ) -> Reply<(Vec<store::SendingView>, Vec<WouldGoOn>)> {
+    ) -> Reply<(Vec<store::SendingView>, Vec<WouldGoOn>, Vec<StoppedRepair>)> {
         let mut preview = self.read_for_resume(project).await?;
         for _ in 0..2 {
             if preview.then.changed_flags.is_empty() {
@@ -297,6 +297,15 @@ impl Orchard {
                 format!("{what} for “{name}” can't be checked now. It may go on after Resume."),
             );
         }
-        Ok((then.retries, actions))
+        let stopped = then
+            .stopped_repairs
+            .into_iter()
+            .map(|(task_id, why)| StoppedRepair {
+                title: title_of(tasks, &task_id),
+                task_id,
+                why: why.into(),
+            })
+            .collect();
+        Ok((then.retries, actions, stopped))
     }
 }

@@ -2151,7 +2151,7 @@ impl OwnerDesk for Orchard {
         let running = self.store.running_in(SPACE, project).await?;
         let (mut starts, mut goes_on) = (vec![], vec![]);
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        let (mut sendings, mut actions) = (vec![], vec![]);
+        let (mut sendings, mut actions, mut stopped) = (vec![], vec![], vec![]);
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
@@ -2203,23 +2203,11 @@ impl OwnerDesk for Orchard {
                 .map(|(one, _)| one.phase.as_str())
                 .chain(goes_on.iter().map(|(one, _, _)| one.phase.as_str()))
                 .collect();
-            (sendings, actions) = self.after_pause(&view, &tasks, &shown).await?;
+            (sendings, actions, stopped) = self.after_pause(&view, &tasks, &shown).await?;
         }
         let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
         now.actions = (!actions.is_empty()).then_some(actions);
-        if view.pause.now.is_some() {
-            let stopped = self.store.stopped_repairs(SPACE, project, &tasks).await?;
-            now.stopped_repairs = (!stopped.is_empty()).then(|| {
-                stopped
-                    .into_iter()
-                    .map(|(task_id, why)| StoppedRepair {
-                        title: show::title_of(&tasks, &task_id),
-                        task_id,
-                        why: why.into(),
-                    })
-                    .collect()
-            });
-        }
+        now.stopped_repairs = (!stopped.is_empty()).then_some(stopped);
         let waits = self.live.did_not_begin();
         for one in &mut now.running {
             let is_it = |(phase, generation): &(String, i64)| {

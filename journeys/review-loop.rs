@@ -1087,6 +1087,7 @@ fn resume_names_a_repair_that_was_waiting_for_a_budget_or_a_try() {
 fn stopped_on_resume(shown: &Value, task: &str) {
     assert_eq!(shown["starts"], json!([]), "{shown}");
     assert_eq!(shown["goesOn"], json!([]), "{shown}");
+    assert!(shown.get("actions").is_none(), "{shown}");
     let stopped = &shown["stoppedRepairs"];
     assert_eq!(stopped.as_array().map(Vec::len), Some(1), "{shown}");
     assert_eq!(stopped[0]["taskId"], task);
@@ -1498,6 +1499,9 @@ finish
         yes["startsItself"]["tries"] = 0.into();
         orchard.refused(&approve, &yes);
         yes["startsItself"]["tries"] = 1.into();
+        if matches!(stop, Some("manual_pause" | "reset_pause")) {
+            yes["startsItself"]["tries"] = 2.into();
+        }
         if stop == Some("rounds") {
             yes["reviews"]["starts"] = 4.into();
             yes["startsItself"]["tries"] = 3.into();

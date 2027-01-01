@@ -29,6 +29,7 @@ use crate::{
 /// What this project's pause alone keeps from going ahead without another tap.
 #[derive(Default)]
 pub struct AfterPause {
+    pub stopped_repairs: BTreeSet<(String, &'static str)>,
     pub starts: BTreeMap<String, (String, StartAfterPause)>,
     pub retries: Vec<crate::SendingView>,
     pub checking: Vec<crate::SendingView>,
@@ -406,6 +407,7 @@ impl Store {
         .await?;
         let mut all = AfterPause::default();
         all.starts_for(&mut tx, space, project).await?;
+        all.stopped_repairs(&mut tx, space, project).await?;
         let ended = sqlx::query(
             "UPDATE pauses SET ended_at=at, ended_by='preview'
              WHERE space=? AND project=? AND number=? AND ended_at IS NULL",

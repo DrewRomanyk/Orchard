@@ -1535,6 +1535,7 @@ fn resume_accounts_for_each_silent_exit() {
         12,
         &[
             "(!actions.is_empty()).then_some(actions)",
+            "(!stopped.is_empty()).then_some(stopped)",
             "any(is_it).then_some(true)",
         ],
     );
@@ -1606,7 +1607,7 @@ fn resume_accounts_for_each_silent_exit() {
     resume_exits(
         store,
         &["rules_for", "after_pause"],
-        15,
+        16,
         &[
             "!tasks.contains(&row.task){continue;",
             "OwnerOnly|Impossible=>{}",
@@ -1616,6 +1617,19 @@ fn resume_accounts_for_each_silent_exit() {
             "openings.retain(|one|one.project==project)",
             "tasks.contains(&link.task)){continue;",
             "there.read_at.is_some(){continue;",
+        ],
+    );
+    // A step that is off, or no stopped reservation for this generation.
+    resume_exits(
+        include_str!("../crates/store/src/review_repairs.rs"),
+        &["stopped_repairs"],
+        5,
+        &[
+            "PhaseFacts::read(tx,space,&phase).await?else{continue;",
+            "repair_stop(tx,space,&task,&phase,step.generation,None).await?else{continue;",
+            "self.starts.remove(&phase);",
+            "Status::Stopped|Status::Continue|Status::Waits|Status::Asks",
+            "Permission::Stopped(why)=standing(tx,space,Scope::Grant(grant)).await?",
         ],
     );
     // Wrong repository, owner-only override, or a rule already counted.
