@@ -253,6 +253,18 @@ test("three interrupted starts leave one way to try the merge again", async ({ p
   await audit(page);
 });
 
+test("parallel reviews lead to their decisions before a merge is offered", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.mergeOffer = { taskId: "t-pays", number: 42, reviews: [{ id: "p-code", name: "Code" }, { id: "p-tests", name: "Tests" }] };
+  await orchard.open(PULL);
+  const waiting = page.getByRole("region", { name: "Reviews before merging" });
+  await expect(waiting).toContainText("before merging #42");
+  await expect(waiting.getByRole("link", { name: "Code" })).toHaveAttribute("href", "#/tasks/t-pays?phase=p-code");
+  await expect(waiting.getByRole("link", { name: "Tests" })).toHaveAttribute("href", "#/tasks/t-pays?phase=p-tests");
+  await expect(page.getByRole("button", { name: "Review #42 for merge" })).toHaveCount(0);
+  await audit(page);
+});
+
 test("the owner confirms only the comparison opened on this change and can withdraw it", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   const pull = artifacts.all.get("art-pull")!;

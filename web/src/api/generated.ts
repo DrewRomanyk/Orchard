@@ -3589,6 +3589,7 @@ export type MergeOffer = {
   waiting?: string,
   notice?: string,
   withdraw?: number,
+  reviews?: Array<MergeReviewStep>,
 };
 
 /** Only from opening this change, never from its summary. */
@@ -3613,6 +3614,11 @@ export type MergeReview = {
   conditions: string,
   hold?: string,
   shown?: string,
+};
+
+export type MergeReviewStep = {
+  id: string,
+  name: string,
 };
 
 export type Message = {
@@ -7478,6 +7484,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
   MergeHold: { own: "OwnHold" },
+  MergeOffer: { reviews: "MergeReviewStep" },
   MergeReview: { changes: "Changes", evidence: "Evidence" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],

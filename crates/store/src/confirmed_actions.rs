@@ -365,7 +365,6 @@ impl Store {
             || !matches!(yes.progress, Progress::Pending | Progress::MadeReady)
             || yes.task != at.task
             || yes.sending != at.sending
-            || yes.result != at.result
         {
             return Ok(None);
         }
@@ -513,6 +512,7 @@ async fn permit(
 
 async fn end(tx: &mut SqliteConnection, space: &str, number: i64, next: Next) -> Result<()> {
     let reason = match next {
+        Next::AskAgain(Changed::Result) => "result",
         Next::AskAgain(Changed::Lower) => "lower",
         Next::AskAgain(Changed::Difference) => "difference",
         Next::AskAgain(_) | Next::End => "changed",

@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Wait } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { Proof } from "./Proof.tsx";
@@ -13,9 +14,17 @@ import { Files } from "./Files.tsx";
 /** Only opening the change fetches the comparison. The summary has no confirmation to send. */
 export function ReviewMerge({ artifact, offer }: { artifact: Artifact; offer: MergeOffer }) {
   const [open, show] = useState(false);
-  const review = useRead(open && !offer.waiting ? paths.read.mergeReview(artifact.id) : undefined);
+  const review = useRead(open && !offer.waiting && !offer.reviews ? paths.read.mergeReview(artifact.id) : undefined);
   const change = useChange();
   const pending = useShown(offer.withdraw === undefined ? undefined : { number: offer.withdraw, taskId: offer.taskId }, { number: "the confirmation", taskId: "the task" });
+  if (offer.reviews) return (
+    <section className={cardVariants()} aria-label="Reviews before merging">
+      <p><b>Decide on these reviews before merging #{offer.number}</b></p>
+      <ul>{offer.reviews.map((step) => (
+        <li key={step.id}><a className="font-semibold text-primary" href={href(["tasks", offer.taskId], { phase: step.id })}><Inert text={step.name} /></a></li>
+      ))}</ul>
+    </section>
+  );
   if (offer.waiting) return (
     <section className={cardVariants()} aria-label="Confirmed merge">
       <p><b>Merge #{offer.number}</b></p>

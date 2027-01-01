@@ -572,6 +572,8 @@ sent! {
         on: String,
     }
 
+    struct MergeReviewStep { id: Id, name: String, }
+
     struct MergeOffer {
         task_id: Id,
         number: i64,
@@ -579,6 +581,7 @@ sent! {
         waiting: String,
         notice: String,
         withdraw: i64,
+        reviews: Vec<MergeReviewStep>,
     }
 
     /// Only from opening this change, never from its summary.

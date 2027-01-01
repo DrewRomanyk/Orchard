@@ -3825,6 +3825,7 @@ pub fn artifact() -> Artifact {
             ],
         }),
         merge_offer: Some(MergeOffer {
+            reviews: None,
             number: 4,
             task_id: s("t1"),
             waiting: Some(s("Waiting for checks.")),

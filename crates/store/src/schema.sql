@@ -4127,7 +4127,8 @@ END;
 -- Taking a decision back and then making the same decision again must never bring a yes back.
 CREATE TRIGGER IF NOT EXISTS merge_yes_reopened AFTER UPDATE OF decision, superseded ON results
 WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
-    UPDATE merge_yes SET ended = 'result' WHERE space = new.space AND result = new.id AND ended IS NULL;
+    UPDATE merge_yes SET ended = 'result' WHERE space = new.space AND ended IS NULL
+        AND (result = new.id OR new.id IN (SELECT value FROM json_each(comparison, '$.results')));
 END;
 
 CREATE TRIGGER IF NOT EXISTS merge_yes_new_design AFTER INSERT ON publications BEGIN

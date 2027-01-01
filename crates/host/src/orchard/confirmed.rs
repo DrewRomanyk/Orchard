@@ -26,7 +26,8 @@ use super::{
     sending::blocked,
 };
 use crate::types::{
-    AcceptanceEffect, Artifact, ConfirmMerge, MergeOffer, MergeReview, WithdrawMerge,
+    AcceptanceEffect, Artifact, ConfirmMerge, MergeOffer, MergeReview, MergeReviewStep,
+    WithdrawMerge,
 };
 
 pub(super) const LOWER_MERGE: &str = "Orchard will ask again if the lower merge changes this comparison or brings in a different commit.";
@@ -131,6 +132,7 @@ impl Orchard {
         }
         let latest = self.store.confirmation(SPACE, &there.id).await?;
         let notice = match latest.as_ref().and_then(|yes| yes.ended.as_deref()) {
+            Some("result") => Some("A result changed. Review this change again before merging."),
             Some("left_queue") => Some(
                 "This change left the queue without merging. Review it again to confirm another attempt.",
             ),
@@ -181,6 +183,7 @@ impl Orchard {
                 number: yes.target.number,
                 task_id: yes.task,
                 waiting: Some(waiting),
+                reviews: None,
                 notice: None,
                 withdraw: yes.can_withdraw.then_some(yes.number),
             }));
@@ -190,17 +193,34 @@ impl Orchard {
         {
             return Ok(None);
         }
-        Ok(self
-            .store
-            .merge_subject(SPACE, &there.id)
-            .await?
-            .map(|s| MergeOffer {
-                task_id: s.task,
-                number: s.number,
-                withdraw: None,
-                waiting: None,
-                notice: notice.map(str::to_owned),
-            }))
+        let Some(choice) = self.store.merge_subject(SPACE, &there.id).await? else {
+            return Ok(None);
+        };
+        let (task_id, number, reviews) = match choice {
+            store::MergeChoice::Ready(s) => (s.task, s.number, None),
+            store::MergeChoice::Reviews {
+                task,
+                number,
+                steps,
+            } => (
+                task,
+                number,
+                Some(
+                    steps
+                        .into_iter()
+                        .map(|(id, name)| MergeReviewStep { id, name })
+                        .collect(),
+                ),
+            ),
+        };
+        Ok(Some(MergeOffer {
+            task_id,
+            number,
+            reviews,
+            withdraw: None,
+            waiting: None,
+            notice: notice.map(str::to_owned),
+        }))
     }
 
     async fn read_merge(&self, known: &Arc<Known>, there: &store::ArtifactView) -> Reply<Read> {
@@ -212,11 +232,16 @@ impl Orchard {
                 "Look again with the approved pull request program.",
             ));
         }
-        let subject = self
+        let store::MergeChoice::Ready(subject) = self
             .store
             .merge_subject(SPACE, &there.id)
             .await?
-            .ok_or_else(|| outdated("the open change"))?;
+            .ok_or_else(|| outdated("the open change"))?
+        else {
+            return Err(blocked(
+                "Decide the other reviews before merging this change.",
+            ));
+        };
         let account = account_of(there)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| blocked("Sign in and look again."))?;

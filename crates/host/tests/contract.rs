@@ -1213,6 +1213,7 @@ const PARTS: &[&str] = &[
     "MayCreateNow",
     "MergeHold",
     "MergeOffer",
+    "MergeReviewStep",
     "NeededHere",
     "OverrideProblem",
     "OwnHold",
