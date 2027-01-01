@@ -131,6 +131,17 @@ impl Kind {
                 count(name, items.len(), 0, max)?;
                 for item in items {
                     check_item(name, item)?;
+                    if item.get("testMerge").is_some() {
+                        let base = supports
+                            .and_then(|s| s.basis.as_ref())
+                            .and_then(|key| fields.get(key));
+                        ensure(
+                            item.get("version").is_some()
+                                && !version.is_empty()
+                                && matches!(base, Some(Value::Text(base)) if !base.trim().is_empty()),
+                            || "a test merge needs the commit, head and basis".into(),
+                        )?;
+                    }
                     if let Some(id) = item.get("entry").and_then(Json::as_str) {
                         discussion.push(id);
                     }
@@ -163,7 +174,7 @@ struct Shape {
 fn shape(part: &str) -> Result<Shape, String> {
     let (allowed, required): (&[&str], &[&str]) = match part {
         "checks" => (
-            &["id", "title", "result", "version", "required"],
+            &["id", "title", "result", "version", "required", "testMerge"],
             &["title", "result"],
         ),
         "votes" => (&["voter", "version", "vote", "counts", "title"], &["vote"]),
@@ -221,6 +232,7 @@ fn check_item(part: &str, item: &Json) -> Checked {
             "counts" | "required" => word(&["yes", "no", "unknown"]),
             "application" => word(&["pending", "applied", "failed", "unknown"]),
             "requested" => value.is_boolean(),
+            "testMerge" => value == true,
             "subject" => subject(value).is_ok(),
             "effects" => {
                 let mut seen = BTreeSet::new();
@@ -322,6 +334,9 @@ mod tests {
                 .as_deref(),
             Some("a  b")
         );
+        let mut trial = body.clone();
+        trial["details"]["parts"]["checks"]["items"][0]["testMerge"] = json!(true);
+        assert!(kind.reading(&ToLook::default(), &trial).is_err());
         for bad in ["", " ", "a\nb"] {
             body["actsAs"] = json!(bad);
             assert!(kind.reading(&ToLook::default(), &body).is_err());

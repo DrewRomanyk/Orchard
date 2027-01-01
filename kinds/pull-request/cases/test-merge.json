@@ -170,7 +170,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"complete","items":[{"title":"build","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"failed","required":"no"},{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"complete","items":[{"title":"build","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"failed","required":"no","testMerge":true},{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[]}} },
             "entries": [],
             "data": {
               "account": "user-sam",
@@ -403,7 +403,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"complete","items":[{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"yes"},{"title":"build","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"passed","required":"yes"}]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"complete","items":[{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"yes"},{"title":"build","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"passed","required":"yes","testMerge":true}]},"discussion":{"status":"complete","items":[]}} },
             "entries": [],
             "data": {
               "account": "user-sam",
@@ -635,7 +635,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"partial","items":[{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"yes"},{"title":"speed","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[]},"checks":{"status":"partial","items":[{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"yes"},{"title":"speed","version":"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4","result":"passed","required":"no","testMerge":true}]},"discussion":{"status":"complete","items":[]}} },
             "entries": [],
             "data": {
               "account": "user-sam",

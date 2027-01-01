@@ -196,7 +196,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"approved","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"},{"voter":"github.com/777","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/102","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-401"},{"entry":"review-403"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"approved","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","counts":"no"},{"voter":"github.com/777","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"},{"voter":"github.com/102","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-401"},{"entry":"review-403"}]}} },
             "entries": [
               {
                 "id": "review-401",
@@ -482,7 +482,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[{"subject":{"type":"team","id":"github.com/1004"},"requested":true}]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"withdrawn","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"},{"voter":"github.com/777","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/102","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/103","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/191","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-401"},{"entry":"review-403"},{"entry":"review-405"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[{"subject":{"type":"team","id":"github.com/1004"},"requested":true}]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"withdrawn","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","counts":"no"},{"voter":"github.com/777","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"},{"voter":"github.com/102","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"},{"voter":"github.com/103","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"},{"voter":"github.com/191","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-401"},{"entry":"review-403"},{"entry":"review-405"}]}} },
             "entries": [
               {
                 "id": "review-401",

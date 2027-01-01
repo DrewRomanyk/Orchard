@@ -15,8 +15,10 @@ export function requests(host, asked, by) {
 }
 
 const line = (text) => text && text.trim() === text && !/[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text) && [...text].length <= 200;
-const section = (items, partial) => ({ status: partial || items.length > 200 ? "partial" : "complete", items: items.slice(0, 200) });
+const section = (items, partial, newest = false) => ({ status: partial || items.length > 200 ? "partial" : "complete", items: newest ? items.slice(-200) : items.slice(0, 200) });
 const answer = (value) => value === true ? "yes" : value === false ? "no" : "unknown";
+
+export const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
 
 export function evidence(host, pr, hidden, reading, checks, complete, opinions) {
   const pending = pr.reviewRequests;
@@ -25,23 +27,34 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
     return who ? [{ subject: who, requested: true }] : [];
   });
   const reviews = new Map([...pr.reviews.nodes, ...opinions].filter((one) => one.state !== "PENDING").map((one) => [one.fullDatabaseId, one]));
-  const votes = [...reviews.values()].map(({ state, author, commit }) => ({
-    voter: author?.databaseId ? `${host}/${author.databaseId}` : undefined,
-    vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[state] ?? "unknown",
-    version: commit?.oid,
+  // Only the source can identify the current opinion. Array order, names and a cut history cannot.
+  const current = new Set(opinions.map((one) => one.fullDatabaseId));
+  function counts(review) {
+    if (!["APPROVED", "CHANGES_REQUESTED"].includes(review.state)) return "no";
+    if (hidden.has("opinions") || !review.fullDatabaseId || !review.author?.databaseId) return "unknown";
+    if (!current.has(review.fullDatabaseId)) return "no";
+    if (!review.commit?.oid || typeof review.authorCanPushToRepository !== "boolean") return "unknown";
+    return answer(mayApprove(review) && review.commit.oid === pr.headRefOid);
+  }
+  const votes = [...reviews.values()].map((review) => ({
+    counts: counts(review),
+    voter: review.author?.databaseId ? `${host}/${review.author.databaseId}` : undefined,
+    vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[review.state] ?? "unknown",
+    version: review.commit?.oid,
   }));
   const runs = checks.filter((check) => line(check.name)).map((check) => ({
     title: check.name,
     version: check.on === "head" ? pr.headRefOid : pr.potentialMergeCommit?.oid,
+    ...(check.on === "test_merge" && pr.potentialMergeCommit?.oid && pr.baseRefOid && !hidden.has("baseRefOid") && { testMerge: true }),
     result: check.state === "missing" ? "waiting" : check.state,
     required: answer(check.required),
   }));
   const discussion = reading.entries.filter(({ type }) => type !== "request").map(({ id }) => ({ entry: id }));
   return {
     reviewers: !pending || hidden.has("reviewRequests") ? { status: "unknown" } : section(reviewers, reviewers.length !== pending.totalCount),
-    votes: section(votes, pr.reviews.pageInfo.hasPreviousPage || hidden.has("reviews") || hidden.has("opinions")),
+    votes: section(votes, pr.reviews.pageInfo.hasPreviousPage || hidden.has("reviews") || hidden.has("opinions"), true),
     checks: section(runs, runs.length !== checks.length || !complete || hidden.has("statusCheckRollup") || hidden.has("potentialMergeCommit")),
-    discussion: section(discussion, reading.more || hidden.has("threads") || hidden.has("comments") || hidden.has("reviews")),
+    discussion: section(discussion, reading.more || hidden.has("threads") || hidden.has("comments") || hidden.has("reviews"), true),
   };
 }
 
@@ -83,7 +96,9 @@ export function withinBudget(id, reading, room) {
   while (size({ id, reading }) > limit) {
     const biggest = Object.values(parts).filter((part) => part.items?.length).sort((a, b) => size(b) - size(a))[0];
     if (biggest) {
-      biggest.items.length = Math.floor(biggest.items.length * 0.75);
+      const cut = Math.ceil(biggest.items.length / 4);
+      if (biggest === parts.votes || biggest === parts.discussion) biggest.items.splice(0, cut);
+      else biggest.items.length -= cut;
       biggest.status = "partial";
     } else if (reading.entries?.length) {
       reading.entries.splice(0, Math.ceil(reading.entries.length / 4));

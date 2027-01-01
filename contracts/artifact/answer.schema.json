@@ -692,6 +692,10 @@
                           "version": {
                             "$ref": "#/$defs/id"
                           },
+                          "testMerge": {
+                            "description": "The check version is a test merge of this reading’s head and basis.",
+                            "const": true
+                          },
                           "result": {
                             "enum": [
                               "waiting",

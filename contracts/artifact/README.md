@@ -886,6 +886,11 @@ optional question and answers in one object.
   carry items. Unsupported, denied and unknown carry none. An omitted section
   is unknown. Only complete with no items proves absence. Targets have unique
   local IDs. Discussion refers to entries in this answer.
+* Mark a vote `counts: "yes"` only when the source identifies it as this
+  person’s eligible current position for the given version. Mark history and
+  ineligible votes `"no"`. Order proves nothing. A check on a test merge of the
+  reading’s current head and declared basis may give `testMerge: true` with
+  the actual test commit as its version.
 * If access to the whole source is refused, answer `unknown` with `denied: true`.
   Orchard withholds the saved contents until an authorized reading. An outage
   leaves the previous reading visible with its age. If only one section is

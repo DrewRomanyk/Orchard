@@ -3,11 +3,11 @@ import type { ArtifactEntry, ArtifactSummary } from "../api/types.ts";
 export type Section = "diff" | "checks" | "reviewers" | "votes" | "discussion" | "targets";
 export type Subject = { type: "team" | "person"; id: string };
 export type Item = {
-  id?: string; version?: string; required?: string; title?: string; result?: string;
+  id?: string; version?: string; testMerge?: boolean; required?: string; title?: string; result?: string;
   subject?: Subject; requested?: boolean; vote?: string; counts?: string; voter?: string;
   entry?: string; effects?: string[]; summary?: string; application?: string; patch?: string; path?: string;
 };
-export type Part = { source?: boolean; status: "complete" | "partial" | "unknown" | "unsupported" | "denied"; items?: Item[] };
+export type Part = { added?: number; removed?: number; source?: boolean; status: "complete" | "partial" | "unknown" | "unsupported" | "denied"; items?: Item[] };
 export type Parts = Partial<Record<Section, Part>>;
 
 export function decoded<T>(text: string | undefined): T | undefined {
@@ -51,7 +51,7 @@ export function checksOf(items: Item[]) {
   return { visible, folded: fold ? passed : [] };
 }
 
-export type Review = { name: string; waiting?: boolean | undefined; pending?: Item; votes: Item[]; requests: ArtifactEntry[] };
+export type Review = { name: string; type?: Subject["type"] | undefined; waiting?: boolean | undefined; pending?: Item; votes: Item[]; requests: ArtifactEntry[] };
 
 /** Only a matching source ID joins a request to a vote. Equal display names never do. */
 export function reviewsOf(parts: Parts, entries: ArtifactEntry[], names: Map<string, string>, approval = new Map<string, boolean>()) {
@@ -61,7 +61,7 @@ export function reviewsOf(parts: Parts, entries: ArtifactEntry[], names: Map<str
     const found = rows.get(key);
     if (found) return found;
     const name = subject ? names.get(key) ?? subject.id : "Unknown reviewer";
-    const made: Review = { name, waiting: approval.get(key), votes: [], requests: [] };
+    const made: Review = { name, type: subject?.type, waiting: approval.get(key), votes: [], requests: [] };
     rows.set(key, made);
     return made;
   };
@@ -74,30 +74,21 @@ export function reviewsOf(parts: Parts, entries: ArtifactEntry[], names: Map<str
 }
 
 export function waiting(item: Item | undefined, approval?: boolean) {
-  if (approval ?? item?.requested) return "waiting";
-  if (item?.required === "yes") return item.requested === false ? "required, not asked yet" : "required";
-  return undefined;
+  const facts = [];
+  if (item?.required === "yes") facts.push("required");
+  if (item?.requested) facts.push("waiting");
+  if (approval) facts.push("approval owed");
+  return facts.join(" · ") || undefined;
 }
 
 /** Keep requests and disputed votes visible when folding approvals. */
 export function reviewGroups(rows: Review[], version: string | undefined) {
   const opposed: Review[] = [], other: Review[] = [], approved: Review[] = [];
   for (const row of rows) {
-    const current = row.votes.filter((item) => (!item.version || item.version === version) && item.counts !== "no");
+    const current = row.votes.filter((item) => item.version && item.version === version && item.counts === "yes");
     if (current.some((item) => item.vote === "opposed")) opposed.push(row);
-    else if (current.length && current.every((item) => item.vote === "approved") && !waiting(row.pending, row.waiting)) approved.push(row);
+    else if (current.length && current.every((item) => item.vote === "approved") && !row.requests.length && !waiting(row.pending, row.waiting)) approved.push(row);
     else other.push(row);
   }
   return { visible: [...opposed, ...other], folded: approved };
-}
-
-export function lineCounts(items: Item[]) {
-  let added = 0, removed = 0;
-  for (const item of items) {
-    for (const line of item.patch?.split("\n") ?? []) {
-      if (line.startsWith("+")) added++;
-      if (line.startsWith("-")) removed++;
-    }
-  }
-  return { added, removed };
 }

@@ -1509,7 +1509,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -1823,7 +1823,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -2148,7 +2148,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"no"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -2482,7 +2482,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"no"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -2805,7 +2805,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"no"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -3139,7 +3139,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"no"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
             "entries": [
               {
                 "id": "description",
@@ -3462,7 +3462,7 @@
               "labels": "menu, winter",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"opposed","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"no"},{"voter":"github.com/102","vote":"approved","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","counts":"yes"}]},"checks":{"status":"complete","items":[{"title":"build","version":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","result":"passed","required":"no"}]},"discussion":{"status":"complete","items":[{"entry":"description"},{"entry":"comment-301"},{"entry":"review-401"},{"entry":"line-501"},{"entry":"review-402"}]}} },
             "entries": [
               {
                 "id": "description",

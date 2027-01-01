@@ -1346,40 +1346,62 @@ fn fits_role(role: &str) -> Reply<()> {
 fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> {
     use serde_json::Value as Json;
     let details = serde_json::from_str::<Json>(details).ok()?;
-    let items = |name: &str| {
+    let complete = |name: &str| {
         let part = &details["parts"][name];
-        matches!(part["status"].as_str(), Some("complete" | "partial"))
+        (part["status"] == "complete")
             .then(|| part["items"].as_array())
             .flatten()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["version"].as_str().is_none_or(|v| v == version))
     };
     let mut counts = BTreeMap::new();
-    for check in items("checks") {
-        if let Some(result @ ("failed" | "running" | "passed")) = check["result"].as_str() {
-            *counts.entry(result.to_owned()).or_default() += 1;
+    if let Some(checks) = complete("checks")
+        && checks
+            .iter()
+            .all(|check| check["version"].is_string() && check["result"] != "unknown")
+    {
+        for check in checks {
+            if (check["version"] == version || check["testMerge"] == true)
+                && let Some(result @ ("failed" | "running" | "passed")) = check["result"].as_str()
+            {
+                *counts.entry(result.to_owned()).or_default() += 1;
+            }
         }
     }
-    // Each identified reviewer has one position. A comment is not a new position.
-    let mut people = BTreeMap::new();
-    for vote in items("votes") {
-        let Some(word @ ("opposed" | "approved" | "withdrawn")) = vote["vote"].as_str() else {
-            continue;
-        };
-        if vote["counts"] == "no" {
-            continue;
+    // History is unordered. Only the source can mark an eligible current position.
+    let positions = || {
+        let mut people = BTreeMap::new();
+        for vote in complete("votes")? {
+            if vote["counts"] == "no" || vote["vote"] == "commented" {
+                continue;
+            }
+            if vote["version"].as_str()? != version {
+                continue;
+            }
+            let word = vote["vote"].as_str()?;
+            if vote["counts"] != "yes" || !matches!(word, "approved" | "opposed") {
+                return None;
+            }
+            if let Some(other) = people.insert(vote["voter"].as_str()?, word)
+                && other != word
+            {
+                return None;
+            }
         }
-        if let Some(id) = vote["voter"].as_str() {
-            people.insert(id, word);
-        } else if word != "withdrawn" {
+        Some(people)
+    };
+    if let Some(people) = positions() {
+        for word in people.into_values() {
             *counts.entry(word.to_owned()).or_default() += 1;
         }
     }
-    for word in people.into_values().filter(|word| *word != "withdrawn") {
-        *counts.entry(word.to_owned()).or_default() += 1;
-    }
     (!counts.is_empty()).then_some(counts)
+}
+
+fn checks_passed(counts: Option<&BTreeMap<String, i64>>, overall: Option<&Value>) -> bool {
+    counts.is_some_and(|counts| {
+        counts.contains_key("passed")
+            && !counts.contains_key("failed")
+            && !counts.contains_key("running")
+    }) && matches!(overall, Some(Value::Text(value)) if matches!(value.as_str(), "passed" | "passed_some_skipped"))
 }
 
 pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
@@ -1401,13 +1423,24 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
             && k.digest == view.digest
             && !view.gone
     });
+    let review_counts = review
+        .filter(|_| view.why.is_none() && view.reading > 0)
+        .and(view.details.as_deref())
+        .and_then(|details| review_counts(details, &view.version));
+    let mut progress = known
+        .filter(|_| !view.access_denied)
+        .map_or_else(Vec::new, |known| steps(&known.kind, view));
+    if review.is_some() && view.kind == "orchard/pull-request" {
+        for step in &mut progress {
+            if step.shows.as_deref() == Some("checks") {
+                step.reached &= checks_passed(review_counts.as_ref(), view.fields.get("checks"));
+            }
+        }
+    }
     ArtifactSummary {
         access_denied: view.access_denied.then_some(true),
         review_files: review.map(|k| k.digest.clone()),
-        review_counts: review
-            .filter(|_| view.why.is_none() && view.reading > 0)
-            .and(view.details.as_deref())
-            .and_then(|details| review_counts(details, &view.version)),
+        review_counts,
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),
@@ -1420,7 +1453,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         } else {
             fields(known, view)
         },
-        steps: known.filter(|_| !view.access_denied).map_or_else(Vec::new, |known| steps(&known.kind, view)),
+        steps: progress,
         links: view.links.iter().map(link).collect(),
         asks: view.asks,
         unseen: view.unseen,
@@ -1668,6 +1701,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn review_counts_include_the_test_merge_only_for_the_displayed_head() {
+        use serde_json::{Value as Json, json};
+        let case: Json = serde_json::from_str(include_str!(
+            "../../../../kinds/pull-request/cases/test-merge.json"
+        ))
+        .unwrap();
+        for (i, expected) in [
+            json!({"failed":1,"passed":1}),
+            json!({"passed":2}),
+            Json::Null,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = &case["steps"][i]["answers"][0]["reading"];
+            let counts = review_counts(
+                &read["details"].to_string(),
+                read["version"].as_str().unwrap(),
+            );
+            assert_eq!(json!(counts), expected);
+            let overall = read["fields"]["checks"]
+                .as_str()
+                .map(|s| Value::Text(s.into()));
+            assert_eq!(checks_passed(counts.as_ref(), overall.as_ref()), i == 1);
+            assert!(!checks_passed(counts.as_ref(), None));
+        }
+        assert!(!checks_passed(None, Some(&Value::Text("none".into()))));
+    }
+
+    #[test]
     fn review_counts_only_summarize_reported_outcomes() {
         use serde_json::json;
         let parts = json!({
@@ -1684,8 +1747,42 @@ mod tests {
         });
         let totals =
             |parts: serde_json::Value| review_counts(&json!({"parts":parts}).to_string(), "now");
+        assert_eq!(totals(parts), None);
+        let mut votes = vec![
+            json!({"version":"now","vote":"approved","voter":"one","counts":"yes"}),
+            json!({"version":"now","vote":"opposed","voter":"one","counts":"yes"}),
+        ];
+        for _ in 0..2 {
+            assert_eq!(
+                totals(json!({"votes":{"status":"complete","items":votes}})),
+                None
+            );
+            votes.reverse();
+        }
         assert_eq!(
-            json!(totals(parts)),
+            totals(
+                json!({"checks":{"status":"partial","items":[{"version":"now","result":"passed"}]}})
+            ),
+            None
+        );
+        assert_eq!(
+            totals(json!({"checks":{"status":"complete","items":[{"result":"passed"}]}})),
+            None
+        );
+        assert_eq!(
+            totals(
+                json!({"votes":{"status":"complete","items":[{"voter":"one","vote":"approved","counts":"yes"}]}})
+            ),
+            None
+        );
+        let reported = json!({
+            "checks":{"status":"complete","items":[{"version":"now","result":"passed"},{"version":"now","result":"running"},
+                {"version":"trial","testMerge":true,"result":"failed"},{"version":"old","result":"failed"}]},
+            "votes":{"status":"complete","items":[{"voter":"one","version":"now","vote":"approved","counts":"yes"},
+                {"voter":"two","version":"now","vote":"opposed","counts":"yes"},{"voter":"two","version":"now","vote":"approved","counts":"no"}]}
+        });
+        assert_eq!(
+            json!(totals(reported)),
             json!({"failed":1,"running":1,"passed":1,"opposed":1,"approved":1})
         );
         for status in ["denied", "unknown", "unsupported"] {

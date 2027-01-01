@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { apart, checksOf, countedOn, notPassed, outcome } from "./checks.mjs";
+import { evidence, withinBudget } from "./evidence.mjs";
 import { recorded } from "./recorded.mjs";
 
 for (const commit of ["127327ae2", "a1ed8cd69", "4464e8390", "4070647c7", "1c5f021ed", "dcd923682", "a2df2e4fb"]) {
@@ -412,6 +413,30 @@ function panel({ title, link, version, fields, entries, data }, { actions, tappe
   return said.at(-1);
 }
 
+function reviewProof() {
+  const author = { __typename: "User", databaseId: 7 };
+  const before = { author, authorCanPushToRepository: true, commit: { oid: "now" }, state: "APPROVED", fullDatabaseId: "1" };
+  const after = { ...before, state: "CHANGES_REQUESTED", fullDatabaseId: "2" };
+  const pr = { headRefOid: "now", reviews: { pageInfo: {}, nodes: [before, after] } };
+  const parts = () => evidence("example.org", pr, new Set(), { entries: [] }, [], true, [after]);
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "yes"]);
+  pr.reviews.nodes.reverse();
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["yes", "no"]);
+  after.state = "DISMISSED";
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "no"]);
+  after.state = "APPROVED";
+  after.author = { __typename: "Bot", databaseId: 7 };
+  assert.equal(parts().votes.items[0].counts, "no");
+  for (const key of ["discussion", "votes"]) {
+    const items = Array.from({ length: 80 }, (_, i) => ({ entry: String(i) }));
+    const reading = { details: { parts: { [key]: { items, status: "complete" } } } };
+    withinBudget("one", reading, 400);
+    assert.equal(items.at(-1).entry, "79");
+    assert.equal(reading.details.parts[key].status, "partial");
+  }
+}
+reviewProof();
+
 async function reviewComparison() {
   const [step] = read("skipped.json").steps;
   const { node, viewer } = step.outside[0].body.data;
@@ -434,6 +459,8 @@ async function reviewComparison() {
     denied.outside = [{ ...step.outside[0], status, body: { message: "Unavailable" } }];
     assert.equal((await play(denied))[0].denied, status === 503 ? undefined : true);
   }
+  node.body = "a".repeat(16_001);
+  assert.equal((await play(step))[0].reading.details.parts.discussion.status, "partial");
   for (const field of ["baseRefOid", "headRefOid", "url", "id"]) {
     const one = field === "id" ? after.viewer : after.node;
     const saved = one[field];

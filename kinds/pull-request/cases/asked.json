@@ -165,7 +165,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/102","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"},{"voter":"github.com/102","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1006","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/101"}},{"id":"request-event-1007","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/1002"}},{"id":"request-event-1008","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/102"}},{"id":"request-event-1009","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"}}],
             "data": {
               "account": "user-sam",
@@ -361,7 +361,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1006","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/101"}},{"id":"request-event-1010","type":"request","text":"Review requested","at":"2026-12-03T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/101"}}],
             "data": {
               "account": "user-sam",
@@ -552,7 +552,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","counts":"no"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1006","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/101"}},{"id":"request-event-1011","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"team","id":"github.com/1004"}}],
             "data": {
               "account": "user-sam",
@@ -764,7 +764,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1011","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"team","id":"github.com/1004"}},{"id":"request-event-1012","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"team","id":"github.com/1005"}}],
             "data": {
               "account": "user-sam",
@@ -951,7 +951,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1006","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"person","id":"github.com/101"}},{"id":"request-event-1013","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"}}],
             "data": {
               "account": "user-sam",
@@ -1160,7 +1160,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/101","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[]}} },
             "entries": [{"id":"request-event-1011","type":"request","text":"Review requested","at":"2026-12-01T08:00:00Z","by":{"name":"writer","id":"github.com/1000"},"for":{"type":"team","id":"github.com/1004"}}],
             "data": {
               "account": "user-sam",
