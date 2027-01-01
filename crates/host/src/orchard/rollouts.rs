@@ -938,7 +938,12 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         _ if let Some(why) = one.place_rest
             && one.ended.is_none() =>
         {
-            why.into()
+            match said {
+                Some((question @ Next::Asks(_), _)) => {
+                    format!("{} {why}", now_says(one, &numbers, question))
+                }
+                _ => why.into(),
+            }
         }
         (Some((said, _)), _) => now_says(one, &numbers, said),
         _ if one.unwatched => nobody_watches(one),
@@ -947,6 +952,19 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         (None, RolloutState::Replaced) => "You approved another version.".into(),
         (None, RolloutState::Over) => "Orchard does not move it any more.".into(),
         (None, _) => "Orchard has not looked at it yet.".into(),
+    };
+    let now = match one.logs.as_ref().and_then(|log| log.place_rest) {
+        Some(why) if one.ended.is_none() => {
+            let log = format!("The log moved. {why}");
+            if one.place_rest.is_none()
+                && matches!(said, Some((Next::Stands(Why::LogsAreFetched), _)))
+            {
+                log
+            } else {
+                format!("{now} {log}")
+            }
+        }
+        _ => now,
     };
     let measured = one.measured.iter().copied().chain(std::iter::repeat(None));
     let watched = one.schedule.watch.iter().zip(&one.numbers).zip(&numbers);

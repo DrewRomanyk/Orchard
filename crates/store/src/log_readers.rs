@@ -50,7 +50,7 @@ pub struct Fetched<'a> {
     pub from: i64,
     pub until: i64,
     /// Or why nobody can read them, such as a part that is missing.
-    pub agent: std::result::Result<MayStart<'a>, &'a str>,
+    pub agent: std::result::Result<(MayStart<'a>, &'a orchard_core::effective::Where), &'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +59,16 @@ pub struct MayStart<'a> {
     pub reach: Reach,
     /// The commit that the run begins with, which has no files.
     pub base: &'a str,
+}
+
+pub(crate) fn log_rest(
+    fetched: &orchard_core::effective::Where,
+    current: &orchard_core::effective::Where,
+) -> Option<&'static str> {
+    crate::place_rest(current).or_else(|| {
+        (crate::place_rest(fetched).is_some() || fetched != current)
+            .then_some("The log needs a fresh reading at its confirmed place.")
+    })
 }
 
 /// How far the Host is with the logs of a step.
@@ -73,6 +83,7 @@ pub enum LogsHere<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogsView {
+    pub place_rest: Option<&'static str>,
     pub sign_in_notice: Option<&'static str>,
     pub artifact: String,
     pub agent: Agent,
@@ -331,7 +342,7 @@ impl Reader {
         fetched: &Fetched<'a>,
     ) -> Result<std::result::Result<MayStart<'a>, String>> {
         let agent = match fetched.agent {
-            Ok(agent) => agent,
+            Ok((agent, _)) => agent,
             Err(why) => return Ok(Err(why.into())),
         };
         Ok(self
@@ -463,6 +474,7 @@ impl Reader {
         .bind(&self.phase)
         .fetch_optional(&mut *tx)
         .await?;
+        let place_rest = crate::artifacts::place_rest_in(tx, &self.space, &self.artifact).await?;
         let readings: Vec<(f64, Option<String>, String, i64)> = sqlx::query_as(
             "SELECT share,says,words,at FROM log_readings WHERE space=? AND rollout=?
             ORDER BY number DESC LIMIT ?",
@@ -474,6 +486,7 @@ impl Reader {
         .await?;
         let readings = readings.into_iter();
         Ok(LogsView {
+            place_rest,
             sign_in_notice: self.sign_in_notice,
             used,
             reads: reads.map(|generation| Worker {
@@ -564,7 +577,11 @@ impl Store {
     }
 
     /// A flag or its log can move while the reader is being prepared.
-    pub async fn log_reader_rest(&self, worker: &Worker) -> Result<Option<&'static str>> {
+    pub async fn log_reader_rest(
+        &self,
+        worker: &Worker,
+        fetched: &orchard_core::effective::Where,
+    ) -> Result<Option<&'static str>> {
         let mut tx = self.0.begin().await?;
         let pair: Option<(String, String)> = sqlx::query_as(
             "SELECT r.artifact,l.artifact FROM log_readers l
@@ -578,12 +595,11 @@ impl Store {
         let Some((flag, log)) = pair else {
             return Ok(Some("The flag schedule ended."));
         };
-        for id in [flag, log] {
-            if let Some(why) = crate::artifacts::place_rest_in(&mut tx, &worker.space, &id).await? {
-                return Ok(Some(why));
-            }
+        if let Some(why) = crate::artifacts::place_rest_in(&mut tx, &worker.space, &flag).await? {
+            return Ok(Some(why));
         }
-        Ok(None)
+        let current = crate::artifacts::place_in(&mut tx, &worker.space, &log).await?;
+        Ok(log_rest(fetched, &current))
     }
 
     /// Each account of this space with what it may do about this log in this project.

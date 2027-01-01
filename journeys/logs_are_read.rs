@@ -683,3 +683,120 @@ fn a_flag_approval_checks_both_the_named_changes_and_the_log_reader() {
     assert_eq!(shop.place.number(saved), Some(1));
     host.stop();
 }
+
+#[test]
+fn a_log_fetched_away_is_read_afresh_on_return() {
+    let shop = Shop::new();
+    let (kind, moved) = moving_log(&shop);
+    let (at, hold) = Hold::at(&shop.place, "logs fetched");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    shop.place.script("logs", "hang");
+    let (task, log) = with_logs_from(&shop, &host, kind);
+    lets_go(&host, &task, &log, true);
+    host.tap(&format!("/api/tasks/{task}/approve"), &chosen(&host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    hold.on();
+    fs::write(&moved, "").unwrap();
+    shop.passes(DAY, 0.01);
+    hold.until_there();
+    let at = format!("/api/artifacts/{log}");
+    let away = host.get(&at);
+    assert_eq!(away["place"], "elsewhere");
+    assert!(away["placeBefore"].is_string());
+    fs::remove_file(moved).unwrap();
+    let back = host.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(back["place"], away["placeBefore"]);
+    assert!(back["placeBefore"].is_null());
+    hold.go_on();
+    until_seen(&host, &task, |one| readings(one) == ["reads"]);
+    let phase = shop.place.rows("SELECT phase FROM log_readers");
+    let run = json!({ "id": phase[0], "run": { "generation": 1 } });
+    let brief = told(&shop.place, &run, "get_brief", &json!({})).unwrap();
+    assert!(!brief.contains("Away from the shop"), "{brief}");
+    assert!(brief.contains("GET /menu 200"), "{brief}");
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(1));
+    host.stop();
+}
+
+#[test]
+fn the_flag_question_keeps_the_finding_when_it_moves() {
+    let shop = Shop::new();
+    plays(&shop, &[&says("found", "Many orders without an address.")]);
+    let host = shop.host();
+    let task = first_step_is_over(&shop, &host);
+    let asks = until_state(&host, &task, "asks");
+    let flag = text(&asks["artifactId"]);
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
+    ));
+    let moved = rollout(&host, &task);
+    assert_eq!(moved["asks"]["yes"], "Go to 50% all the same");
+    let now = text(&moved["now"]);
+    assert!(now.contains("Confirm where it is first."), "{now}");
+    assert!(now.contains("Many orders without an address."), "{now}");
+    assert_eq!(shop.flag(), (true, 10));
+    host.stop();
+}
+
+fn moving_log(shop: &Shop) -> (&'static str, std::path::PathBuf) {
+    let kind = "cafe/dated-log";
+    add_dated_source(shop, "log-file", kind);
+    let file = shop.place.data().join("kinds/dated/dated.mjs");
+    let code = fs::read_to_string(&file).unwrap();
+    let moved = shop.path("moved");
+    let check = format!(
+        r#"
+  if (line.reading && existsSync({})) {{
+    line.reading.place = "elsewhere";
+    if (line.reading.logs) line.reading.logs.text = "Away from the shop";
+  }}
+  const changedAt ="#,
+        json!(moved)
+    );
+    fs::write(file, code.replace("const changedAt =", &check)).unwrap();
+    (kind, moved)
+}
+
+#[test]
+fn a_moved_log_names_the_wait_and_resumes_after_confirmation() {
+    let shop = Shop::new();
+    let (kind, moved) = moving_log(&shop);
+    let (at, hold) = Hold::at(&shop.place, "logs fetched");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    let (task, log) = with_logs_from(&shop, &host, kind);
+    lets_go(&host, &task, &log, true);
+    host.tap(&format!("/api/tasks/{task}/approve"), &chosen(&host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    hold.on();
+    fs::write(&moved, "").unwrap();
+    shop.passes(DAY, 0.01);
+    hold.until_there();
+    let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
+    let before = turn();
+    hold.go_on();
+    let one = until_seen(&host, &task, |_| turn() > before);
+    let now = text(&one["now"]);
+    assert!(
+        now.contains("log") && now.contains("Confirm") && !now.contains("fetching"),
+        "{now}"
+    );
+    assert!(readings(&one).is_empty());
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+    let path = format!("/api/artifacts/{log}");
+    let page = host.get(&path);
+    assert_eq!(page["place"], "elsewhere");
+    host.tap(
+        &format!("{path}/place"),
+        &json!({"place":page["place"],"byItself":page["byItself"]}),
+    );
+    let opened = until_share(&shop, &host, &task, 50);
+    assert_eq!(readings(&opened), ["clear"]);
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(1));
+    host.stop();
+}

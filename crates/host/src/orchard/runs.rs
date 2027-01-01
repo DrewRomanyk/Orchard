@@ -1237,8 +1237,8 @@ impl Orchard {
                 super::check_sign_in(&change),
             ));
         }
-        if self.reads_logs.has(worker)
-            && let Some(why) = self.store.log_reader_rest(worker).await?
+        if let Some(place) = self.reads_logs.place(worker)
+            && let Some(why) = self.store.log_reader_rest(worker, &place).await?
         {
             return Err(Refusal::new(Problem::Blocked, why));
         }

@@ -1128,12 +1128,20 @@ pub(crate) async fn place_rest_in(
     space: &str,
     artifact: &str,
 ) -> Result<Option<&'static str>> {
+    Ok(place_rest(&place_in(tx, space, artifact).await?))
+}
+
+pub(crate) async fn place_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Where> {
     let row = sqlx::query("SELECT place, place_before FROM artifacts WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)
         .fetch_one(tx)
         .await?;
-    Ok(place_rest(&place_of(&row)?))
+    place_of(&row)
 }
 
 pub(crate) fn place_of(row: &SqliteRow) -> Result<Where> {

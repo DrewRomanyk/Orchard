@@ -791,30 +791,53 @@ impl Orchard {
         let mut all: Vec<RuleHere> = Vec::new();
         let mut names = BTreeMap::new();
         let mut auto_merge = Vec::new();
-        for one in here.await? {
-            let standing = one.standing;
-            let action = of_kind.acts.get(&one.rule.action);
-            let later = action.and_then(|one| one.later.as_ref());
-            let part = later.and_then(|one| one.later.part.as_deref());
+        let conditions = |one: &store::RuleHere, of_kind: &store::OfKind, titled: &[Titled]| {
             let choice = &one.rule.choice;
-            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
-                let unmet = choice.conditions.iter().filter(|condition| {
-                    let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
-                    let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
-                        merge.checked.contains(condition)
-                            || merge.reviewed.contains(condition)
-                            || merge.unopposed.contains(condition)
-                    });
-                    !ordinary
-                        && condition.holds(&one.fields) != Some(true)
-                        && !(own_part && standing.is_next_try())
+            let standing = one.standing;
+            let part = of_kind
+                .acts
+                .get(&one.rule.action)
+                .and_then(|a| a.later.as_ref())
+                .and_then(|l| l.later.part.as_deref());
+            let unmet = choice.conditions.iter().filter(|condition| {
+                let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
+                let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
+                    merge.checked.contains(condition)
+                        || merge.reviewed.contains(condition)
+                        || merge.unopposed.contains(condition)
                 });
-                auto_merge.push(
-                    unmet
-                        .map(|one| condition_says(one, &titled))
-                        .collect::<Vec<_>>()
-                        .join(" and "),
-                );
+                !ordinary
+                    && condition.holds(&one.fields) != Some(true)
+                    && !(own_part && standing.is_next_try())
+            });
+            unmet
+                .map(|one| condition_says(one, titled))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        if let Some(before) = &there.place.before
+            && known.may_run()
+        {
+            let mut back = there.clone();
+            back.place = there.place.after(Some(before));
+            let kind = known.of_kind(&back);
+            let titles = known.fields_at(&back);
+            for rule in self
+                .store
+                .merges_on_return(SPACE, &there.id, &kind, now())
+                .await?
+            {
+                let more = conditions(&rule, &kind, &titles);
+                let mut when = format!("the artifact returns to “{before}”");
+                if !more.is_empty() {
+                    when.push_str(&format!(" and {more}"));
+                }
+                auto_merge.push(when);
+            }
+        }
+        for one in here.await? {
+            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
+                auto_merge.push(conditions(&one, &of_kind, &titled));
             }
             let store::RuleHere {
                 rule,

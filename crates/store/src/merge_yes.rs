@@ -1383,12 +1383,17 @@ mod tests {
                     operation: "op",
                 };
                 if event == "moved" {
-                    assert!(store.confirmation_after_hold("s", "a").await?);
+                    let pending = store.confirmations_after_hold("s", "a").await?;
+                    assert_eq!(pending.len(), 1);
+                    assert_eq!(crate::place_rest(&pending[0]), None);
                     sqlx::query("UPDATE artifacts SET place_before='before'")
                         .execute(&mut db)
                         .await?;
                     assert!(store.confirmation_pending("s", "a").await?);
-                    assert!(!store.confirmation_after_hold("s", "a").await?);
+                    let pending = store.confirmations_after_hold("s", "a").await?;
+                    assert_eq!(pending.len(), 1);
+                    assert!(crate::place_rest(&pending[0]).is_some());
+                    assert_eq!(pending[0].before.as_deref(), Some("before"));
                     assert!(
                         store
                             .begin_confirmed("s", &order, Some(&words), 5)

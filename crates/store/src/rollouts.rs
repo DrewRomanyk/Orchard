@@ -713,7 +713,7 @@ async fn flags_before(
             flag,
             shown: json(&(&id, &ended, on_screen(&row)?, stands, &found, other)),
             paused: !is_over && is_paused,
-            off_by_owner: !is_over && row.try_get("off_by_owner")?,
+            off_by_owner: !is_over && pending_off(&row)?,
             at: (!is_over).then_some(at),
             tried,
             waited: !is_over && waited_for(&row)?.is_some(),
@@ -2242,9 +2242,16 @@ struct There {
     as_agreed: bool,
 }
 
+// Older schedules kept off_by_owner even after seeing the flag off. That
+// completed tap never authorizes an automatic response to a later reopening.
+fn pending_off(row: &SqliteRow) -> Result<bool> {
+    let at = at_of(row)?;
+    Ok(at.off && !is(at.share, 0.0) && row.try_get("off_by_owner")?)
+}
+
 fn may_turn_off(row: &SqliteRow, digest: &str) -> Result<Off> {
     Ok(
-        if row.try_get("off_by_owner")? || off_of(row.try_get("digest")?) == off_of(digest) {
+        if pending_off(row)? || off_of(row.try_get("digest")?) == off_of(digest) {
             Off::Agreed
         } else {
             Off::Changed
@@ -2670,8 +2677,7 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
-        let off_by_owner =
-            row.try_get::<bool, _>("is_off")? && row.try_get::<bool, _>("off_by_owner")?;
+        let off_by_owner = pending_off(&row)?;
         if !off_by_owner
             && crate::artifacts::place_rest_in(&mut tx, space, flag)
                 .await?
@@ -2764,6 +2770,13 @@ impl Store {
                 LogsHere::Here(fetched) if fetched.from == at.since => fetched,
                 _ => return Ok(FlagMove::LookAtLogs(at.since)),
             };
+            if let Ok((_, place)) = fetched.agent {
+                let log = row.try_get("log")?;
+                let current = crate::artifacts::place_in(&mut tx, space, log).await?;
+                if crate::log_readers::log_rest(place, &current).is_some() {
+                    return Ok(FlagMove::LookAtLogs(at.since));
+                }
+            }
             let project: &str = row.try_get("project")?;
             let agent = reader.may_begin(&mut tx, project, &fetched).await?;
             let failed = given.logs.last.filter(|last| last.says == Says::CannotTell);
@@ -2851,7 +2864,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14, waited_for=coalesce(?15,waited_for), seen_look=?16, expects=?17, missing_since=?18
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14, waited_for=coalesce(?15,waited_for), seen_look=?16, expects=?17, missing_since=?18, off_by_owner=?19
             WHERE space=?1 AND id=?2",
         )
         .bind(space)
@@ -2872,6 +2885,7 @@ impl Store {
         .bind(looked.flag)
         .bind(looked.way.map(|way| way.expects(digest)))
         .bind(json(&clocks))
+        .bind(off_by_owner && at.off && !is(at.share, 0.0))
         .execute(&mut *tx)
         .await?;
         let seen = match there.share {
@@ -2951,7 +2965,7 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             let digest: String = row.try_get("digest")?;
-            let off_by_owner = to <= 0.0 && row.try_get::<bool, _>("off_by_owner")?;
+            let off_by_owner = to <= 0.0 && pending_off(&row)?;
             if !off_by_owner && crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
                 return Ok(false);
             }
@@ -3080,7 +3094,9 @@ impl Store {
                 // Somebody else can have opened it, and then it is not what Orchard gave.
                 let last = last_move(&mut tx, space, id).await?;
                 let most = open_at_most(None, &at, last.as_ref().map(|(_, tried)| tried));
-                at.share = most.max(open_now(&row)?);
+                at.share = most
+                    .max(open_now(&row)?)
+                    .max(observed(&row)?.0.unwrap_or_default());
                 close_last(&mut tx, (space, id)).await?;
             }
             RolloutTap::Yes { asks: shown, .. } => {

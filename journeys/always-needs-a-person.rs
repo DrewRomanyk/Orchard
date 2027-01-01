@@ -1196,6 +1196,9 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
             "rollouts",
             &[
                 ("move_on", "place_rest_in("),
+                ("move_on", "log_rest("),
+                ("move_on", "pending_off("),
+                ("may_still_move", "pending_off("),
                 ("may_still_move", "place_rest_in("),
                 ("forecast", "place_rest_in("),
             ],
@@ -1205,6 +1208,9 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
             &[
                 ("may_dispatch", "place_rest_in("),
                 ("log_reader_rest", "place_rest_in("),
+                ("log_reader_rest", "log_rest("),
+                ("log_rest", "place_rest(fetched)"),
+                ("log_rest", "place_rest(current)"),
             ],
         ),
         (

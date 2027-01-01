@@ -329,20 +329,18 @@ pub struct ConfirmedStep<'a> {
 
 impl Store {
     pub async fn confirmation_pending(&self, space: &str, artifact: &str) -> Result<bool> {
-        self.pending_on_any_card(space, artifact, false).await
+        Ok(!self
+            .confirmations_after_hold(space, artifact)
+            .await?
+            .is_empty())
     }
 
-    /// Releasing a hold on another card at the same address can unblock this approval too.
-    pub async fn confirmation_after_hold(&self, space: &str, artifact: &str) -> Result<bool> {
-        self.pending_on_any_card(space, artifact, true).await
-    }
-
-    async fn pending_on_any_card(
+    /// Each pending confirmation at the same address, including ones waiting for a return.
+    pub async fn confirmations_after_hold(
         &self,
         space: &str,
         artifact: &str,
-        after_hold: bool,
-    ) -> Result<bool> {
+    ) -> Result<Vec<orchard_core::effective::Where>> {
         let mut tx = self.0.begin().await?;
         let cards: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT artifact FROM merge_yes WHERE space=?1 AND artifact IN {SAME} AND ended IS NULL"
@@ -351,19 +349,16 @@ impl Store {
         .bind(artifact)
         .fetch_all(&mut *tx)
         .await?;
+        let mut at = Vec::new();
         for card in cards {
             if let Some(yes) = latest(&mut tx, space, &card).await?
                 && yes.can_withdraw
                 && yes.progress != Progress::Ended
-                && (!after_hold
-                    || crate::artifacts::place_rest_in(&mut tx, space, &card)
-                        .await?
-                        .is_none())
             {
-                return Ok(true);
+                at.push(crate::artifacts::place_in(&mut tx, space, &card).await?);
             }
         }
-        Ok(false)
+        Ok(at)
     }
 
     pub async fn confirmation(&self, space: &str, artifact: &str) -> Result<Option<Confirmation>> {

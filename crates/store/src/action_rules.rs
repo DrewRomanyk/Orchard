@@ -946,6 +946,33 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
+        Self::rules_for_card(tx, space, artifact, kind, now, false).await
+    }
+
+    /// What releasing a hold may allow without another tap, if the source returns to its previous place.
+    pub async fn merges_on_return(
+        &self,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+    ) -> Result<Vec<RuleHere>> {
+        let mut tx = self.0.begin().await?;
+        let rules = Self::rules_for_card(&mut tx, space, artifact, kind, now, true).await?;
+        Ok(rules
+            .into_iter()
+            .filter(|r| r.merges_by_itself || r.merges_after_lower)
+            .collect())
+    }
+
+    async fn rules_for_card(
+        tx: &mut SqliteConnection,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+        returning: bool,
+    ) -> Result<Vec<RuleHere>> {
         let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
@@ -1021,7 +1048,7 @@ impl Store {
                 );
                 let asks = for_question(standing, access);
                 let may = answer(asks);
-                let after_hold = if !there.moved
+                let after_hold = if (!there.moved || returning)
                     && merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
@@ -1031,6 +1058,7 @@ impl Store {
                     && rule.choice.after_wait(
                         Standing {
                             merging: Merging::Free,
+                            unplaced: !returning && standing.unplaced,
                             ..standing
                         },
                         fields,

@@ -100,6 +100,7 @@ pub(super) struct Over {
 /// What it was, and nothing of it is kept with the look.
 #[derive(Default)]
 pub(super) struct Then {
+    pub place: orchard_core::effective::Where,
     pub number: Option<Measurement>,
     pub logs: Option<Logs>,
 }
@@ -462,6 +463,7 @@ impl Orchard {
             let mut said = seen.remove(&one.theirs).unwrap_or_else(missing);
             let from_look = match &mut said {
                 Seen::Reading(look) => Then {
+                    place: there.place.after(look.place.as_deref()),
                     number: look.measured,
                     logs: look.logs.take(),
                 },

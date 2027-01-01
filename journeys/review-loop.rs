@@ -1260,7 +1260,20 @@ fn offer_earlier(orchard: &Orchard, task: &str, commit: &Value) {
     assert_eq!(orchard.refused(&path, &body).0, 409);
 }
 
+mod moved_place;
+const FIXTURE: &str = "reviews";
+
+fn after_move(action: &str, step: moved_place::Movement) {
+    assert_eq!(action, "review");
+    review_with_move(Some(true), Some("moved"), step);
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
+    review_with_move(answer, stop, moved_place::Movement::Away)
+}
+
+fn review_with_move(answer: Option<bool>, stop: Option<&str>, movement: moved_place::Movement) {
+    use moved_place::Movement::*;
     let place = if stop == Some("manual_account") {
         Place::lasting()
     } else {
@@ -1658,8 +1671,15 @@ finish
         place.sql("UPDATE artifacts SET place_before='github.com/old/timer'");
         assert!(next_reviews(&place, &task).is_empty());
         place.sql("UPDATE artifacts SET place_before=NULL");
-        place.rows("CREATE TRIGGER move_after_read AFTER UPDATE OF opinion ON review_questions
-            WHEN new.opinion='question' BEGIN UPDATE artifacts SET place_before='github.com/old/timer'; END");
+        let change = match movement {
+            Return => "place_before=place, place='github.com/away/timer'",
+            Twice => "place_before='github.com/old/timer', place='github.com/middle/timer'",
+            _ => "place_before='github.com/old/timer'",
+        };
+        place.rows(&format!(
+            "CREATE TRIGGER move_after_read AFTER UPDATE OF opinion ON review_questions
+            WHEN new.opinion='question' BEGIN UPDATE artifacts SET {change}; END"
+        ));
     }
     if stop == Some("merge") {
         merge_tap(
@@ -1688,24 +1708,49 @@ finish
         orchard.stop();
         assert!(next_reviews(&place, &task).is_empty());
         assert!(service.questions("act").is_empty());
-        let orchard = start();
-        let moved = orchard.get(&change);
-        assert_eq!(moved["placeBefore"], "github.com/old/timer");
-        for action in ["reply_reviews", "update_draft"] {
-            assert!(
-                moved["byItself"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|a| a["action"] == action),
-                "{moved}"
-            );
+        let mut orchard = start();
+        if movement == Reopen {
+            let all = service.folder.join("all");
+            let open = fs::read(&all).unwrap();
+            let mut closed: Value = serde_json::from_slice(&open).unwrap();
+            closed[0]["state"] = "closed".into();
+            let new = all.with_extension("new");
+            fs::write(&new, closed.to_string()).unwrap();
+            fs::rename(new, &all).unwrap();
+            look(&orchard, &change);
+            orchard.stop();
+            assert!(next_reviews(&place, &task).is_empty());
+            assert!(service.questions("act").is_empty());
+            fs::write(&all, open).unwrap();
+            orchard = start();
+            look(&orchard, &change);
         }
-        orchard.tap(
-            &format!("{change}/place"),
-            &json!({"place":moved["place"],"byItself":moved["byItself"]}),
-        );
-        look(&orchard, &change);
+        if movement == Twice {
+            let card = look(&orchard, &change);
+            assert_ne!(card["place"], "github.com/middle/timer");
+            assert!(service.questions("act").is_empty());
+        }
+        if movement == Return {
+            assert!(look(&orchard, &change)["placeBefore"].is_null());
+        } else {
+            let moved = orchard.get(&change);
+            assert_eq!(moved["placeBefore"], "github.com/old/timer");
+            for action in ["reply_reviews", "update_draft"] {
+                assert!(
+                    moved["byItself"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|a| a["action"] == action),
+                    "{moved}"
+                );
+            }
+            orchard.tap(
+                &format!("{change}/place"),
+                &json!({"place":moved["place"],"byItself":moved["byItself"]}),
+            );
+            look(&orchard, &change);
+        }
         until("the reply goes out", || {
             !service.questions("act").is_empty()
         });

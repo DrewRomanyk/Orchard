@@ -2945,6 +2945,47 @@ fn a_hold_after_confirmation_waits_for_release_and_a_fresh_look() {
 }
 
 #[test]
+fn releasing_a_confirmed_merge_while_away_still_warns() {
+    let (desk, host, _, at, stop) = reviewed_change();
+    let shown = host.get(&format!("{at}/review-merge"));
+    stop.on();
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    stop.until_there();
+    let page = host.tap(&format!("{at}/hold"), &json!({}));
+    stop.go_on();
+    assert!(
+        text(&page["hold"]["afterHold"]).contains("confirmed"),
+        "{page}"
+    );
+    assert_eq!(desk.merges(), 0);
+    assert!(desk.read("make_readys").is_empty());
+    desk.place
+        .sql("UPDATE artifacts SET place_before='github.com/old/timer'");
+    let page = host.get(&at);
+    let words = text(&page["hold"]["afterHold"]);
+    assert!(
+        words.contains("confirmed") && words.contains("github.com/old/timer"),
+        "{page}"
+    );
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":page["hold"]["own"]["number"],"afterHold":page["hold"]["afterHold"]}),
+    );
+    host.tap(&format!("{at}/look"), &json!({}));
+    assert!(desk.read("make_readys").is_empty());
+    assert_eq!(desk.merges(), 0);
+    desk.place.sql("UPDATE artifacts SET place_before=NULL");
+    host.tap(&format!("{at}/look"), &json!({}));
+    until("the confirmed merge after return", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+}
+
+#[test]
 fn changing_the_target_and_back_never_renews_the_confirmation() {
     let (desk, host, _, at, _) = reviewed_change();
     host.tap(&format!("{at}/hold"), &json!({}));

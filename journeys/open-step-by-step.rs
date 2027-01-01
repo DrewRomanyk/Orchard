@@ -9,9 +9,19 @@
 mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+mod moved_place;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 mod with_logs;
+
+const FIXTURE: &str = "flags";
+
+fn after_move(action: &str, step: moved_place::Movement) {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(with_logs::after_move(action, step))
+        .unwrap();
+}
 
 use std::collections::BTreeMap;
 
@@ -107,6 +117,7 @@ fn words() -> ActionWords {
 /// The flag outside. Its version counts everything that anybody wrote.
 #[derive(Clone, Debug)]
 struct Flag {
+    place: Option<String>,
     share: Option<f64>,
     variant: &'static str,
     version: i64,
@@ -169,6 +180,7 @@ impl Menu {
             desk,
             task,
             outside: Flag {
+                place: None,
                 share: Some(0.0),
                 variant: "old",
                 version: 1,
@@ -379,7 +391,8 @@ impl Menu {
             ("variant", Value::Text(self.outside.variant.into())),
         ];
         let version = self.outside.version.to_string();
-        let look = look("menu", version, fields.into(), None);
+        let mut look = look("menu", version, fields.into(), None);
+        look.place = self.outside.place.clone();
         self.keep(&self.flag, &flags(), Seen::Reading(&look)).await
     }
 
@@ -5213,5 +5226,73 @@ async fn a_reserved_step_waits_for_the_place_before_writing() -> Result<()> {
         .execute(&menu.desk.raw)
         .await?;
     assert!(!store.may_still_move("home", &id, menu.now).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_spent_off_tap_cannot_turn_off_a_reopened_flag_elsewhere() -> Result<()> {
+    for when in ["before", "reserved", "tap"] {
+        let mut menu = Menu::at_ten().await?;
+        done(menu.taps(RolloutTap::Off).await?);
+        assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+        assert_eq!(menu.wrote, [10.0, 0.0]);
+        // A previous build kept this bit even after the flag was seen off.
+        sqlx::query("UPDATE rollouts SET off_by_owner=1")
+            .execute(&menu.desk.raw)
+            .await?;
+        menu.outside.share = Some(20.0);
+        menu.outside.version += 1;
+        menu.worst = 0.4;
+        menu.now += DAY;
+        if when == "tap" {
+            menu.sees_who_has().await?;
+        }
+        let turn = menu.view().await?.turn;
+        let look = menu.look_at_flag().await?;
+        let moved = async || -> Result<()> {
+            sqlx::query("UPDATE artifacts SET place_before='previous' WHERE id=?")
+                .bind(&menu.flag)
+                .execute(&menu.desk.raw)
+                .await?;
+            Ok(())
+        };
+        if when != "reserved" {
+            moved().await?;
+        }
+        if when == "tap" {
+            done(menu.taps(RolloutTap::Off).await?);
+        }
+        let next = menu
+            .decide_after(
+                if when == "tap" {
+                    menu.view().await?.turn
+                } else {
+                    turn
+                },
+                look,
+                AtPlace::NotYet,
+            )
+            .await?;
+        if when == "before" {
+            assert_eq!(next, FlagMove::Stands);
+            assert_eq!(menu.view().await?.moves.len(), 2);
+            sqlx::query("UPDATE artifacts SET place_before=NULL")
+                .execute(&menu.desk.raw)
+                .await?;
+            menu.tick().await?;
+            assert_eq!(menu.wrote, [10.0, 0.0, 0.0]);
+            continue;
+        }
+        let FlagMove::Now { id, .. } = &next else {
+            panic!("{next:?}")
+        };
+        if when == "reserved" {
+            moved().await?;
+        }
+        assert_eq!(
+            menu.desk.store.may_still_move("home", id, menu.now).await?,
+            when == "tap"
+        );
+    }
     Ok(())
 }
