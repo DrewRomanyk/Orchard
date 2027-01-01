@@ -61,7 +61,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(card(page)).toContainText(/by you,/i);
   await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
   await expect(card(page)).toContainText("2 workers wait for your answer, and 6 other things wait.");
-  await expect(card(page)).toContainText("Nothing is waiting to go on.");
+  await expect(card(page)).toContainText("Nothing starts then.");
   await expect(card(page).getByRole("heading", { name: "May go on after Resume" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: /^Needs you/ })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Working 2" }).getByRole("listitem")).toHaveCount(2);
@@ -448,7 +448,7 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   const { mock } = orchard;
   mock.pause("prj-orchard");
   await orchard.open("projects/prj-orchard");
-  await expect(card(page)).toContainText("Nothing is waiting to go on.");
+  await expect(card(page)).toContainText("Nothing starts then.");
   heard(orchard, "t-logs");
   mock.changed(["t-logs"]);
   await expect(card(page)).toContainText("What this agent waited for has happened, so it goes on then:");

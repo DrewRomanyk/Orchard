@@ -58,7 +58,7 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   await page.goto(`${orchard.url}#/projects/${project}`);
   await expect(page.getByRole("heading", { name: "May go on after Resume" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Paused" })).toContainText("Quiet hours");
-  await expect(page.getByText("Nothing is waiting to go on.")).toHaveCount(0);
+  await expect(page.getByText("Nothing starts then.")).toHaveCount(0);
 });
 
 test.describe("another change", () => {
