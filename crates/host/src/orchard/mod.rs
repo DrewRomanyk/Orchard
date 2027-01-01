@@ -805,10 +805,10 @@ impl Orchard {
         }
     }
 
-    async fn confirm_sign_in(&self, account: &str) -> Reply<()> {
+    async fn confirm_sign_in(&self, account: &str) -> Reply<Option<String>> {
         self.ask_right_now(account).await?;
         self.usable(account).await?;
-        Ok(())
+        self.name_when_asked(account).await
     }
 
     async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {

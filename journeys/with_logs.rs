@@ -13,6 +13,7 @@ const LOG: &str = "logs: shop.log, at most 4 reads, ask me after 2 hours\n";
 
 /// Whom the owner chose, and who reads now.
 pub struct Reading {
+    known_as: Option<&'static str>,
     artifact: String,
     agent: Agent,
     /// Why nobody can read the log.
@@ -23,6 +24,7 @@ pub struct Reading {
 impl Reading {
     pub fn chosen(&self) -> LogReader<'_> {
         LogReader {
+            known_as: self.known_as,
             artifact: &self.artifact,
             agent: &self.agent,
         }
@@ -50,6 +52,7 @@ impl Menu {
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let log = link(store, "home", linked("shop.log", &menu.task)).await?;
         menu.logs = Some(Reading {
+            known_as: None,
             artifact: log.artifact,
             agent: Agent {
                 account: "codex".into(),
@@ -70,7 +73,7 @@ impl Menu {
         let (store, project) = (&self.desk.store, &self.desk.project);
         let of = (&**log, account);
         store
-            .let_logs_go(tap(), project, of, yes, Some(&self.task), self.now)
+            .let_logs_go(tap(), project, of, yes, Some((&self.task, None)), self.now)
             .await
     }
 
@@ -959,7 +962,7 @@ async fn the_reader_asks_again_when_the_sign_in_changed() -> Result<()> {
     }
     let store = &menu.desk.store;
     let log = &menu.logs.as_ref().unwrap().artifact;
-    for renew_on in [None, Some("another task")] {
+    for renew_on in [None, Some(("another task", None))] {
         done(
             store
                 .let_logs_go(
@@ -1073,5 +1076,48 @@ async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
         .unwrap();
     assert!(!lead.sign_in_changed && lead.starts_itself);
     assert!(!menu.view().await?.logs.unwrap().sign_in_changed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn questions_and_logs_use_the_name_given_when_asked() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    menu.logs.as_mut().unwrap().known_as = Some("kim");
+    let lead = orchard_store::LeadSetting {
+        account: "codex",
+        starts_itself: true,
+        asks: &Asks::NOTHING,
+        known_as: Some("kim"),
+    };
+    let store = &menu.desk.store;
+    store.observed_name("home", "codex", Some("kim")).await?;
+    done(
+        store
+            .choose_lead(tap(), &menu.desk.project, Some(lead), None, None)
+            .await?,
+    );
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.desk.restart().await?;
+    for (who, changed) in [(None, false), (Some("lee"), true), (Some("kim"), false)] {
+        let store = &menu.desk.store;
+        store.observed_name("home", "codex", who).await?;
+        let lead = store.projects("home").await?.remove(0).lead.unwrap();
+        assert_eq!(lead.sign_in_changed, changed);
+        assert_eq!(lead.starts_itself, !changed);
+        assert_eq!(menu.view().await?.logs.unwrap().sign_in_changed, changed);
+        if changed {
+            menu.later(DAY).await?;
+            assert_eq!(menu.agents().await?, 0);
+        }
+    }
+    menu.later(5 * 60_000).await?;
+    let worker = menu.view().await?.logs.unwrap().reads.unwrap();
+    let terms = menu.desk.store.launch_terms(&worker).await?;
+    assert_eq!(terms.allowed_as.as_deref(), Some("kim"));
     Ok(())
 }

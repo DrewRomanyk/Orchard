@@ -80,6 +80,7 @@ impl Agent {
 /// Who leads a project, and how.
 #[derive(Clone, Copy, Debug)]
 pub struct LeadSetting<'a> {
+    pub known_as: Option<&'a str>,
     pub account: &'a str,
     /// A worker's question may start it.
     pub starts_itself: bool,
@@ -91,6 +92,7 @@ impl<'a> LeadSetting<'a> {
         Self {
             account,
             starts_itself,
+            known_as: None,
             asks: &Asks::NOTHING,
         }
     }
@@ -816,7 +818,12 @@ impl Store {
         type Before = (Option<String>, bool, Option<String>, Option<String>);
         let before: Option<Before> = sqlx::query_as(concat!(
             "SELECT j.lead_account, j.lead_starts_itself AND ",
-            crate::beforehand::confirmed_sign_in!("a", "j.lead_person", "j.lead_sign_outs"),
+            crate::beforehand::confirmed_sign_in!(
+                "a",
+                "j.lead_person",
+                "j.lead_sign_outs",
+                "j.lead_known_as"
+            ),
             ", j.lead_model, j.lead_effort FROM projects j
             LEFT JOIN accounts a ON a.space=j.space AND a.id=j.lead_account
             WHERE j.space=? AND j.id=?"
@@ -883,7 +890,7 @@ impl Store {
         }
         sqlx::query(
             "UPDATE projects SET lead_account=?1, lead_starts_itself=?2, lead_model=?3, lead_effort=?4,
-            (lead_person,lead_sign_outs)=(SELECT observed_person,sign_outs FROM accounts
+            (lead_person,lead_sign_outs,lead_known_as)=(SELECT observed_person,sign_outs,?7 FROM accounts
                 WHERE space=?5 AND id=?1 AND ?2 AND signed_out IS NOT 1)
             WHERE space=?5 AND id=?6",
         )
@@ -893,6 +900,7 @@ impl Store {
         .bind(&asks.effort)
         .bind(space)
         .bind(project)
+        .bind(new.and_then(|setting| setting.known_as))
         .execute(&mut *tx)
         .await?;
         if account.is_some() {

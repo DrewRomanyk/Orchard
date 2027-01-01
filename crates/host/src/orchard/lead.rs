@@ -243,6 +243,7 @@ impl Orchard {
         if self.ask_before_start(&account.id).await.is_err() {
             return Ok((Ok(false), None));
         }
+        self.name_when_asked(&account.id).await?;
         let Ok(looked) = self.leaves_the_rest(account).await else {
             return Ok((Err(Skip::KeepsRest), None));
         };

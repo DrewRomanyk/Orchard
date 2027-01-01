@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     sign_outs INTEGER NOT NULL DEFAULT 0,
     signed_out INTEGER CHECK (signed_out IN (0, 1)),
     observed_person TEXT,
+    checked_name TEXT,
     keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS projects (
     lead_account TEXT,
     lead_person TEXT,
     lead_sign_outs INTEGER,
+    lead_known_as TEXT,
     lead_starts_itself INTEGER NOT NULL DEFAULT 0 CHECK (lead_starts_itself IN (0, 1)),
     lead_questions INTEGER NOT NULL DEFAULT 0,
     lead_model TEXT,
@@ -1148,6 +1150,7 @@ CREATE TABLE IF NOT EXISTS log_readers (
     effort TEXT,
     person TEXT,
     sign_outs INTEGER,
+    known_as TEXT,
     waits_since INTEGER,
     -- A step given to the owner stays there after they lift the setting.
     kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0,1)),

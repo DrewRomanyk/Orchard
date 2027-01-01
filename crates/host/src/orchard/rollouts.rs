@@ -154,6 +154,7 @@ struct Planned {
 }
 
 pub(super) struct Ready {
+    known_as: Option<String>,
     flag: String,
     name: String,
     place: Option<String>,
@@ -283,6 +284,7 @@ fn plan(
         .find(|one| one.unwatched && of_flag.is_some_and(|flag| flag.id == one.flag));
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
+            known_as: None,
             flag: flag.id.clone(),
             name: name_of(&flag.title),
             place: place.flatten().map(|there| there.id.clone()),
@@ -1532,7 +1534,7 @@ impl Orchard {
         let mut all = Vec::new();
         let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
         for one in self.planned(task, schedules, &given).await? {
-            let ready = one.ready.ok_or_else(|| {
+            let mut ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
@@ -1553,7 +1555,7 @@ impl Orchard {
                         let why = format!("This agent may not read the logs. {why}");
                         return Err(Refusal::new(Problem::Blocked, why));
                     }
-                    self.confirm_sign_in(&agent.account).await?;
+                    ready.known_as = self.confirm_sign_in(&agent.account).await?;
                     self.can_ask_later(tap, &agent.account, &agent.asks).await?;
                 }
                 (None, None) => {}
@@ -1653,6 +1655,7 @@ fn read_before<'a>((read, reader): (&'a ReadPlan, &'a Option<store::Agent>)) -> 
         place: None,
         numbers: &[],
         logs: reader.as_ref().map(|agent| LogReader {
+            known_as: None,
             artifact: "",
             agent,
         }),
@@ -1678,8 +1681,11 @@ impl Rights<'_> {
             name: Some(&ready.name),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
-            logs: (ready.logs.as_deref().zip(reader.as_ref()))
-                .map(|(artifact, agent)| LogReader { artifact, agent }),
+            logs: (ready.logs.as_deref().zip(reader.as_ref())).map(|(artifact, agent)| LogReader {
+                artifact,
+                agent,
+                known_as: ready.known_as.as_deref(),
+            }),
             says,
             digest: &ready.digest,
             share: ready.share,

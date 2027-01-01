@@ -1660,6 +1660,31 @@ macro_rules! sign_in_change {
 pub(crate) use sign_in_change;
 
 macro_rules! confirmed_sign_in {
+    ($account:literal, $person:literal, $count:literal, $name:literal) => {
+        concat!(
+            "(",
+            $account,
+            ".signed_out IS NOT 1 AND CASE WHEN ",
+            $account,
+            ".checked_name IS NOT NULL AND ",
+            $name,
+            " IS NOT NULL THEN ",
+            $name,
+            "=",
+            $account,
+            ".checked_name AND (",
+            $person,
+            " IS NULL OR ",
+            $account,
+            ".observed_person IS NULL OR ",
+            $person,
+            "=",
+            $account,
+            ".observed_person) ELSE ",
+            crate::beforehand::confirmed_sign_in!($account, $person, $count),
+            " END)"
+        )
+    };
     ($account:literal, $person:literal, $count:literal) => {
         concat!(
             "(",
@@ -1713,6 +1738,27 @@ impl Store {
         Ok(accounts)
     }
 
+    /// Some tools identify the person separately from their sign-in status.
+    pub async fn observed_name(
+        &self,
+        space: &str,
+        account: &str,
+        name: Option<&str>,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let result = sqlx::query(
+            "UPDATE accounts SET checked_name=?3 WHERE space=?1 AND id=?2
+             AND signed_out IS NOT 1 AND checked_name IS NOT ?3",
+        )
+        .bind(space)
+        .bind(account)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Only a different identity ends an approval. While signed out, even a later step
     /// waits. A tool without identities cannot prove a return to the same account.
     pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {
@@ -1721,7 +1767,7 @@ impl Store {
             SignIn::Uncertain => {}
             SignIn::Out => {
                 sqlx::query(
-                    "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=1, observed_person=NULL
+                    "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=1, observed_person=NULL, checked_name=NULL
                     WHERE space=? AND id=? AND signed_out IS NOT 1",
                 )
                 .bind(space)

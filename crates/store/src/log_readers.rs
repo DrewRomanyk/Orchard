@@ -38,6 +38,7 @@ fn said(name: Option<&str>) -> Says {
 /// Whom the owner chose for it when they approved the design.
 #[derive(Clone, Copy, Debug)]
 pub struct LogReader<'a> {
+    pub known_as: Option<&'a str>,
     /// The artifact of the log.
     pub artifact: &'a str,
     pub agent: &'a Agent,
@@ -174,8 +175,8 @@ pub(crate) async fn begin(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort,person,sign_outs)
-        SELECT ?1,?2,?3,?4,?5,?6,?7,observed_person,iif(signed_out IS 1,NULL,sign_outs)
+        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort,known_as,person,sign_outs)
+        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,observed_person,iif(signed_out IS 1,NULL,sign_outs)
         FROM accounts WHERE space=?1 AND id=?5",
     )
     .bind(space)
@@ -185,6 +186,7 @@ pub(crate) async fn begin(
     .bind(account)
     .bind(&asks.model)
     .bind(&asks.effort)
+    .bind(reader.known_as)
     .execute(tx)
     .await?;
     Ok(true)
@@ -221,7 +223,7 @@ impl Reader {
         );
         let row: Option<Row> = sqlx::query_as(concat!(
             "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept, NOT ",
-            crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs"),
+            crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs", "l.known_as"),
             " FROM log_readers l JOIN accounts a ON a.space=l.space AND a.id=l.account
             WHERE l.space=? AND l.rollout=?"
         ))
@@ -547,7 +549,7 @@ impl Store {
         project: &str,
         (artifact, account): (&str, &str),
         yes: bool,
-        renew_on: Option<&str>,
+        renew_on: Option<(&str, Option<&str>)>,
         now: i64,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
@@ -591,9 +593,9 @@ impl Store {
             .bind(tap.owner)
             .execute(&mut *tx)
             .await?;
-        if yes && let Some(task) = renew_on {
+        if yes && let Some((task, name)) = renew_on {
             sqlx::query(
-                "UPDATE log_readers AS l SET (person,sign_outs)=(a.observed_person,a.sign_outs)
+                "UPDATE log_readers AS l SET (person,sign_outs,known_as)=(a.observed_person,a.sign_outs,?6)
                 FROM accounts a, rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
                 WHERE l.space=?1 AND t.project=?2 AND l.artifact=?3 AND l.account=?4
                 AND r.space=l.space AND r.id=l.rollout AND r.ended IS NULL AND r.task=?5
@@ -605,6 +607,7 @@ impl Store {
             .bind(artifact)
             .bind(account)
             .bind(task)
+            .bind(name)
             .execute(&mut *tx)
             .await?;
         } else if !yes {

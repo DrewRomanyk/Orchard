@@ -731,7 +731,12 @@ impl Lead {
         let setting: Option<Setting> = sqlx::query_as(concat!(
             "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions,
             j.lead_model, j.lead_effort, ",
-            crate::beforehand::confirmed_sign_in!("a", "j.lead_person", "j.lead_sign_outs"),
+            crate::beforehand::confirmed_sign_in!(
+                "a",
+                "j.lead_person",
+                "j.lead_sign_outs",
+                "j.lead_known_as"
+            ),
             " FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
             JOIN accounts a ON a.space=j.space AND a.id=j.lead_account
             WHERE j.space=? AND j.id=? AND p.task IS NULL"

@@ -192,6 +192,7 @@ impl Orchard {
         self.is_known_to_have(account, asks).await?;
         self.is_not_known_to_be_kept(account).await?;
         self.ask_before_start(&account.id).await?;
+        self.name_when_asked(&account.id).await?;
         self.can_ask(account, asks, For::Start).await?;
         self.leaves_the_rest(account).await
     }
@@ -368,9 +369,11 @@ impl Orchard {
                             logs.artifact == new.artifact_id && logs.agent.account == new.account_id
                         })
                 });
-        if renew {
-            self.confirm_sign_in(&new.account_id).await?;
-        }
+        let name = if renew {
+            self.confirm_sign_in(&new.account_id).await?
+        } else {
+            None
+        };
         {
             let _turn = self.owner_turn.lock().await;
             let of = (&*new.artifact_id, &*new.account_id);
@@ -379,7 +382,7 @@ impl Orchard {
                 &project,
                 of,
                 new.yes,
-                renew.then_some(task),
+                renew.then_some((task, name.as_deref())),
                 self.clock(),
             );
             did(kept.await?)?;

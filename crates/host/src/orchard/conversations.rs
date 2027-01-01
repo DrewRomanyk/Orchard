@@ -300,6 +300,26 @@ impl Orchard {
         })
     }
 
+    pub(super) async fn name_when_asked(&self, account: &str) -> Reply<Option<String>> {
+        let Some(adapter) = self.tools.adapter(account, "", "", None, None) else {
+            return Ok(None);
+        };
+        let who = self.tools.who(account);
+        let said = blocking(move || adapter.person()).await?;
+        let now = match said {
+            Said::Is(_) => as_hash(who.as_ref(), said),
+            Said::NoMore | Said::Unknown => None,
+        };
+        if self
+            .store
+            .observed_name(super::SPACE, account, now.as_deref())
+            .await?
+        {
+            self.everything_changed();
+        }
+        Ok(now)
+    }
+
     /// A tool may name the person only when asked separately. Unknown on either
     /// side leaves the decision to the sign-out count.
     pub(super) async fn check_named_sign_in(
@@ -310,12 +330,12 @@ impl Orchard {
         let Some(allowed) = allowed else {
             return Ok(());
         };
-        let Some(adapter) = self.tools.adapter(account, "", "", None, None) else {
-            return Ok(());
-        };
-        let who = self.tools.who(account);
-        if let Some(now) = self.person(who.as_ref(), &adapter).await?
+        if let Some(now) = self.name_when_asked(account).await?
             && now != allowed
+            && !self
+                .tools
+                .who(account)
+                .is_some_and(|who| hash(&who) == allowed)
         {
             let name = self.account(account).await?.name;
             let change = orchard_store::CheckSignIn::Another(name);

@@ -578,6 +578,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let mut older_waits = false;
     let mut earlier_sign_ins = false;
     let additions = [
+        ("accounts", "checked_name", "TEXT"),
+        ("projects", "lead_known_as", "TEXT"),
+        ("log_readers", "known_as", "TEXT"),
         ("projects", "lead_person", "TEXT"),
         ("projects", "lead_sign_outs", "INTEGER"),
         ("log_readers", "person", "TEXT"),

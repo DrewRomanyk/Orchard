@@ -2635,14 +2635,20 @@ impl OwnerDesk for Orchard {
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
         let tap = tap(owner, &set.request_id);
         let asks = asks::asked(set.asks.as_ref());
+        let name = match set.account_id.as_deref() {
+            Some(account) if set.starts_itself && !self.store.was_made(tap).await? => {
+                self.confirm_sign_in(account).await?
+            }
+            _ => None,
+        };
         let new = set.account_id.as_deref().map(|account| LeadSetting {
+            known_as: name.as_deref(),
             account,
             starts_itself: set.starts_itself,
             asks: &asks,
         });
         match new {
             Some(new) if new.starts_itself && !self.store.was_made(tap).await? => {
-                self.confirm_sign_in(new.account).await?;
                 self.can_ask_later(tap, new.account, &asks).await?;
             }
             Some(new) if !self.store.was_made(tap).await? => {
@@ -2655,6 +2661,7 @@ impl OwnerDesk for Orchard {
         let asked = set.was.as_ref().and_then(|shown| shown.asks.as_ref());
         let asked = asks::asked(asked);
         let was = set.was.as_ref().map(|shown| LeadSetting {
+            known_as: None,
             account: &shown.account_id,
             starts_itself: shown.starts_itself,
             asks: &asked,
