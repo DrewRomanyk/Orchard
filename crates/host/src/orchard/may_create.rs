@@ -540,8 +540,8 @@ impl Orchard {
             .await?;
         let fields = new.known.fields_in(Place::At(&place));
         let mut then = Vec::new();
-        for (action, needs) in rules {
-            if needs.always.is_some() {
+        for (action, needs, access) in rules {
+            if needs.always.is_some() || access != orchard_store::RuleAccess::Allowed {
                 continue;
             }
             let title = new
@@ -886,15 +886,10 @@ impl Orchard {
 
     /// Whether the newest design names a change that nobody works on yet.
     async fn adds_a_change(&self, view: &TaskView) -> Reply<bool> {
-        let newest = view.revisions.iter().map(|one| one.number).max();
-        let Some(newest) = newest else {
+        let Some(Ok(now)) = self.changes_for_approval(view).await? else {
             return Ok(false);
         };
-        let named = (self.store).changes_named(SPACE, &view.summary.id, newest);
-        Ok(match named.await? {
-            Ok(now) => now.lines.contains(&None) || !now.back.is_empty(),
-            Err(_) => false,
-        })
+        Ok(now.lines.contains(&None) || !now.back.is_empty())
     }
 
     /// What the owner can allow with the approval of a design: a draft of its work, by itself. Without a
@@ -1420,12 +1415,19 @@ fn speaks_against(
     now: &Bound,
 ) -> Option<String> {
     let phases = view.summary.phases.iter().zip(&view.phases);
+    let shown = &ready.shown;
+    let checks = phases
+        .clone()
+        .find(|(phase, _)| {
+            phase
+                .result
+                .as_ref()
+                .is_some_and(|r| r.id == shown.sends.result_id)
+        })
+        .map_or(&[][..], |(_, full)| &full.checks);
     let results: Vec<_> = phases
         .filter_map(|(phase, full)| Some((phase.result.as_ref()?.decision.as_ref()?, full)))
         .collect();
-    // The last one is about the files that would be sent.
-    let checks = results.last().map_or(&[][..], |(_, full)| &full.checks);
-    let shown = &ready.shown;
     right.speaks_against(Work {
         lead_accepted: results.iter().any(|(said, _)| said.lead_said.is_some()),
         checks_accepted: results.iter().any(|(said, _)| said.by_checks),

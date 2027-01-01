@@ -1701,7 +1701,7 @@ test("what rules of the owner let happen is said before the tap that adds it, an
   byItself(artifacts, [["merge", "draft", true], ["comment", "state", "open"]]);
   changed();
   await expect(page.getByText("Changed while you were here: what your rules do by themselves.")).toBeVisible();
-  await expect(page.getByText("Merge and Write a comment can then happen by themselves, by your rules, also right away.")).toBeVisible();
+  await expect(page.getByText("Merge can then happen by itself, by your rule, also right away. Write a comment can then happen by itself, by your rule, also right away.")).toBeVisible();
   await expect(add).toBeDisabled();
   await page.getByRole("button", { name: "I read what changed" }).click();
 
@@ -1745,7 +1745,7 @@ test("the yes to a link of somebody else names the same, and is held back the sa
   const belongs = card.getByRole("button", { name: "It belongs here" });
   await belongs.click();
   await expect(card).toContainText("Your rules let something else happen by itself now. Look at it again.");
-  await expect(card).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away. Write a comment can then happen by itself, by your rule, also right away.");
   await expect(belongs).toBeDisabled();
   await card.getByRole("button", { name: "I read what changed" }).click();
   await belongs.click();
@@ -1764,8 +1764,8 @@ test("the link names each agent and says when the rules need approval again", as
   Object.assign(artifacts.get("art-pull").links[0]!, { by: "agent", confirmed: false, confirmEndsYes: true, unlinkEndsYes: true });
   await orchard.open(PULL);
   const card = page.getByRole("region", { name: "A link that you did not make" });
-  await expect(card).toContainText("The Lead can then do this without asking you: Merge.");
-  await expect(card).toContainText("The worker can then do this without asking you: Write a comment.");
+  await expect(card).toContainText("By your rule, the Lead may then do “Merge” without asking you.");
+  await expect(card).toContainText("By your rule, the worker may then do “Write a comment” without asking you.");
   await expect(card).toContainText("Confirming changes the rules you approved. They need your approval again.");
   await audit(page);
   await card.getByRole("button", { name: "It belongs here" }).click();
@@ -1818,7 +1818,7 @@ test("only what counts where it is stands before the tap, and all of it if the k
   await audit(page);
   await own("https://github.com/acme/site/pull/41", "Merge with the bot can then happen by itself, by your rule, also right away.");
   artifacts.knowsPlace = false;
-  await own("https://github.com/tide/timer/pull/42", "Close without a merge and Merge with the bot can then happen by themselves, by your rules, also right away.");
+  await own("https://github.com/tide/timer/pull/42", "Close without a merge can then happen by itself, by your rule, also right away. Merge with the bot can then happen by itself, by your rule, also right away.");
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(page.getByRole("heading", { name: "tide/timer#42", exact: true })).toBeVisible();
   const added = orchard.sent().findLast(({ path }) => path === "/api/artifacts")!.body as { place?: string };
@@ -1864,7 +1864,7 @@ test("before \"This is right\" stands which rules count at the new place, and th
   const right = moved.getByRole("button", { name: "This is right" });
   await right.click();
   await expect(moved).toContainText("Your rules let something else happen by itself now. Look at it again.");
-  await expect(moved).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  await expect(moved).toContainText("Merge can then happen by itself, by your rule, also right away. Write a comment can then happen by itself, by your rule, also right away.");
   expect(artifacts.get("art-pull").placeBefore).toBeDefined();
   await moved.getByRole("button", { name: "I read what changed" }).click();
   await right.click();
@@ -2086,4 +2086,98 @@ test("only a type that can tell it says what it contains", async ({ page, orchar
   await orchard.open(FLAG);
   await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Does it contain this change?" })).toHaveCount(0);
+});
+
+test("access for this task waits for the answer and stays with one link", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.get("art-pull");
+  const first = pull.links[0]!;
+  first.access = { shown: "first", comment: false, change: false };
+  const second = { ...first, id: "another-link", taskId: "another-task", access: { shown: "second", comment: false, change: false } };
+  pull.links.push(second);
+  const path = `/api/links/${first.id}/access`;
+  const hold = holdRequest(orchard.mock, "POST", path);
+  await orchard.open(PULL);
+  const controls = page.getByRole("region", { name: "Access for this task" });
+  const comment = controls.getByRole("checkbox", { name: "Comment" });
+  const change = controls.getByRole("checkbox", { name: "Change" });
+  await expect(controls.getByRole("checkbox")).toHaveCount(2);
+  await expect(controls.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
+  await expect(comment).not.toBeChecked();
+  await expect(change).not.toBeChecked();
+  await comment.click();
+  await hold.asked;
+  await expect(comment).not.toBeChecked();
+  hold.release();
+  await expect(comment).toBeChecked();
+  await expect(change).not.toBeChecked();
+  expect(second.access.comment).toBe(false);
+  expect(orchard.sent().find((one) => one.path === path)?.body).toMatchObject({ number: 1, shown: "first", action: "comment", allow: true });
+  await controls.getByRole("button", { name: "I read what changed" }).first().click();
+  await comment.click();
+  await expect(comment).not.toBeChecked();
+  await audit(page);
+});
+
+test("one question lists earlier publications and leaves out a changed link", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.earlierPublications = ["Show the bill", "Try the new menu", "Add delivery"].map((task, i) => ({
+    linkId: `link-${i}`, artifactId: `a-${i}`, taskId: `t-${i}`, task, title: `Pull request #${i + 7}`, comment: i !== 1, change: i !== 0, shown: `was-${i}`,
+  }));
+  const hold = holdRequest(mock, "POST", "/api/links/earlier");
+  await orchard.open("");
+  const list = page.getByRole("region", { name: "Let these go on by themselves as before?" });
+  await expect(list.getByRole("checkbox")).toHaveCount(3);
+  await expect(list.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
+  await list.getByRole("checkbox", { name: "Try the new menu" }).uncheck();
+  await list.getByRole("button", { name: "Let them go on" }).click();
+  await hold.asked;
+  mock.earlierPublications[2]!.shown = "changed";
+  hold.release();
+  await expect(page.getByText(/Changed or closed, left out: Pull request #9/).first()).toBeVisible();
+  const body = orchard.sent().find(({ path }) => path === "/api/links/earlier")?.body;
+  expect(body).toMatchObject({ links: [
+    { linkId: "link-0", shown: "was-0", allow: true },
+    { linkId: "link-1", shown: "was-1", allow: false },
+    { linkId: "link-2", shown: "was-2", allow: true },
+  ] });
+});
+
+test("one question lists earlier publications even when the owner leaves them all off", async ({ page, orchard }) => {
+  orchard.mock.earlierPublications = [{
+    linkId: "last", artifactId: "a", taskId: "t", task: "Try the new menu", title: "Pull request #8", comment: true, change: false, shown: "was",
+  }];
+  await orchard.open("");
+  const list = page.getByRole("region", { name: "Let these go on by themselves as before?" });
+  await list.getByRole("checkbox").uncheck();
+  await list.getByRole("button", { name: "Leave them off" }).click();
+  await expect(list).toHaveCount(0);
+  expect(orchard.sent().find(({ path }) => path === "/api/links/earlier")?.body).toMatchObject({
+    links: [{ linkId: "last", shown: "was", allow: false }],
+  });
+});
+
+test("a new choice can only be saved with its own rule preview", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await openActions(page);
+  await page.getByRole("button", { name: "Let somebody else: Merge", exact: true }).click();
+  const ask = question(page);
+  const preview = ask.getByLabel("The whole rule");
+  await expect(preview).toContainText("waits for you each time");
+  const held = orchard.mock.holdChange();
+  await ask.getByRole("radio", { name: /Lead/ }).check();
+  await held.asked;
+  const save = ask.getByRole("button", { name: "Let this happen" });
+  await expect(save).toBeDisabled();
+  await expect(preview).not.toContainText("waits for you");
+  orchard.mock.loseAnswers = true;
+  await ask.getByRole("radio", { name: "By itself" }).check();
+  const retry = preview.getByRole("button", { name: "Read again" });
+  await expect(retry).toBeVisible();
+  held.release();
+  await expect(save).toBeDisabled();
+  orchard.mock.loseAnswers = false;
+  await retry.click();
+  await expect(preview).toContainText("Orchard does “Merge” by itself");
+  await expect(save).toBeEnabled();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/rules"))).toHaveLength(0);
 });

@@ -269,6 +269,7 @@ fn a_flag_in_a_file_from_its_name_to_a_new_share() {
     let artifact = host.get(&at(&artifact, ""));
     assert_eq!(*field(&artifact, "percent"), 40);
 
+    switch::allow_changes(&host, &artifact, &task);
     // What a rule waits for is what the owner does now, so nobody waits for the next regular look.
     let rule = json!({"kindId": KIND, "action": "advance", "who": "by_itself",
         "conditions": [{"field": "state", "is": "on"}], "number": 0, "shown": kind["shown"],
@@ -311,6 +312,8 @@ fn one_file_is_an_exception_from_what_happens_everywhere() {
         "defaults": {"actions": {"advance": {"who": who}}}});
     let new = json!({"text": mine.to_string(), "after": 0, "files": kind["shown"]});
     host.tap("/api/kinds/orchard%2Fflag-file/override", &new);
+    switch::allow_changes(&host, &bank, &task);
+    switch::allow_changes(&host, &shop, &task);
     until("one step", || {
         let now = host.get(&at(&shop, ""));
         (*field(&now, "percent") == 25).then_some(())

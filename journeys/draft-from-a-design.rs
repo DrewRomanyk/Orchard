@@ -250,7 +250,17 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
         assert_eq!(orchard.refused(&path, &yes(wrong)).0, 409, "{why}");
     }
     assert_eq!(desk.merges(), 0);
-    let now = orchard.tap(&path, &yes(json!({})));
+    assert_eq!(
+        orchard.refused(&path, &yes(json!({}))).0,
+        409,
+        "the first card named only one task"
+    );
+    let both = shown()["afterDraft"]["byItself"].clone();
+    assert_eq!(both.as_array().unwrap().len(), 2);
+    for id in [&task, &other] {
+        assert_eq!(named(&both, "merge", Some(id))["title"], "Merge");
+    }
+    let now = orchard.tap(&path, &yes(json!({"byItself":both})));
     assert_eq!(now["afterDraft"], Value::Null, "{now:#}");
     look();
     until("the choice acts", || desk.merges() == 1);
@@ -1331,7 +1341,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
             let shown = &before["afterDraft"]["byItself"];
             assert_eq!(shown.as_array().unwrap().len(), 3);
             for (name, _) in &choices {
-                let one = named(shown, name, None);
+                let one = named(shown, name, Some(&task));
                 let asks = personal && *name == "comment";
                 assert!(one["asks"].is_null(), "{one}");
                 assert_eq!(one["asksToMerge"] == true, asks, "{one}");
@@ -1507,6 +1517,21 @@ fn the_card_and_the_worker_agree_on_what_a_link_allows() {
                 "input":[{"name":"text","value":words}],"why":"It was checked."}),
             )
         };
+        let allow_comment = |worker: &Value, task: &str| {
+            assert_eq!(propose(worker, "Before the grant")["state"], "asks");
+            assert_eq!(desk.comments(), 0);
+            let page = host.get(&at);
+            let link = page["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["taskId"] == task)
+                .unwrap();
+            assert_eq!(link["access"]["comment"], false, "{link}");
+            let change = format!("/api/links/{}/access", text(&link["id"]));
+            let page = host.tap(&change, &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true}));
+            assert!(page["afterDraft"].is_null(), "{page}");
+        };
         let current = || {
             let page = host.get(&at);
             page["links"]
@@ -1563,6 +1588,7 @@ fn the_card_and_the_worker_agree_on_what_a_link_allows() {
             if origin == "agent" {
                 let work = host.start_phase(&mine, "Implement");
                 let worker = phase(&work, "Implement");
+                allow_comment(worker, &mine);
                 let done = propose(worker, "Checked");
                 assert_eq!(done["state"], "did", "{done}");
                 let kept = propose(worker, "/merge");
@@ -1584,6 +1610,7 @@ fn the_card_and_the_worker_agree_on_what_a_link_allows() {
         }
         assert!(host.get(&at)["afterDraft"].is_object());
         approve();
+        allow_comment(run, &other);
         let done = propose(run, "Checked");
         assert_eq!(done["state"], "did", "{done}");
         let kept = propose(run, "/merge");
@@ -1701,6 +1728,10 @@ fn an_unconfirmed_link_can_ask_first_only_while_it_is_there() {
         let card = &page["afterDraft"];
         assert_eq!(page["rules"][0]["kept"]["action"], "merge", "{page}");
         assert_eq!(card["byItself"][0]["waitsForLink"], true, "{card}");
+        assert!(
+            text(&card["byItself"][0]["title"]).contains("Alarms"),
+            "{card}"
+        );
         let yes = json!({"version":page["version"],"again":0,"byItself":card["byItself"]});
         host.tap(&format!("{at}/after-draft"), &yes);
         until("asks the owner", || {

@@ -11,7 +11,7 @@ import { UNNAMED } from "../ui/words.ts";
 export const stepsAhead = (task: Pick<Task, "phaseDetails" | "offSteps">): StepAhead[] => everyStep(task).map((step) => ({ ...step, off: "after" in step ? "optional" : undefined }));
 
 /** Who does the steps. With `any` nobody knows here which model it is. */
-export interface Doer { account: Account; asks: Asks | undefined; any?: boolean }
+export interface Doer { account: Account; asks: Asks | undefined; any?: boolean; mixed?: boolean }
 
 const OFF = { optional: ". Off until you switch it on", "left out": ". Left out" };
 
@@ -24,14 +24,14 @@ export function WholeWay({ workflow, steps, agent, runs = 1, children }: {
 }) {
   const who = (inSentence: boolean) => agent && <Is account={agent.account} {...(!agent.any && { of: nextAs(agent.asks) })} listed exact inSentence={inSentence} />;
   return (
-    <More title={<><Inert text={wayInShort(workflow, steps)} />{agent && <span className="font-normal text-muted-foreground"> · {who(false)}{runs > 1 && ` · up to ${runs} runs`}</span>}</>}>{() => (
+    <More title={<><Inert text={wayInShort(workflow, steps)} />{agent && <span className="font-normal text-muted-foreground"> · {agent.mixed ? "Different agents" : who(false)}{runs > 1 && ` · up to ${runs} runs`}</span>}</>}>{() => (
       <>
         <ol aria-label="Phases" className="grid list-none gap-2">
           {byPhase(steps).map((group, i) => (
             <li key={i}>
               <p className="font-semibold"><Inert text={group[0]!.partOf ?? UNNAMED} /></p>
               <ul className="grid list-none gap-0.5">
-                {group.map(({ name, readOnly, off }) => <li key={name}><Inert text={name} />{readOnly ? " reads only, changes no files" : " may change files"}{off ? OFF[off] : agent && <>, with {who(true)}</>}</li>)}
+                {group.map(({ name, readOnly, off }) => <li key={name}><Inert text={name} />{readOnly ? " reads only, changes no files" : " may change files"}{off ? OFF[off] : agent && !agent.mixed && <>, with {who(true)}</>}</li>)}
               </ul>
             </li>
           ))}

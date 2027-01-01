@@ -86,6 +86,7 @@ impl Trial {
             review,
             part_of: None,
             shares_agent: false,
+            parallel: false,
             designs: false,
             skills: &[],
         };
@@ -189,6 +190,7 @@ impl Trial {
         let shown: Vec<orchard_store::ProjectCheck> = serde_json::from_str(&current).unwrap();
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,
@@ -443,6 +445,7 @@ impl Trial {
             );
         }
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/change",
             snapshot: "{}",
             phases: &phases,

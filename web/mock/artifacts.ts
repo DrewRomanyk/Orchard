@@ -306,7 +306,7 @@ export class Artifacts {
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
       // Once the task is over, only what failed or went away again still needs a person.
       const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? ["request.failed", "change.left"].includes(news.event) : !passes(news));
-      return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
+      return { linkId: link.id, ...(link.access && { proposal: link.access }), artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
     }));
   }
   /** News that nobody needs any more, or that the owner sent. */
@@ -476,7 +476,11 @@ export class Artifacts {
       return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
-    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
+    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title)).map((act) => ({
+      ...act, taskId, decision: wanted === "by_itself"
+        ? `${act.title} can then happen by itself, by your rule, also right away.`
+        : `By your rule, the ${wanted === "worker" ? "worker" : "Lead"} may then do “${act.title}” without asking you.`,
+    }));
   }
 
   /** Refuses a tap whose page named less than what can happen by itself now. */
@@ -748,7 +752,13 @@ export class Artifacts {
     if (kind === "links") {
       const one = this.#found([...this.all.values()].find((each) => each.links.some((link) => link.id === id)));
       const link = one.links.find((each) => each.id === id)!;
-      if (part === "news") {
+      if (part === "access") {
+        const { number, action, allow, shown } = body as T.SetTaskAccess;
+        if (!link.access || link.number !== number || link.access.shown !== shown || (action !== "comment" && action !== "change") || link.access[action] !== !allow) throw this.#refuse("outdated", "This has changed since the page showed it.");
+        link.access[action] = allow;
+        link.access.shown = randomUUID();
+        link.number++;
+      } else if (part === "news") {
         const { news, send } = body as T.HandleNews;
         for (const n of news) this.settled.add(send ? `${id} sent ${n}` : `${id} ${n}`);
       } else {
@@ -777,6 +787,15 @@ export class Artifacts {
       return action;
     }
     const one = this.get(id);
+    if (part === "rule") {
+      const { actions, fields } = this.#here(one);
+      const proposed = body as T.LookAtRule;
+      const action = actions.find(({ name }) => name === proposed.action)!;
+      const ready = action.choices.find(({ name }) => name === proposed.when);
+      const conditions = [...action.always, ...(ready?.conditions ?? []).filter((one) => !action.always.some((fixed) => JSON.stringify(fixed) === JSON.stringify(one))), ...proposed.conditions];
+      const rule = ruleSaid({ fields }, action, { ...proposed, scope: proposed.scope as Scope, conditions }, one.place);
+      return { decision: "", rule: [rule, proposed.who !== "owner" && action.unprotected].filter(Boolean).join(" ") };
+    }
     if (part === "act") {
       const { action, input, version, shown, proposal, byItself } = body as T.ActOnArtifact;
       const { kind: of, actions } = this.#here(one);

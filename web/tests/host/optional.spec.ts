@@ -1,7 +1,7 @@
 // Guards rights, tap: a phase is off until the owner switches it on, and later only by another approval
 import { fileURLToPath } from "node:url";
 import { useRepository, newTask, startLater } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { expect, test, toTask } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
 
@@ -42,4 +42,29 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
     { publication: 0, optional: [{ name: "Rollout", on: false }, { name: "Log check", on: false }] },
     { publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] },
   ]);
+});
+
+test("one approval keeps exactly the selected reviewers across a reload", async ({ page, orchard }) => {
+  await toTask(page, orchard, "Check together");
+  const approve = page.getByRole("region", { name: "Approve r1" });
+  const reviewer = (name: string) => approve.getByRole("checkbox", { name: "Include " + name + " reviewer" });
+  await expect(reviewer("Behaviour")).toBeChecked();
+  await expect(reviewer("Coverage")).toBeChecked();
+  await expect(reviewer("Guides")).toBeChecked();
+  await reviewer("Coverage").click();
+  await reviewer("Guides").click();
+  await expect(reviewer("Behaviour")).toBeDisabled();
+  await reviewer("Guides").click();
+  await expect(reviewer("Behaviour")).toBeEnabled();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/approve"))).toHaveLength(0);
+  await (await startLater(page)).click();
+  await expect(page.getByRole("status").getByText("Approved r1. Nothing has started.")).toBeVisible();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/approve")).map(({ body }) => body)).toMatchObject([
+    { optional: [{ name: "Behaviour", on: true }, { name: "Coverage", on: false }, { name: "Guides", on: true }] },
+  ]);
+  await page.reload();
+  const way = page.getByRole("list", { name: "The way of this task" });
+  await expect(way).toContainText("Behaviour");
+  await expect(way).toContainText("Guides");
+  await expect(way).not.toContainText("Coverage");
 });

@@ -107,6 +107,7 @@ impl Work {
             read_only: designs,
             review,
             part_of: Some(if designs { "Design" } else { "Build" }),
+            parallel: false,
             shares_agent: designs && !review,
             designs,
             skills: &[],
@@ -404,6 +405,7 @@ impl Work {
 
 fn by_itself<'a>(phases: &'a [(String, i64)], from: &'a str) -> ByItself<'a> {
     ByItself {
+        agents: &[],
         account: "codex",
         phases,
         policy: order().policy,

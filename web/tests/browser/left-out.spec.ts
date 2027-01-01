@@ -215,6 +215,50 @@ test("a step with nothing but edits set aside never says that it saved nothing, 
   await expect(step).not.toContainText("no other worker");
 });
 
+for (const approve of [true, false]) test(`permissions are proposed until the owner ${approve ? "approves the design" : "brings work back"}`, async ({ page, orchard }) => {
+  const { task } = left(orchard);
+  orchard.mock.artifacts.fill();
+  const pull = orchard.mock.artifacts.get("art-pull");
+  const link = pull.links[0]!;
+  link.taskId = task.id;
+  link.access = { shown: "offered", comment: true, change: false };
+  const other = orchard.mock.artifacts.get("art-flag");
+  other.title = pull.title;
+  const another = other.links[0]!;
+  another.taskId = task.id;
+  another.access = { shown: "second", change: false };
+  if (approve) {
+    const { latest } = task.design;
+    const next = { ...latest, number: latest.number + 1, text: `${latest.text}\n\n## More\n\nAlso the old ones.\n` };
+    Object.assign(task.design, { latest: next, edit: { closes: [], protectedSections: [], otherSections: ["More"] } });
+  }
+  await orchard.open(approve ? "tasks/t-index?show=design" : "tasks/t-index");
+  const card = approve ? page.getByRole("region", { name: /^Approve r/ }) : await more(page, `${BACK}…`);
+  const approveLater = approve ? await startLater(page) : undefined;
+  const choices = card.getByRole("group", { name: `${pull.title} ${pull.theirs}`, exact: true });
+  const comment = choices.getByRole("checkbox", { name: "Comment" });
+  await expect(choices.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
+  const second = card.getByRole("group", { name: `${other.title} ${other.theirs}`, exact: true });
+  await expect(second.getByRole("checkbox", { name: "Change" })).not.toBeChecked();
+  await expect(comment).toBeChecked();
+  await comment.uncheck();
+  link.access.shown = "read-again";
+  orchard.mock.changed([task.id]);
+  const changed = page.getByRole("button", { name: "I read what changed" });
+  await expect(changed.first()).toBeVisible();
+  await changed.first().click();
+  await expect(comment).not.toBeChecked();
+  await expect(choices).toContainText(pull.theirs);
+  await choices.getByRole("checkbox", { name: "Change" }).check();
+  expect(orchard.sent()).toHaveLength(0);
+  if (approveLater) await approveLater.click();
+  else await card.getByRole("button", { name: "Bring it back" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({
+    path: `/api/tasks/t-index/${approve ? "approve" : "bring-back"}`,
+    body: { leftOut: "left-1", access: expect.arrayContaining([{ linkId: link.id, shown: "read-again", comment: false, change: true }, { linkId: another.id, shown: "second", change: false }]) },
+  });
+});
+
 test("going on without Review sends the displayed effects and ignores merge progress", async ({ page, orchard }) => {
   const task = changed(orchard);
   const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "It merges by itself once 2 people have approved." };

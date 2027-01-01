@@ -1530,6 +1530,8 @@ impl Change {
             By::Bot => {
                 self.action = "comment";
                 let mut comment = outside::as_the_kind_has_it(self.action, "files");
+                // The kind declares that this command merges. An ordinary comment cannot confer that right.
+                comment.effect = orchard_core::effective::Effect::Merge;
                 comment
                     .fixed
                     .insert("text".into(), Value::Text("/merge".into()));

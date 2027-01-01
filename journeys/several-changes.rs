@@ -193,6 +193,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool, version: i64) -> Re
         stood: Stood::Open,
         merged_as: None,
         by_us: true,
+        created: false,
     };
     let there = There {
         branch: Some(true),
@@ -631,8 +632,23 @@ async fn approve(
     seen: &Seen,
     starts: Option<ByItself<'_>>,
 ) -> Result<Tapped<()>> {
+    let shown = approval(desk, task, seen, starts).await?;
+    let tapped = desk.store.approve(tap(), task, shown).await?;
+    Ok(match tapped {
+        Tapped::Done(_) => Tapped::Done(()),
+        Tapped::Repeat(_) => panic!("each tap is a new one"),
+        Tapped::Refused(why) => Tapped::Refused(why),
+    })
+}
+
+async fn approval<'a>(
+    desk: &Desk,
+    task: &str,
+    seen: &'a Seen,
+    starts: Option<ByItself<'a>>,
+) -> Result<Approve<'a>> {
     let view = desk.store.task("home", task).await?.unwrap();
-    let shown = Approve {
+    Ok(Approve {
         accepted: 0,
         review: None,
         revision: seen.revision,
@@ -654,13 +670,18 @@ async fn approve(
             stay: &seen.stay,
             left_out: &seen.left_out,
         },
-    };
-    let tapped = desk.store.approve(tap(), task, shown).await?;
-    Ok(match tapped {
-        Tapped::Done(_) => Tapped::Done(()),
-        Tapped::Repeat(_) => panic!("each tap is a new one"),
-        Tapped::Refused(why) => Tapped::Refused(why),
     })
+}
+
+#[tokio::test]
+async fn a_grant_ends_when_the_approval_drops_the_last_unfinished_change() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Write the letter").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let last = builds(&desk, &task, "data").await?;
+    let seen = writes(&desk, &task, &design(&[("data", "nothing")])).await?;
+    let shown = approval(&desk, &task, &seen, None).await?;
+    outside::grant_at_the_end(&desk.store, &desk.raw, &task, shown, &last).await
 }
 
 fn why<T>(tapped: Tapped<T>) -> Option<Refusal> {
@@ -946,7 +967,14 @@ async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -
         ("page", "nothing"),
         ("watch", "nothing"),
     ];
-    approved(&desk, &task, &again).await?;
+    let returns = writes(&desk, &task, &design(&again)).await?;
+    let named = desk
+        .store
+        .changes_named("home", &task, returns.revision)
+        .await?
+        .unwrap();
+    assert_eq!(named.accepted[&format!("{task}-3")], ["Implement"]);
+    done(approve(&desk, &task, &returns, None).await?);
     let now = ["1 data merged", "4 sound", "2 page", "3 watch"];
     assert_eq!(told(&desk, &task).await?, now);
     let watch = first_of(&desk, &task, "watch").await?;
@@ -1520,13 +1548,227 @@ async fn the_next_step_waits_only_for_its_own_change() -> Result<()> {
 }
 
 async fn starts_with_one_retry() -> Result<(Desk, String)> {
+    starts_on(None).await
+}
+
+#[tokio::test]
+async fn a_new_change_needs_a_choice_for_steps_that_the_first_already_finished() -> Result<()> {
+    choices_for_new_change(false).await
+}
+
+#[tokio::test]
+async fn a_merged_change_only_lends_its_steps_to_the_new_change() -> Result<()> {
+    choices_for_new_change(true).await
+}
+
+async fn choices_for_new_change(merged: bool) -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    if merged {
+        sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+            .execute(&desk.raw)
+            .await?;
+    }
+    approved(&desk, &task, &[("data", "nothing")]).await?;
+    if merged {
+        let result = accepts(&desk, &task, &done(desk.start(&task, 0).await?)).await?;
+        let rest = lines(&desk, &task).await?[0].rest.clone().unwrap();
+        done(desk.store.leave_out(tap(), &task, &rest).await?);
+        desk.store.report(repository(&task, &result, true)).await?;
+    } else {
+        desk.accept(&task, 0).await?;
+    }
+    let seen = writes(
+        &desk,
+        &task,
+        &design(&[("data", "nothing"), ("page", "nothing")]),
+    )
+    .await?;
+    let phases: Vec<_> = desk
+        .phases(&task)
+        .await?
+        .into_iter()
+        .enumerate()
+        .map(|(i, phase)| (phase.0, i64::from(i == 0)))
+        .collect();
+    let from = desk.starts_from().await?;
+    let store = &desk.store;
+    store
+        .save_account("home", "other", "Other", orchard_core::AccountKind::Codex)
+        .await?;
+    done(
+        store
+            .set_budget(
+                tap(),
+                "other",
+                orchard_core::Budget::NoLimit,
+                orchard_core::Budget::NotSet,
+            )
+            .await?,
+    );
+    let agents: Vec<_> = phases
+        .iter()
+        .enumerate()
+        .map(|(i, (phase, _))| orchard_store::StepAgent {
+            same_model: false,
+            phase: phase.clone(),
+            account: "other".into(),
+            policy: order().policy,
+            signed_in: Some("Sam".into()),
+            asks: orchard_store::Asks {
+                model: Some(format!("model-{i}")),
+                effort: None,
+            },
+        })
+        .collect();
+    let starts = ByItself {
+        agents: &agents,
+        phases: &phases,
+        account: "codex",
+        policy: order().policy,
+        signed_in: Some("Pat"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: desk.sees(&task).await?,
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+        checks_accept: None,
+        request_checks: false,
+    };
+    let request = tap();
+    let missing = ByItself {
+        agents: &agents[1..],
+        phases: &phases[1..],
+        ..starts
+    };
+    let wrong = approval(&desk, &task, &seen, Some(missing)).await?;
+    assert!(matches!(
+        store.approve(request, &task, wrong).await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
+    assert!(!store.was_made(request).await?);
+    assert_eq!(desk.phases(&task).await?.len(), 3);
+    assert!(store.to_start("home").await?.is_empty());
+    let complete = approval(&desk, &task, &seen, Some(starts)).await?;
+    done(store.approve(request, &task, complete).await?);
+    let steps = desk.phases(&task).await?;
+    let plan = desk.plan(&task).await?.starts.unwrap();
+    let first = if merged { 3 } else { 1 };
+    assert_eq!(plan.upcoming.len(), 6 - first);
+    for (i, step) in steps.iter().enumerate().skip(first) {
+        let chosen = plan.upcoming.iter().find(|a| a.phase == step.0).unwrap();
+        assert_eq!(chosen.agent.account, "other");
+        assert_eq!(chosen.agent.asks, agents[i % 3].asks);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_step_agent_applies_to_every_change_in_the_approval() -> Result<()> {
+    let (desk, task) = starts_on(Some("other")).await?;
+    let steps = desk.phases(&task).await?;
+    let plan = desk.plan(&task).await?.starts.unwrap();
+    let picked: Vec<_> = plan
+        .upcoming
+        .iter()
+        .filter(|a| a.agent.account == "other")
+        .map(|a| (&a.phase, a.agent.asks.model.as_deref()))
+        .collect();
+    assert_eq!(picked, [0, 3, 6].map(|i| (&steps[i].0, Some("chosen"))));
+    for at in [0, 0, 6] {
+        let due = desk.store.to_start("home").await?.remove(0);
+        assert_eq!(due.phase, steps[at].0);
+        assert_eq!(
+            (
+                due.account.as_str(),
+                due.signed_in.as_deref(),
+                due.asks.model.as_deref()
+            ),
+            ("other", Some("Sam"), Some("chosen"))
+        );
+        let order = Order {
+            plan: desk.plan(&task).await?.version,
+            account: &due.account,
+            asks: &due.asks,
+            ..order()
+        };
+        let one = desk
+            .store
+            .start_approved("home", &due.phase, "base", order, Some("Sam"))
+            .await?
+            .unwrap();
+        desk.store.runs_for(&one.worker, "Sam").await?;
+        assert!(
+            desk.store
+                .end_run_for(
+                    &one.worker,
+                    Ending::Failed,
+                    Some(orchard_store::Reason::NoResult),
+                    "",
+                    None
+                )
+                .await?
+        );
+        desk.store.confirm_stopped(&one.worker).await?;
+    }
+    // The first change spent its retry. The last change still needs a sign-in for its own.
+    desk.store
+        .observed_person("home", "other", orchard_store::SignIn::Out)
+        .await?;
+    let held: i64 = sqlx::query_scalar("SELECT unidentified FROM beforehand_phases WHERE phase=?")
+        .bind(&steps[6].0)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(held, 1);
+    assert!(desk.store.to_start("home").await?.is_empty());
+    desk.store
+        .observed_person(
+            "home",
+            "other",
+            orchard_store::SignIn::In(Some("Sam".into())),
+        )
+        .await?;
+    assert_eq!(desk.store.to_start("home").await?[0].phase, steps[6].0);
+    Ok(())
+}
+
+async fn starts_on(account: Option<&str>) -> Result<(Desk, String)> {
     let desk = Desk::open().await?;
     let task = desk.task("Alarms").await?;
     let seen = writes(&desk, &task, &design(&THREE)).await?;
     let phases = desk.phases(&task).await?;
     let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
     let from = desk.starts_from().await?;
+    let mut agents = vec![];
+    if let Some(account) = account {
+        desk.store
+            .save_account("home", account, "Other", orchard_core::AccountKind::Codex)
+            .await?;
+        done(
+            desk.store
+                .set_budget(
+                    tap(),
+                    account,
+                    orchard_core::Budget::NoLimit,
+                    orchard_core::Budget::NotSet,
+                )
+                .await?,
+        );
+        agents.push(orchard_store::StepAgent {
+            same_model: false,
+            phase: phases[0].0.clone(),
+            account: account.into(),
+            policy: order().policy,
+            signed_in: Some("Sam".into()),
+            asks: orchard_store::Asks {
+                model: Some("chosen".into()),
+                effort: None,
+            },
+        });
+    }
     let starts = ByItself {
+        agents: &agents,
         checks_accept: None,
         request_checks: false,
         account: "codex",

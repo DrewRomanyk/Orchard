@@ -1621,6 +1621,17 @@ fn a_stand_in_names_the_model_that_it_plays() {
     let opus = "claude-opus-5-6";
     assert_eq!(models(&plays(Some(opus)), &lines), [(opus.into(), None)]);
     assert_eq!(models(&plays(None), &lines), []);
+    let last = orchard_runner::Conversation {
+        id: Some("previous".into()),
+        goes_on: true,
+        home: "/conversation".into(),
+    };
+    let mut reader = plays(Some(opus)).reader();
+    reader.line(Stream::Out, b"{}");
+    assert_eq!(reader.asks_for().as_deref(), Some(opus));
+    assert_eq!(reader.asks_for(), None);
+    assert_eq!(plays(Some(opus)).model_of(&last), None);
+    assert_eq!(plays(None).model_of(&last).as_deref(), Some("stand-in"));
 }
 
 #[test]
@@ -2459,7 +2470,17 @@ fn asks_both_tools() {
 #[test]
 fn a_tool_says_whether_its_answer_is_definite() {
     let dir = tempfile::tempdir().unwrap();
-    let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
+    let why = |tool: &dyn Adapter| {
+        tool.available().why_not.map(|why| {
+            assert_eq!(
+                why.signed_out,
+                why.text.contains("is signed out"),
+                "{}",
+                why.text
+            );
+            (why.text, why.passing)
+        })
+    };
     let codex = |rest: &str| {
         let program = program(&dir, rest);
         why(&Codex {
@@ -2487,6 +2508,12 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(codex("echo Not logged in >&2; exit 1"), definite(out));
     let unclear = "Codex did not say whether it is signed in";
     assert_eq!(codex("exit 3"), passing(unclear));
+    assert_eq!(codex("echo unexpected"), passing(unclear));
+    assert_eq!(codex("echo Not logged in yet; exit 1"), passing(unclear));
+    assert_eq!(
+        codex("echo Logged in using an API key"),
+        definite("Codex is not signed in with ChatGPT")
+    );
 
     let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
     assert_eq!(claude(plan), None);
@@ -2501,11 +2528,25 @@ fn a_tool_says_whether_its_answer_is_definite() {
     };
     let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
     assert_eq!(who(known).as_deref(), Some("a@b.c 7"));
-    assert_eq!(who(&known.replace("orgId", "org")), None, "half is nobody");
+    let partial = known.replace("orgId", "org");
+    assert_eq!(who(&partial), None, "half is nobody");
+    assert_eq!(claude(&format!("echo '{partial}'")), None);
     let out = "Claude Code is signed out. Run claude auth login";
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";
     assert_eq!(claude("exit 3"), passing(unclear));
+    assert_eq!(claude(&format!("echo '{known}'; exit 1")), passing(unclear));
+    for empty in [known.replace("a@b.c", " "), known.replace('7', "")] {
+        assert_eq!(who(&empty), None);
+        assert_eq!(claude(&format!("echo '{empty}'")), passing(unclear));
+    }
+    for said in [
+        "{}",
+        r#"{"loggedIn":true}"#,
+        r#"{"loggedIn":true,"authMethod":"other"}"#,
+    ] {
+        assert_eq!(claude(&format!("echo '{said}'")), passing(unclear));
+    }
 
     let setup = |servers: &str, plugins: &str, models: &str| {
         agy(&format!(
@@ -2515,8 +2556,62 @@ fn a_tool_says_whether_its_answer_is_definite() {
     };
     let (none, empty) = ("echo 'No MCP servers configured.'", "echo '[]'");
     assert_eq!(setup(none, empty, "echo gemini"), None);
+    assert_eq!(setup(none, empty, "echo gemini-3-pro"), None);
+    assert_eq!(
+        setup(
+            none,
+            empty,
+            "echo Models; echo gemini-4-hydrogen-low; echo other"
+        ),
+        None
+    );
+    for text in [
+        "Error: unavailable",
+        "Could not list models",
+        "Gemini sign in failed",
+        "Not logged in",
+        "Authentication required",
+        "Please sign in",
+    ] {
+        assert_eq!(
+            setup(
+                none,
+                empty,
+                &format!("echo gemini-4-hydrogen-low; echo '{text}'")
+            ),
+            passing("Antigravity could not list its models"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        setup(none, empty, "echo Gemini; echo Please sign in >&2"),
+        passing("Antigravity could not list its models")
+    );
+    assert_eq!(
+        setup(none, empty, "echo Gemini; echo Please sign in"),
+        passing("Antigravity could not list its models")
+    );
     let slow = setup(none, empty, "echo timed out >&2; exit 1");
     assert_eq!(slow, passing("Antigravity could not list its models"));
+    assert_eq!(
+        setup(none, empty, "echo Could not list Gemini models"),
+        slow
+    );
+    assert_eq!(setup(none, empty, "echo Gemini sign in failed"), slow);
+    let unclear = setup(
+        none,
+        empty,
+        "echo Could not check sign in status >&2; exit 1",
+    );
+    assert_eq!(unclear, slow);
+    assert_eq!(
+        setup(none, empty, "echo Could not check sign in status"),
+        slow
+    );
+    assert_eq!(
+        setup(none, empty, "echo Please sign in"),
+        definite("Antigravity is signed out. Run agy login")
+    );
     let out = setup(none, empty, "echo Please sign in; exit 1");
     assert_eq!(out, definite("Antigravity is signed out. Run agy login"));
     let failed = setup("exit 1", empty, "echo gemini");

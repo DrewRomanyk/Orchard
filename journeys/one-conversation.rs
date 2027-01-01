@@ -26,6 +26,7 @@ use sqlx::Result;
 
 const PHASE: &str = "build";
 const ME: Now<'_> = Now {
+    lists_models: false,
     keeps: true,
     person: Some("me"),
     had: None,
@@ -183,8 +184,11 @@ async fn whose_agent_goes_on_is_known_before_the_start() -> Result<()> {
     assert_eq!(hosts.whose().await?, None, "nobody is there yet");
     let same = |model: Option<&str>| {
         Some(SameAgent {
+            account: "any".into(),
+            person: Some("me".into()),
             phase: PHASE.into(),
             generation: 1,
+            asked: None,
             model: model.map(Into::into),
         })
     };
@@ -837,7 +841,8 @@ async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     .fetch_one(&hosts.raw)
     .await?;
     let before = format!(
-        "{readers} ALTER TABLE phases DROP COLUMN shares_agent;
+        "{readers} ALTER TABLE phases DROP COLUMN parallel;
+        ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN designs; ALTER TABLE phases DROP COLUMN part_of;
         ALTER TABLE runs DROP COLUMN conversation_in; ALTER TABLE runs DROP COLUMN read_step;
         PRAGMA user_version = {};",

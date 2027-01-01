@@ -92,6 +92,15 @@ impl Trial {
     }
 
     async fn allow_on(&self, lead: &str, was: Option<SeenSetting>) -> Result<i64> {
+        self.allow_reviews(lead, was, &[("Review", None)]).await
+    }
+
+    async fn allow_reviews(
+        &self,
+        lead: &str,
+        was: Option<SeenSetting>,
+        reviews: &[(&str, Option<&str>)],
+    ) -> Result<i64> {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
@@ -102,11 +111,14 @@ impl Trial {
                 needs: needs.to_vec(),
             },
         };
-        let phases = [
-            phase("Build", false, &[Need::ChecksPassed]),
-            phase("Review", true, &Need::ALL),
-        ];
+        let mut phases = vec![phase("Build", false, &[Need::ChecksPassed])];
+        phases.extend(
+            reviews
+                .iter()
+                .map(|(name, _)| phase(name, true, &Need::ALL)),
+        );
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/build-a-change",
             snapshot: "{}",
             phases: &phases,
@@ -120,17 +132,28 @@ impl Trial {
     }
 
     async fn task(&self, design: &str) -> Result<String> {
-        let phase = |name, review| NewPhase {
+        self.with_reviews(design, &[("Review", None)]).await
+    }
+
+    async fn with_reviews(&self, design: &str, reviews: &[(&str, Option<&str>)]) -> Result<String> {
+        let phase = |name, review, group| NewPhase {
             name,
             purpose: "",
             proof: "",
             read_only: review,
             review,
-            part_of: None,
+            part_of: group,
+            parallel: group.is_some(),
             shares_agent: false,
             designs: false,
             skills: &[],
         };
+        let mut phases = vec![phase("Build", false, None)];
+        phases.extend(
+            reviews
+                .iter()
+                .map(|&(name, group)| phase(name, true, group)),
+        );
         let task = NewTask {
             project: &self.project,
             title: "Louder",
@@ -138,7 +161,7 @@ impl Trial {
             design,
             workflow: "feature",
             snapshot: "{}",
-            phases: &[phase("Build", false), phase("Review", true)],
+            phases: &phases,
             initiative: None,
             optional: &[],
             advice: &[],
@@ -434,6 +457,7 @@ impl Trial {
             },
         };
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/another",
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
@@ -682,6 +706,7 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
         let task = trial.task(DESIGN).await?;
         let from = store.projects("home").await?.remove(0).starts_from();
         let starts = ByItself {
+            agents: &[],
             account: "codex",
             phases: &[(trial.phase(&task, 0).await?.0, 0)],
             policy: order().policy,
@@ -1708,5 +1733,55 @@ async fn no_lead_accepts_where_accepting_needs_a_person() -> Result<()> {
     done(trial.decide(&result, &task, accept).await?);
     let (_, third) = trial.built().await?;
     assert!(trial.offer(&third, &nothing()).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn later_reviews_cannot_hide_a_group_the_lead_steered() -> Result<()> {
+    for grouped in [false, true] {
+        for after_offer in [false, true] {
+            let trial = Trial::open().await?;
+            let mut reviews = vec![("Code", Some("First")), ("Tests", Some("First"))];
+            if grouped {
+                reviews.push(("Docs", Some("Second")));
+            }
+            reviews.push(("Review", grouped.then_some("Second")));
+            trial
+                .allow_reviews("codex", seen(1, false), &reviews)
+                .await?;
+            let task = trial.with_reviews(DESIGN, &reviews).await?;
+            let accept = Verdict::Accept {
+                despite_checks: false,
+            };
+            let worker = trial.start(&task, 0).await?;
+            let build = trial.end(&worker, &task, &[], Word::Clear).await?;
+            trial.check(CheckState::Pass).await?;
+            done(trial.decide(&build, &task, accept).await?);
+            trial.asked(&trial.start(&task, 1).await?).await?;
+            for at in 1..=reviews.len() {
+                let worker = done(trial.desk.start_from(&task, at, &task).await?).worker;
+                let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+                if at < reviews.len() {
+                    done(trial.decide(&result, &task, accept).await?);
+                    continue;
+                }
+                let why = "The Lead answered a question of the review or wrote to it, so the review is not independent of it.";
+                if after_offer {
+                    // Simulate an offer issued before the Host counted earlier reviewers.
+                    sqlx::query(
+                        "UPDATE answers SET kind='decision',basis='' WHERE kind='interpretation'",
+                    )
+                    .execute(&trial.desk.raw)
+                    .await?;
+                    let lead = trial.lead_with(&result).await?;
+                    sqlx::query("UPDATE answers SET kind='interpretation',basis='The design' WHERE kind='decision'").execute(&trial.desk.raw).await?;
+                    trial.refused(&lead, &result, owner_has(why)).await?;
+                } else {
+                    assert!(!trial.offer(&result, &nothing()).await?);
+                    assert_eq!(trial.view(&result).await?.because, why);
+                }
+            }
+        }
+    }
     Ok(())
 }

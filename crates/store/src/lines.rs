@@ -243,6 +243,8 @@ pub struct Named {
     pub merged: Vec<String>,
     /// Those of `lines` that an earlier version left out and on which somebody works again.
     pub back: Vec<String>,
+    /// The steps already accepted in a returning change, which have no row on the page while it is out.
+    pub accepted: BTreeMap<String, Vec<String>>,
     /// What each of `out` leaves outside. Orchard closes nothing there.
     pub stay: Vec<(String, Stays)>,
     /// The lines for which it ends what the owner went on without, because they are still to do.
@@ -304,6 +306,7 @@ pub(crate) async fn named(
             goes_on: None,
             merged: vec![],
             back: vec![],
+            accepted: BTreeMap::new(),
             stay: vec![],
             ends: rows.into_iter().map(|(id, ..)| id).collect(),
         }));
@@ -341,6 +344,18 @@ pub(crate) async fn named(
             .collect(),
         false => still.clone().collect::<Vec<_>>(),
     };
+    let back: Vec<_> = still
+        .filter(|one| one.is_out)
+        .map(|one| own(one.id))
+        .collect();
+    let mut accepted = BTreeMap::new();
+    for id in &back {
+        let steps = sqlx::query_scalar(
+            "SELECT p.name FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            WHERE p.space=? AND p.line=? AND r.decision='accepted' AND r.superseded=0 ORDER BY p.position",
+        ).bind(space).bind(id).fetch_all(&mut *tx).await?;
+        accepted.insert(id.clone(), steps);
+    }
     Ok(Ok(Named {
         lines: becomes.lines.iter().map(|id| id.map(own)).collect(),
         out: becomes.out.iter().map(|id| own(id)).collect(),
@@ -348,9 +363,8 @@ pub(crate) async fn named(
         merged: (kept().filter(|one| one.is_merged))
             .map(|one| own(one.id))
             .collect(),
-        back: (still.filter(|one| one.is_out))
-            .map(|one| own(one.id))
-            .collect(),
+        back,
+        accepted,
         stay,
         ends: ends.into_iter().map(|one| own(one.id)).collect(),
         changes,
@@ -559,10 +573,10 @@ async fn copy_steps(tx: &mut SqliteConnection, space: &str, task: &str, line: &s
         let id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
-                review,part_of,shares_agent,line,place)
+                review,part_of,shares_agent,parallel,line,place)
             SELECT space,?1,project,task,
                 (SELECT max(position)+1 FROM phases WHERE space=?2 AND task=p.task),
-                name,purpose,proof,read_only,skills,review,part_of,shares_agent,?3,place
+                name,purpose,proof,read_only,skills,review,part_of,shares_agent,parallel,?3,place
             FROM phases p WHERE space=?2 AND id=?4",
         )
         .bind(&id)

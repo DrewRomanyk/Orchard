@@ -28,6 +28,8 @@ example/
 
 **A phase has one agent and one conversation.** Its first step begins it, and the agent goes on with each further one. Here one agent does Implement and Repair, and another one does Verify. For another agent from some step on, begin a new phase. Each step still needs its own start and its own yes to the result. [Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when Orchard begins a new agent anyway, for example because the owner chose another model.
 
+**Reviews together.** A phase after a change can say `"parallel": true`. Give it two to four steps, each with `review` and `readOnly` true and its own purpose. Leave out `optional`, `designs` and `ownAgent`. The owner chooses at least one of them at approval. All read the same commit, and `earlierResults` cannot name a review in the same group. The next phase waits for all the results.
+
 **A phase or a step can be optional.** Then `optional` says in one sentence when it is worth having:
 
 ```json
@@ -55,6 +57,7 @@ What the names of a step's fields do not say:
 | Field | Meaning |
 |---|---|
 | `purpose` | What to do, clear enough for a worker who has only the brief |
+| `model` | Suggested model for this conversation. Shared steps can name only the same model. The owner sees the account and model before approving. A pack names no account. |
 | `ownAgent` | Another agent does this step, with nothing but its brief. After it, the agent of the phase goes on. Not for the first step of a phase. |
 | `readOnly` | True if the step reports findings and must not change files |
 | `skills` | Skills of this pack to read first |

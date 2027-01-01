@@ -29,8 +29,6 @@ use crate::{secret, types::*};
 /// One yes, on its way to the program.
 pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
-    /// By a rule, for a program that asks nothing before it writes.
-    Began(Box<store::OfKind>),
     Confirmed(Box<super::confirmed::Order>),
     Tap(Box<store::OfKind>),
     Rollout,
@@ -305,6 +303,7 @@ impl Orchard {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
+        let immediate = !known.kind.asks_before.contains(&asked.runs);
         let (old, only_asks, merges) = (asked.id.clone(), asked.only_asks, asked.merges);
         let host = tokio::runtime::Handle::current();
         let orchard = self.clone();
@@ -312,7 +311,7 @@ impl Orchard {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
             let asks_nothing = asked.merges && !kind.asks_before.contains(&asked.runs);
-            let begun = id.clone();
+            let begun = std::sync::OnceLock::new();
             // The last thing before it starts, because a token, a line of others and its files can take a while.
             let may_start = || {
                 (ask.may_start)()?;
@@ -323,10 +322,14 @@ impl Orchard {
                 if orchard.is_closing() {
                     return Err("Orchard is stopping.".into());
                 }
-                let may = match (&asked.last, begun.as_deref()) {
-                    (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
+                let may = match (&asked.last, asked.id.as_deref()) {
+                    (Last::Tap(of_kind), Some(id)) => host.block_on(
                         orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, None),
                     ),
+                    (Last::Rule(plan), _) => host.block_on(orchard.store.may_still_merge(
+                        SPACE, begun.get().map(String::as_str).ok_or("Missing merge.")?,
+                        &asked.operation, plan.kind(), Some(plan),
+                    )),
                     _ => Ok(Err("Missing merge.")),
                 };
                 may.map_err(|_| "The last check failed.")?.map_err(String::from)
@@ -351,7 +354,8 @@ impl Orchard {
                                 .block_on(orchard.store.send_prepared(SPACE, plan, now()))
                                 .map_err(|_| "Orchard could not save the decision.".to_owned())?;
                             decision = Decision::Saved;
-                            id = Some(saved?);
+                            let saved = saved?;
+                            id = Some(begun.get_or_init(|| saved).clone());
                             fault::point("a rule began");
                         }
                         Last::Confirmed(_) => {}
@@ -385,7 +389,7 @@ impl Orchard {
                                 return Err("Something changed before it could be sent.".into());
                             }
                         }
-                        Last::Began(_) | Last::Already => {
+                        Last::Already => {
                             return Err("No pending approval.".into());
                         }
                     }
@@ -422,9 +426,9 @@ impl Orchard {
                 Ok(())
             };
             // A kind that never asks can write as soon as it starts.
-            if matches!(asked.last, Last::Rollout)
-                && !kind.asks_before.contains(&asked.runs)
-                && let Err(why) = decide(true)
+            if matches!(asked.last, Last::Rollout | Last::Rule(_))
+                && immediate
+                && let Err(why) = decide(false)
             {
                 return (id, Acted::Refused(why), decision, false);
             }
@@ -462,9 +466,20 @@ impl Orchard {
             };
             (id, end, decision, refused)
         });
-        let (mut id, acted, decision, refused) = ran
-            .await
-            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
+        let result = ran.await;
+        if immediate
+            && !merges
+            && let (Some(plan), Err(why)) = (&pending, &result)
+            && !self.is_closing()
+        {
+            // A refusal to run these files used to be recorded before the last check moved to launch.
+            self.store
+                .rule_did_not_start(SPACE, plan, now(), why, true)
+                .await?;
+            return Ok(Finished::Undecided);
+        }
+        let (mut id, acted, decision, refused) =
+            result.unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
         if let Acted::Held(why, _) = &acted {
             let receipt = id.as_deref().map(|id| (id, why.as_str()));
             self.store
@@ -521,7 +536,9 @@ impl Orchard {
                 }
                 (Decision::Failed, _) => return Ok(Finished::Undecided),
                 (Decision::NotAsked, Acted::AccountChanged(why)) => {
-                    self.store.account_changed(SPACE, &plan, now(), why).await?;
+                    self.store
+                        .rule_did_not_start(SPACE, &plan, now(), why, false)
+                        .await?;
                     return Ok(Finished::Undecided);
                 }
                 // A refusal before the question uses a try, unless local authority ended first.
@@ -562,12 +579,14 @@ impl Orchard {
             version,
             entry,
             made,
+            direct,
             ..
         } = &acted
         {
             end.version = version.as_deref();
             end.entry = entry.as_deref();
             end.made = made.as_ref().map(|made| MadeArtifact {
+                direct: *direct,
                 theirs: &made.id,
                 place: made.place.as_deref(),
                 title: &made.title,

@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::{Pack, Snapshot, visible};
+use orchard_packs::{Snapshot, visible};
 use orchard_store::{
     Advice, GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView,
     Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
@@ -18,6 +18,7 @@ use crate::{
     types::{
         self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalDraft, ProposalLine,
         ProposalStarts, ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
+        SuggestedModel,
     },
 };
 
@@ -30,14 +31,19 @@ pub fn nothing_kept(why: &str) -> Refusal {
 }
 
 /// Those that the list names, as they are now. One that Orchard does not have is left out.
-pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
+pub fn workflows(
+    list: &ProposeTasks,
+    project: &str,
+    flows: &super::workflows::Workflows,
+) -> Workflows {
     let named = list.tasks.iter().filter_map(|line| {
         let id = &line.workflow;
-        let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
+        let kept = flows.resolve(project, id)?;
         let parts = optional::parts(&kept.workflow);
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
             shares_agent: step.shares_agent(),
+            parallel: step.parallel == Some(true),
             designs: step.is_design(),
             name: step.name,
             part_of: step.phase,
@@ -47,6 +53,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
             skills: step.skills,
         });
         let workflow = Workflow {
+            origin: Some(kept.origin),
             name: kept.workflow.name,
             snapshot: kept.text,
             phases: phases.collect(),
@@ -76,6 +83,13 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         );
         return Err(nothing_kept(&why));
     };
+    let expected = super::workflows::label(&workflow.snapshot)
+        .map(|_| crate::secret::hash(&workflow.snapshot));
+    if task.fingerprint != expected {
+        return Err(nothing_kept(
+            "The workflow changed. Call read_plan and send a new list with its fingerprint.",
+        ));
+    }
     let waits = task
         .waits
         .into_iter()
@@ -94,6 +108,49 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
             return Err(nothing_kept(&why));
         }
     };
+    let mut agents = std::collections::BTreeMap::new();
+    if let Some(starts) = &task.starts {
+        for agent in &starts.agents {
+            let phase = workflow.phases.iter().find(|p| p.name == agent.step);
+            if !starts.phases.contains(&agent.step)
+                || phase.is_none()
+                || !orchard_runner::is_a_model(&agent.model)
+                || agents
+                    .insert(
+                        agent.step.clone(),
+                        (agent.account.clone(), agent.model.clone()),
+                    )
+                    .is_some()
+            {
+                return Err(nothing_kept(
+                    "Name each suggested agent once, for a step that starts.",
+                ));
+            }
+        }
+        if !agents.is_empty() {
+            let saved: Snapshot = serde_json::from_str(&workflow.snapshot)
+                .map_err(|_| nothing_kept("Read the workflow again."))?;
+            let defaults = saved
+                .workflow
+                .steps
+                .iter()
+                .filter_map(|step| Some((step.name.as_str(), step.model.as_deref()?)));
+            keep_exceptions(&mut agents, &starts.account, defaults)?;
+        }
+        for a in workflow.phases.iter().filter(|p| p.shares_agent) {
+            if let Some(choice) = agents.get(&a.name)
+                && workflow.phases.iter().any(|b| {
+                    b.shares_agent
+                        && b.part_of == a.part_of
+                        && agents.get(&b.name).is_some_and(|other| other != choice)
+                })
+            {
+                return Err(nothing_kept(
+                    "Suggest one agent for steps that share a conversation.",
+                ));
+            }
+        }
+    }
     let line = Line {
         waits: waits.collect::<Reply<_>>()?,
         key: task.key,
@@ -113,6 +170,7 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         accept,
         optional: advice(optional),
         starts: task.starts.map(|starts| Suggested {
+            agents,
             account: starts.account,
             phases: starts.phases,
         }),
@@ -215,11 +273,10 @@ pub fn state(view: &ProposalView) -> ProposalState {
     }
 }
 
-/// `packs` are those of now.
-pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> Proposal {
+pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
     let names = Names::of(&view, tasks);
     let lines = view.list.tasks.iter();
-    let tasks = lines.map(|line| names.line(line, &view, packs)).collect();
+    let tasks = lines.map(|line| names.line(line, &view)).collect();
     Proposal {
         number: view.number,
         tasks,
@@ -253,10 +310,8 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
     }
 }
 
-fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWorkflow {
+fn workflow(id: &str, view: &ProposalView) -> ProposalWorkflow {
     let kept = view.workflows.get(id);
-    let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
-    let pack = packs.iter().find(has);
     let phases = kept.map_or(&[][..], |one| &one.phases).iter();
     let parts = kept.map_or(&[][..], |one| &one.optional);
     let is_optional =
@@ -269,6 +324,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         skills: phase.skills.clone(),
         part_of: phase.part_of.clone(),
         shares_agent: phase.shares_agent.then_some(true),
+        parallel: phase.parallel.then_some(true),
         designs: phase.designs.then_some(true),
         review: phase.review.then_some(true),
         optional: is_optional(phase).then_some(true),
@@ -276,6 +332,8 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         accept: None,
     });
     ProposalWorkflow {
+        version: kept.and_then(|w| super::workflows::label(&w.snapshot)),
+        stale: None,
         lead_by_hand: view.lead_may_accept.get(id).cloned(),
         checks_together: kept
             .filter(|_| !view.lead_may_accept.contains_key(id))
@@ -291,7 +349,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         // The ID begins with it.
         pack: id.split('/').next().unwrap_or(id).into(),
         phases: phases.collect(),
-        pack_from: pack.map(|pack| pack.from),
+        pack_from: kept.and_then(|one| one.origin).map(show::pack_from),
     }
 }
 
@@ -335,7 +393,7 @@ impl<'a> Names<'a> {
         phase.map_or("A phase", |phase| &phase.name)
     }
 
-    fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
+    fn line(&self, line: &Line, view: &ProposalView) -> ProposalLine {
         let own = On::New(line.key.clone());
         let reached = view.reached.get(&line.key).into_iter().flatten();
         let waits = line.waits.iter().zip(reached).map(|(wait, reached)| {
@@ -374,14 +432,49 @@ impl<'a> Names<'a> {
                 None => line.starts.as_ref().map(|starts| &starts.account),
                 Some(decision) => Some(decision.starts.get(&line.key)?),
             };
+            let snapshot = view
+                .workflows
+                .get(&line.workflow)
+                .and_then(|w| serde_json::from_str::<Snapshot>(&w.snapshot).ok());
+            let suggested_models = if became.is_none() {
+                let mut suggestions = snapshot
+                    .as_ref()
+                    .and_then(|s| models(&s.workflow))
+                    .unwrap_or_default();
+                if let Some(starts) = &line.starts {
+                    for (step, (account, model)) in &starts.agents {
+                        suggestions.retain(|s| &s.step != step);
+                        suggestions.push(SuggestedModel {
+                            step: step.clone(),
+                            account_id: Some(account.clone()),
+                            model: model.clone(),
+                        });
+                    }
+                }
+                (!suggestions.is_empty()).then_some(suggestions)
+            } else {
+                None
+            };
             Some(ProposalStarts {
+                agents: became.and_then(|d| d.agents.get(&line.key)).map(|choices| {
+                    choices
+                        .iter()
+                        .map(|(step, agent)| types::PlannedAgent {
+                            same: None,
+                            phase_id: step.clone(),
+                            account_id: agent.account.clone(),
+                            asks: super::asks::shown(&agent.asks),
+                        })
+                        .collect()
+                }),
+                suggested_models,
                 account_id: account.cloned(),
                 phases,
             })
         });
         let parts = self.workflows.get(&line.workflow);
         let parts = parts.map_or(&[][..], |one| &one.optional);
-        let workflow = workflow(&line.workflow, view, packs);
+        let workflow = workflow(&line.workflow, view);
         ProposalLine {
             waits: waits.collect(),
             key: line.key.clone(),
@@ -541,4 +634,54 @@ pub fn cannot_start(title: &str, why: &Refusal) -> String {
         "“{title}” cannot start by itself. {} Or choose “Ask me first” for it.",
         why.message
     )
+}
+
+pub(super) fn models(workflow: &orchard_packs::Workflow) -> Option<Vec<SuggestedModel>> {
+    let models: Vec<_> = workflow
+        .steps
+        .iter()
+        .filter_map(|s| {
+            Some(SuggestedModel {
+                step: s.name.clone(),
+                model: s.model.clone()?,
+                account_id: None,
+            })
+        })
+        .collect();
+    (!models.is_empty()).then_some(models)
+}
+
+fn keep_exceptions<'a>(
+    agents: &mut BTreeMap<String, (String, String)>,
+    task: &str,
+    workflow: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Reply<()> {
+    for (step, model) in workflow {
+        if agents
+            .get(step)
+            .is_some_and(|(account, name)| account == task && name == model)
+        {
+            agents.remove(step);
+        }
+    }
+    if agents.len() > 12 {
+        return Err(nothing_kept(
+            "At most 12 steps can differ from the workflow. Leave out the other suggestions.",
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn only_choices_different_from_the_workflow_count_toward_the_limit() {
+    let mut agents: BTreeMap<_, _> = (0..13)
+        .map(|id| (id.to_string(), ("one".into(), "model".into())))
+        .collect();
+    for (account, name) in [("two", "model"), ("one", "other")] {
+        let why = keep_exceptions(&mut agents, account, [("0", name)].into_iter()).unwrap_err();
+        assert!(why.message.contains("At most 12 steps"));
+    }
+    keep_exceptions(&mut agents, "one", [("0", "model")].into_iter()).unwrap();
+    assert_eq!(agents.len(), 12);
+    assert!(!agents.contains_key("0"));
 }

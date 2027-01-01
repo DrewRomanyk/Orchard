@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Account, Phase, Task } from "../api/types.ts";
 import * as paths from "../api/paths.ts";
@@ -5,13 +6,15 @@ import { ChevronRight, Talk } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { GROUPS, groupOf, phaseEdge, phaseInk, type State } from "../frame/state.ts";
+import { modelName } from "../talk/models.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
 import { wholeOf, type OneChange } from "../ui/changes.ts";
-import { asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
+import { agentFor, asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
 import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
+import { Paid } from "./Paid.tsx";
 import { PhaseCard, PhaseCards, StepLine } from "./PhaseCards.tsx";
 import { RowLink } from "./RowLink.tsx";
 import { panelOf } from "./Shown.tsx";
@@ -49,6 +52,20 @@ function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
 export function Timeline({ task, phases, accounts, parts }: { task: OneChange; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
   const now = useStanding(task);
+  const agentLine = (step: PhaseStep) => {
+    const phase = step.phase;
+    const approved = task.startsItself;
+    if (!phase || !approved?.agents) return null;
+    const planned = approved.holds && approved.phaseIds.includes(phase.id)
+      ? agentFor(approved, phase.id) : undefined;
+    const choice = planned ?? phase.run;
+    if (!choice) return null;
+    const model = planned ? planned.asks?.model : phase.run?.models?.findLast((one) => one.answered)?.name;
+    const account = accounts?.find((a) => a.id === choice.accountId);
+    return <span className="max-w-3/5 text-right text-muted-foreground">
+      <Inert text={accountName(accounts, choice.accountId)} />{model && <>, <Inert text={modelName(model)} /></>}{planned && account && <Paid account={account} />}
+    </span>;
+  };
   const asks = new Map<string, State>();
   for (const item of now?.about.filter(({ section }) => section === "needs_you") ?? []) {
     const key = asksAt(task, item);
@@ -63,7 +80,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: OneChange; p
         const own = part === "rollout" ? asks.get("rollout") ?? pull : pull;
         const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
-          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)} head={<>
+          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} agent={agentLine(step)} />)} head={<>
             <h2 className="min-w-0 text-base font-semibold">
               <a href={parts[part].to} onClick={(event) => {
                 if (opensElsewhere(event)) return;
@@ -90,10 +107,11 @@ export function Timeline({ task, phases, accounts, parts }: { task: OneChange; p
   );
 }
 
-function Step({ step: { word, says, is: own }, at: { is, state } }: { step: PhaseStep; at: At }) {
+function Step({ agent, step: { word, says, is: own }, at: { is, state } }: { step: PhaseStep; at: At; agent: ReactNode }) {
   const end = is === "needs" ? stateWord[state as keyof typeof stateWord] : is === "left" ? own === "left" && says || "Left out" : says;
   return (
     <StepLine word={word} mark={state && is !== "later" && <Glyph state={state} />} now={is === "now" || is === "needs"} later={is === "later"} end={end} urgent={is === "needs" && phaseInk["Needs you"]}>
+      {agent}
       <span className="sr-only">, {SAYS[is]}</span>
     </StepLine>
   );

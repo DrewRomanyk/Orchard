@@ -39,7 +39,8 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     merges_by_itself(&orchard, &project);
     let path = pull_request(&task);
     let would = orchard.get(&path);
-    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND)});
+    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND),
+        "taskId": task, "decision":"Bells · BEL-1 “Alarms” — Orchard can do “Merge” by itself, even right away."});
     let mut becomes = json!({
         "kindId": KIND, "title": "Pull request", "opens": true, "byItself": [merge],
         "shown": shown(&orchard, KIND),
@@ -649,7 +650,8 @@ fn what_goes_onto_one_that_was_opened_again_opens_nothing() {
     state("open");
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["onto"], 7, "{would}");
-    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND)});
+    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND),
+        "taskId": task, "decision":"Bells · BEL-1 “Alarms” — Orchard can do “Merge” by itself, even right away."});
     let becomes = json!({
         "kindId": KIND, "title": "Pull request", "opens": false, "byItself": [merge],
     });
@@ -1597,4 +1599,94 @@ fn the_kind_signs_in_as_whoever_pushes() {
         (desk.read("login").trim(), &*desk.read("kind-login")),
         (&*folder, &*folder)
     );
+}
+
+#[test]
+fn only_a_receipt_for_this_tasks_own_open_request_keeps_its_rules_after_acceptance() {
+    for found_later in [false, true] {
+        let desk = Desk::new();
+        follows_its_branch(&desk.there, &desk.github);
+        let orchard = Orchard::start(&desk.place);
+        let (project, task, path) = ready(&desk, &orchard);
+        let who = json!({"may":"by_itself","conditions":[{"field":"state","is":"open"}]});
+        let actions = json!({
+            "thanks":{"title":"Say thanks","does":"comment","with":{"text":"Thanks"},"who":who},
+            "run_ci":{"title":"Start checks","does":"comment","with":{"text":"/check"},"later":{"part":"bot/check"},"who":who}
+        });
+        differs(&orchard, actions, json!({}));
+        let would = orchard.get(&path);
+        let preview = would["sends"]["becomes"]["byItself"].as_array().unwrap();
+        assert_eq!(preview.len(), 2, "{would}");
+        for rule in preview {
+            assert!(text(&rule["decision"]).contains("by itself"), "{rule}");
+        }
+        let orchard = if found_later {
+            desk.set("kind-dies", true);
+            orchard.tap(&path, &mine(&would));
+            ended(&orchard, &task, 1);
+            orchard.stop();
+            desk.set("waited", true);
+            let waited = desk.github.join("waited");
+            Orchard::start_as(
+                &desk.place,
+                Some(("ORCHARD_WAITED", waited.to_str().unwrap())),
+            )
+        } else {
+            orchard.tap(&path, &mine(&would));
+            orchard
+        };
+        let sent = desk.is_there_once(&orchard, &task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        let shown = orchard.tap(&format!("{at}/look"), &json!({}));
+        assert_eq!(shown["rules"].as_array().unwrap().len(), 2, "{shown}");
+        for rule in shown["rules"].as_array().unwrap() {
+            let before = preview
+                .iter()
+                .find(|r| r["action"] == rule["action"])
+                .unwrap();
+            if found_later {
+                let ended = if rule["action"] == "thanks" {
+                    "Comment ended"
+                } else {
+                    "Change ended"
+                };
+                assert!(text(&rule["decision"]).contains(ended), "{rule}");
+            } else {
+                assert_eq!(rule["decision"], before["decision"]);
+            }
+        }
+        if !found_later {
+            until("the comment and job reached the pull request", || {
+                desk.comments() == 2
+            });
+            let mut comments: Vec<_> = desk
+                .asked("act")
+                .into_iter()
+                .map(|a| a["input"]["text"].clone())
+                .collect();
+            comments.sort_by_key(Value::to_string);
+            assert_eq!(comments, [json!("/check"), json!("Thanks")]);
+        }
+        let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+        for state in ["closed", "merged"] {
+            all[0]["state"] = "closed".into();
+            if state == "merged" {
+                all[0]["merged_at"] = "2026-01-01T00:00:00Z".into();
+            }
+            fs::write(desk.github.join("all"), all.to_string()).unwrap();
+            orchard.try_get(&path).unwrap();
+            assert_eq!(orchard.task(&task)["pullRequest"]["stands"], state);
+            let stopped = orchard.tap(&format!("{at}/look"), &json!({}));
+            for rule in stopped["rules"].as_array().unwrap() {
+                assert!(!text(&rule["decision"]).contains("by itself"), "{rule}");
+            }
+            assert_eq!(desk.comments(), if found_later { 0 } else { 2 });
+        }
+        let archive = format!("/api/projects/{project}/archive");
+        let card = orchard.get(&archive);
+        orchard.tap(&archive,&json!({"newest":card["newest"],"openTasks":card["openTasks"],"stops":[],"pullRequests":[],"waitedForBy":[]}));
+        assert_eq!(orchard.get(&at)["rules"], json!([]));
+        assert_eq!(desk.comments(), if found_later { 0 } else { 2 });
+        orchard.stop();
+    }
 }

@@ -149,6 +149,7 @@ fn the_page_has_the_types_of_the_host() {
     ]
     .concat();
     all.push(declared::<About>(&cfg));
+    all.push(declared::<EditedStep>(&cfg));
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Again>(&cfg));
@@ -215,7 +216,7 @@ const EXACT: u64 = (1 << 53) - 1;
 /// takes 285 years.
 const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
     files finding generation gone had holdsUp id later leftRuns mark merged message more n newest news now number numbers of onlyHere onto openTasks \
-    others override pace pause plan proposal publication pullRequest questions reading removed revision rule run save setting \
+    others override pace pause plan proposal publication pullRequest questions reading removed revision round rule run save setting \
     stayed steering takenBy tasks tries triesUsed unseen used version withdraw wording wordings working yes";
 
 /// An agent can write any number here, so its contract has the bound.
@@ -228,6 +229,10 @@ const OUTSIDE: &str = "again atLeast atMost is step value was";
 /// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four. A design
 /// with a larger `most` is refused.
 const SMALL: &str = "code even left minutes most percent";
+
+/// The Host counts up to 12 changes with 12 steps each, even if every step reviews
+/// and all three retries run (line::MOST, pack::MOST_STEPS and tries::MOST).
+const APPROVAL: &str = "changes reviewers reviewRuns runs";
 
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";
@@ -272,6 +277,7 @@ fn no_number_loses_digits_in_the_page() {
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
+        .chain(APPROVAL.split_whitespace())
         .chain(SHOWN.split_whitespace())
         .chain(BYTES.split_whitespace())
         .chain([WRITTEN, MOMENT, CLOCK, BEGAN])
