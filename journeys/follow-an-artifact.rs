@@ -2545,7 +2545,14 @@ async fn allowing_files_never_rebinds_an_unseen_override() -> Result<()> {
 async fn adopting_review_keeps_unseen_comments_and_their_delivery() -> Result<()> {
     for sent in [false, true] {
         for account in ["login", "example.org/user-7"] {
-            for window in ["same", "partial", "missing"] {
+            for (window, denied) in [
+                ("same", false),
+                ("partial", false),
+                ("missing", false),
+                ("same", true),
+                ("edited", true),
+                ("missing", true),
+            ] {
                 let desk = Desk::open().await?;
                 let (worker, ids) = desk.working("write").await?;
                 let id = &ids.artifact;
@@ -2570,8 +2577,21 @@ async fn adopting_review_keeps_unseen_comments_and_their_delivery() -> Result<()
                 let queues = desk.queues("write").await?;
                 files.review = true;
                 files.digest = "new files".into();
+                if denied {
+                    let now = MINUTE + 1;
+                    let look = desk.begin_look("home", id, now).await?.unwrap();
+                    desk.keep_look("home", id, look, &files, Seen::Denied("Private", None), now)
+                        .await?;
+                    let hidden = desk.artifact("home", id).await?.unwrap();
+                    assert!(hidden.entries.is_empty() && hidden.news.is_empty());
+                    assert_eq!(desk.queues("write").await?, (0, 0));
+                    assert!(desk.news_for_owner("home").await?.is_empty());
+                    assert!(desk.to_continue("home").await?.is_empty());
+                }
                 note.acts_as = Some(account.into());
-                if window != "same" {
+                if window == "edited" {
+                    note.reading.entries[0].text = "Replaced".into();
+                } else if window != "same" {
                     note.reading.entries.clear();
                     note.signed.clear();
                     note.reading.more = window == "partial";
@@ -2579,6 +2599,13 @@ async fn adopting_review_keeps_unseen_comments_and_their_delivery() -> Result<()
                 for now in [2 * MINUTE, 3 * MINUTE] {
                     outside::see_as(&desk, ("home", id), now, &files, &note).await?;
                     let shown = desk.artifact("home", id).await?.unwrap();
+                    if denied && window != "same" {
+                        assert!(!shown.news.iter().any(|n| n.id == seq));
+                        assert_eq!(desk.queues("write").await?, (0, 0));
+                        assert!(desk.news_for_owner("home").await?.is_empty());
+                        assert!(desk.to_continue("home").await?.is_empty());
+                        continue;
+                    }
                     assert!(shown.news.iter().any(|n| n.id == seq));
                     assert_eq!(shown.artifact.unseen, 1);
                     assert_eq!(desk.queues("write").await?, queues);
