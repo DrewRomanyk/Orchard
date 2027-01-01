@@ -2472,11 +2472,16 @@ pub(crate) async fn spend_seen_off(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE rollouts AS r SET share=0, off_by_owner=0
-        FROM artifacts a LEFT JOIN flag_sources f ON f.space=a.space AND f.artifact=a.id AND f.look=a.kept
-        WHERE r.space=a.space AND r.artifact=a.id AND r.ended IS NULL AND r.is_off AND r.off_by_owner
-        AND (?1 IS NULL OR (r.space=?1 AND r.id=?2))
-        AND NOT a.gone AND a.why IS NULL AND iif(r.seen_look=a.kept,r.seen,f.share)=0"
-    ).bind(only.map(|p|p.0)).bind(only.map(|p|p.1)).execute(tx).await?;
+        FROM artifacts a LEFT JOIN flag_sources f ON f.space=a.space AND f.artifact=a.id
+        WHERE r.space=a.space AND r.artifact=a.id AND r.is_off AND r.off_by_owner
+        AND (r.ended IS NULL OR r.ended='over') AND (?1 IS NULL OR (r.space=?1 AND r.artifact=?2))
+        AND NOT a.gone AND a.why IS NULL AND a.kept>coalesce(f.after_look,0)
+        AND iif(r.seen_look=a.kept,r.seen=0,f.look=a.kept AND f.share=0)",
+    )
+    .bind(only.map(|p| p.0))
+    .bind(only.map(|p| p.1))
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -2492,9 +2497,6 @@ pub(crate) async fn report_flags(
     let Some(of) = row(tx, space, rollout).await? else {
         return Ok(());
     };
-    if of.try_get::<bool, _>("off_by_owner")? && observed(&of)?.0 == Some(0.0) {
-        spend_seen_off(tx, Some((space, rollout))).await?;
-    }
     let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
     let board = Board::read(tx, space).await?;
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
@@ -2636,6 +2638,9 @@ impl Store {
         let Some(there) = there(&mut tx, space, flag, (look, way)).await? else {
             return Ok(false);
         };
+        // A failed attempt supersedes the last reading too. Only a newer
+        // reading can tell us who has it again.
+        let through: i64 = row.try_get("flag_look")?;
         let is_news = row.try_get::<Option<f64>, _>("seen")? != there.share;
         if row.try_get::<Option<&str>, _>("ended")?.is_none() {
             let digest = row.try_get("kind_digest")?;
@@ -2644,10 +2649,13 @@ impl Store {
                 .bind(rollout)
                 .bind(there.share)
                 .bind(there.as_agreed)
-                .bind(look)
+                .bind(through)
                 .bind(way.map(|way|way.expects(digest)))
                 .execute(&mut *tx)
                 .await?;
+            if there.share == Some(0.0) {
+                spend_seen_off(&mut tx, Some((space, flag))).await?;
+            }
             // In the same step, or whoever waits for the flag could still begin.
             report_flags(&mut tx, space, rollout).await?;
             tx.commit().await?;
@@ -2673,9 +2681,12 @@ impl Store {
         .bind(there.share)
         .bind(now)
         .bind(read_to)
-        .bind(look)
+        .bind(through)
         .execute(&mut *tx)
         .await?;
+        if saw.rows_affected() > 0 && there.share == Some(0.0) {
+            spend_seen_off(&mut tx, Some((space, flag))).await?;
+        }
         let is_told = saw.rows_affected() > 0 && (is_news || is_first);
         if is_told {
             // An open page asks what changed, and the look itself can be the same as the one before.
@@ -2939,7 +2950,7 @@ impl Store {
         .bind(there.share)
         .bind(there.as_agreed)
         .bind(waits)
-        .bind(looked.flag)
+        .bind(row.try_get::<i64, _>("flag_look")?)
         .bind(looked.way.map(|way| way.expects(digest)))
         .bind(json(&clocks))
         .bind(off_by_owner && at.turning_off())
@@ -3185,6 +3196,19 @@ impl Store {
                 }
                 paused = None;
             }
+        }
+        if by_owner && at.turning_off() && matches!(wants, RolloutTap::Off | RolloutTap::Yes { .. })
+        {
+            // A zero already read or on its way cannot settle a new Off.
+            sqlx::query(
+                "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+                SELECT space,id,1,looks FROM artifacts WHERE space=? AND id=?
+                ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look",
+            )
+            .bind(space)
+            .bind(row.try_get::<&str, _>("artifact")?)
+            .execute(&mut *tx)
+            .await?;
         }
         let yes = match (at.next, wants) {
             (true, RolloutTap::Yes { .. }) => Some(tick(&mut tx).await?),

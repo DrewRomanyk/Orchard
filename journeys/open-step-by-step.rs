@@ -3852,6 +3852,17 @@ async fn in_an_archived_project_no_flag_goes_up() -> Result<()> {
         pull_requests: &requests,
         waited_for_by: &[],
     };
+    assert_eq!(shown.flags.len(), 1);
+    assert_eq!(shown.flags[0].share, None);
+    assert_eq!(
+        store.archive_project(tap(), project, seen).await?,
+        Tapped::Refused(Refusal::ArchiveBlocked {
+            half_sent: vec![],
+            flags: shown.flags
+        })
+    );
+    menu.look_at_flag().await?;
+    assert_eq!(menu.view().await?.seen, Some(0.0));
     done(store.archive_project(tap(), project, seen).await?);
 
     done(menu.taps(RolloutTap::Pause).await?);
@@ -5516,6 +5527,91 @@ async fn archive_and_takeover_use_the_current_share_and_place() -> Result<()> {
             ));
             done(menu.taps(RolloutTap::Leave(&flag.shown)).await?);
             assert!(menu.view().await?.ended.is_some());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_reading_after_off_can_spend_it() -> Result<()> {
+    for how in ["control", "restart", "report", "new zero"] {
+        let mut menu = Menu::open().await?;
+        menu.outside.place = Some("A".into());
+        let opened = menu.begins().await?;
+        menu.write(&opened);
+        menu.ends(&opened, ActionState::Did).await?;
+        let last = menu.view().await?;
+        assert_eq!(last.seen, Some(0.0));
+        done(menu.taps(RolloutTap::Off).await?);
+        match how {
+            "restart" => menu.desk.restart().await?,
+            "report" => menu.desk.store.report_flags("home", &last.id).await?,
+            "new zero" => {
+                // Same fields and version as before the tap, but a new look.
+                menu.outside.share = Some(0.0);
+                menu.outside.version -= 1;
+                menu.outside.variant = "old";
+                menu.look_at_flag().await?;
+                menu.desk.restart().await?;
+                menu.by_hand(10.0);
+                menu.outside.place = Some("B".into());
+                assert_eq!(
+                    menu.decide(menu.view().await?.turn, AtPlace::NotYet)
+                        .await?,
+                    FlagMove::Stands
+                );
+                assert_eq!(menu.wrote, [10.0]);
+                continue;
+            }
+            _ => {}
+        }
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 0.0], "{how}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_zero_seen_while_left_behind_also_spends_off() -> Result<()> {
+    for legacy in [false, true] {
+        for when in ["before", "reserved"] {
+            let mut menu = off_before_the_next_turn().await?;
+            menu.went_back().await?;
+            menu.now += HOUR;
+            menu.sees_who_has().await?;
+            if legacy {
+                sqlx::query("UPDATE rollouts SET share=10,off_by_owner=1")
+                    .execute(&menu.desk.raw)
+                    .await?;
+            }
+            menu.desk.restart().await?;
+            menu.look_at_flag().await?;
+            menu.approves_other_steps().await?;
+            menu.by_hand(20.0);
+            menu.now += DAY;
+            if when == "before" {
+                menu.outside.place = Some("B".into());
+                assert_eq!(
+                    menu.decide(menu.view().await?.turn, AtPlace::NotYet)
+                        .await?,
+                    FlagMove::Stands
+                );
+            } else {
+                menu.worst = 0.5;
+                let FlagMove::Now { id, .. } = menu.begins().await? else {
+                    unreachable!()
+                };
+                menu.outside.place = Some("B".into());
+                menu.look_at_flag().await?;
+                assert!(
+                    !menu
+                        .desk
+                        .store
+                        .may_still_move("home", &id, menu.now)
+                        .await?
+                );
+            }
+            assert_eq!(menu.wrote, [10.0, 0.0]);
         }
     }
     Ok(())

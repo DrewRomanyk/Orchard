@@ -585,6 +585,9 @@ impl Store {
             .bind(percent)
             .execute(&mut *tx)
             .await?;
+            if percent == Some(0.0) {
+                crate::rollouts::spend_seen_off(&mut tx, Some((space, id))).await?;
+            }
         }
         // Even an identical answer can be the first usable one after a restart.
         let watching: Vec<String> = sqlx::query_scalar(
