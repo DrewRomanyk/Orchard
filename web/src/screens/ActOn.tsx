@@ -86,11 +86,21 @@ function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: I
 const outcomeText = (action: KindAction) => ({ state, says = "" }: ArtifactAction) =>
   (state === "did" ? says || `Done: ${action.title}` : state === "asked" ? `Requested: ${action.title}.` : state === "refused" ? `Refused: ${says}` : "Result unknown.");
 
+function ForTask({ artifact, draft }: { artifact: Artifact; draft: ArtifactAction }) {
+  const link = artifact.links.find((one) => one.taskId === draft.taskId && one.confirmed);
+  const missing = artifact.rules.find((one) => one.taskId === draft.taskId && one.action === draft.action && !one.kept)?.missing;
+  if (!link || (missing !== "comment" && missing !== "change") || link.access?.[missing] !== false) return null;
+  return (
+    <fieldset className="flex flex-wrap gap-x-3">
+      <legend className="font-semibold">For this task</legend>
+      <Permission artifact={artifact} link={link} action={missing} />
+    </fieldset>
+  );
+}
+
 function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question; close: () => void; tell: (came: string) => void }) {
   const { action, from, againOf, answered } = question;
   const draft = typeof from === "string" ? undefined : from;
-  const link = draft && artifact.links.find((one) => one.taskId === draft.taskId && one.confirmed);
-  const missing = link && artifact.rules.find((one) => one.taskId === link.taskId && one.action === action.name && !one.kept)?.missing;
   const key = keyOf(artifact, question);
   const [kept, keep] = useDraft<InputValue[]>(key);
   // What a panel suggests now is what stands here, whatever was written for an earlier one.
@@ -140,12 +150,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           <li><Inert text={action.protects} /></li>
         </ul>
       )}</More>
-      {link && (missing === "comment" || missing === "change") && link.access?.[missing] === false && (
-        <fieldset className="flex flex-wrap gap-x-3">
-          <legend className="font-semibold">For this task</legend>
-          <Permission artifact={artifact} link={link} action={missing} />
-        </fieldset>
-      )}
+      {draft && <ForTask artifact={artifact} draft={draft} />}
       <DialogFooter>
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
@@ -308,12 +313,13 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
       <Field label={isReply ? "Reply" : textField.title}>
         {(ids) => <Textarea {...ids} rows={3} value={textValue} readOnly={change.busy} onChange={(e) => setText(e.target.value)} />}
       </Field>
+      <ForTask artifact={artifact} draft={draft} />
       <div className="flex flex-wrap items-start justify-end gap-2">
         <span>Once</span>
         <Dismiss draft={draft} />
         <Act change={change} shown={shown} off={off} look={primary ? "go" : "plain"} sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, reading, shown: was.files, proposal: draft.id,
+            action: action.name, input: was.sent, version: was.version, reading, shown: was.files, proposal: draft.id,
           }, {
             say: became, sent: key, focus: "artifact",
             done: (ended) => { tell(became(ended)); },
