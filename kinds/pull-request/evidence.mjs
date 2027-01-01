@@ -38,7 +38,9 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
     if (!["APPROVED", "CHANGES_REQUESTED"].includes(review.state)) return "no";
     if (hidden.has("opinions") || !review.fullDatabaseId || !review.author?.databaseId) return "unknown";
     if (!current.has(review.fullDatabaseId)) return "no";
-    if (!review.commit?.oid || typeof review.authorCanPushToRepository !== "boolean") return "unknown";
+    if (typeof review.authorCanPushToRepository !== "boolean") return "unknown";
+    if (review.state === "CHANGES_REQUESTED") return answer(review.authorCanPushToRepository);
+    if (!review.commit?.oid) return "unknown";
     return answer(mayApprove(review) && review.commit.oid === pr.headRefOid);
   }
   const votes = [...reviews.values()].map((review) => ({

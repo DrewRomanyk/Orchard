@@ -166,6 +166,8 @@ before(async () => {
 });
 after(() => vite.close());
 
+const textOf = (html: string) => html.replace(/<[^>]+>/g, "");
+
 async function renderScreen(file: string, name: string, props: object, watched: string[], answers: Record<string, unknown>): Promise<string> {
   const screen = (await vite.ssrLoadModule(`/src/screens/${file}.tsx`))[name] as (props: object) => null;
   const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
@@ -200,8 +202,6 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     [paths.read.artifacts]: mock.artifacts.list(),
     [paths.read.kinds]: mock.artifacts.allKinds(),
   };
-
-  const textOf = (html: string) => html.replace(/<[^>]+>/g, "");
 
   // Screen 13: ReviewPage
   const reviewHtml = await renderScreen("Review", "ReviewPage", { projectId: "prj-orchard", link },
@@ -489,4 +489,62 @@ test("review evidence stays visible without inventing a revision or hiding the d
   const partial = await draw();
   assert.match(partial, /Only some checks are shown.*Build.*failed/s);
   assert.doesNotMatch(partial, /1 passed|1 failed|test merge/);
+});
+
+test("a standing request for changes stays red after a push with its own revision", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  artifact.version = "new";
+  artifact.reviewCounts = { opposed: 1 };
+  artifact.details = JSON.stringify({ parts: { votes: { status: "complete", items: [
+    { voter: "one", vote: "approved", version: "old", counts: "no" },
+    { voter: "two", vote: "opposed", version: "old", counts: "yes" },
+  ] } } });
+  const html = await renderScreen("ArtifactReview", "ArtifactReview", {
+    artifact, support: { family: "change_request", parts: ["votes"], terminal: [] },
+    retry: () => {}, stateShown: false,
+  }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  assert.match(html, /font-semibold text-destructive"><span class="inert"[^>]*>asks for changes<\/span>/);
+  assert.ok(html.indexOf(">two<") < html.indexOf(">one<"));
+  assert.match(textOf(html), /asks for changes.*old/);
+});
+
+test("the checks step distinguishes skipped, absent and unread results", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const of = mock.artifacts.shown("art-pull");
+  of.reviewFiles = "allowed";
+  const draw = async (value?: string, valueTitle?: string) => {
+    of.steps = [{ title: "Checks", shows: "checks", reached: value !== undefined }, { title: "Merged", reached: false }];
+    of.fields = value ? [{ name: "checks", title: "Checks", type: "choice", value, ...(valueTitle && { valueTitle }) }] : [];
+    return renderScreen("StepBar", "StepBar", { of }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  };
+  const skipped = await draw("passed_some_skipped", "passed, some skipped");
+  assert.match(skipped, /Passed, some skipped/);
+  assert.match(skipped, /<svg/);
+  const none = await draw("none", "none");
+  assert.match(none, /No checks/);
+  assert.doesNotMatch(none, /<svg|bg-done|Unknown/);
+  assert.match(none, /aria-current="step"[^>]*>.*Merged/);
+  assert.match(await draw(), /Unknown/);
+});
+
+test("a draft shows the GitHub login and falls back to the exact account ID", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  const id = "example.org/account-7";
+  artifact.actsAs = id;
+  const draw = async (data: object) => {
+    artifact.data = JSON.stringify(data);
+    return textOf(await renderScreen("Artifact", "ArtifactView", { id: artifact.id, task: mock.task("t-pays") },
+      [paths.read.artifact(artifact.id), paths.read.kinds],
+      { "/api/session": { signedIn: true, owner: "owner" }, [paths.read.kinds]: mock.artifacts.allKinds(), [paths.read.artifact(artifact.id)]: artifact }));
+  };
+  assert.match(await draw({ postingName: "writer", account: "account-7" }), /goes out as writer/);
+  for (const postingName of [undefined, "", "  ", 7]) {
+    assert.ok((await draw({ postingName })).includes("goes out as " + id));
+  }
+  assert.equal(artifact.actsAs, id);
 });

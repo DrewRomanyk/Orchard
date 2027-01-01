@@ -36,7 +36,7 @@ import { OnHold } from "./OnHold.tsx";
 import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
-import { decoded, type Part as ReviewPart } from "../ui/review.ts";
+import { decoded, postingAs, type Part as ReviewPart } from "../ui/review.ts";
 import { ArtifactReview, Revision } from "./ArtifactReview.tsx";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { reopenPanel } from "./OnTask.tsx";
@@ -173,6 +173,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   useLayoutEffect(() => {
     if (denied) host.withholdReview(artifact);
   }, [denied, host, artifact]);
+  const account = postingAs(artifact);
   const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
   const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
@@ -411,7 +412,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
                 ["Type", kind ? <a key="k" className="text-primary" href={href(["kinds", kind.id])}><Inert text={artifact.kind} /></a> : <Inert key="k" text={artifact.kind} />],
                 ...(artifact.version ? [["Version", support ? <Revision key="v" value={artifact.version} /> : <code key="v">{versionSaid(artifact.version)}</code>] as [string, ReactNode]] : []),
                 ...(artifact.place ? [["Where", <span key="p" className="wrap-anywhere"><Inert text={artifact.place} /></span>] as [string, ReactNode]] : []),
-                ...(artifact.actsAs ? [["Acts as", <Inert key="a" text={artifact.actsAs} />] as [string, ReactNode]] : []),
+                ...(account ? [["Acts as", <Inert key="a" text={account} />] as [string, ReactNode]] : []),
                 ...(artifact.readAt ? [["Last read", <When key="r" at={artifact.readAt} />] as [string, ReactNode]] : []),
               ]} />
               {state && <Fields of={fields} basis={support?.basis} />}

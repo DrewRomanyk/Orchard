@@ -1354,7 +1354,13 @@ fn fits_role(role: &str) -> Reply<()> {
     fits("What it is for the task", role, LONGEST_ROLE)
 }
 
-fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
+#[derive(Default)]
+struct ReviewEvidence {
+    counts: Option<ReviewCounts>,
+    skipped: bool,
+}
+
+fn review_evidence(details: &str, version: &str, github: bool) -> Option<ReviewEvidence> {
     use serde_json::Value as Json;
     let details = serde_json::from_str::<Json>(details).ok()?;
     let complete = |name: &str| {
@@ -1364,6 +1370,7 @@ fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
             .flatten()
     };
     let mut counts = ReviewCounts::default();
+    let mut skipped = false;
     if let Some(checks) = complete("checks")
         && checks
             .iter()
@@ -1377,6 +1384,10 @@ fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
                 Some("failed") => &mut counts.failed,
                 Some("running") => &mut counts.running,
                 Some("passed") => &mut counts.passed,
+                Some("skipped") => {
+                    skipped = true;
+                    continue;
+                }
                 _ => continue,
             };
             *count.get_or_insert(0) += 1;
@@ -1389,7 +1400,9 @@ fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
             if vote["counts"] == "no" || vote["vote"] == "commented" {
                 continue;
             }
-            if vote["version"].as_str()? != version {
+            // GitHub keeps the current objection in force across pushes.
+            let standing = github && vote["vote"] == "opposed" && vote["counts"] == "yes";
+            if !standing && vote["version"].as_str()? != version {
                 continue;
             }
             let word = vote["vote"].as_str()?;
@@ -1415,13 +1428,28 @@ fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
             *count.get_or_insert(0) += 1;
         }
     }
-    (counts != ReviewCounts::default()).then_some(counts)
+    Some(ReviewEvidence {
+        counts: (counts != ReviewCounts::default()).then_some(counts),
+        skipped,
+    })
 }
 
-fn checks_passed(counts: Option<&ReviewCounts>, overall: Option<&Value>) -> bool {
-    counts.is_some_and(|counts| {
-        counts.passed.is_some() && counts.failed.is_none() && counts.running.is_none()
-    }) && matches!(overall, Some(Value::Text(value)) if matches!(value.as_str(), "passed" | "passed_some_skipped"))
+impl ReviewEvidence {
+    fn checks_passed(&self, overall: Option<&Value>) -> bool {
+        let Some(Value::Text(value)) = overall else {
+            return false;
+        };
+        let counts = self.counts.as_ref();
+        if counts.is_some_and(|c| c.failed.is_some() || c.running.is_some()) {
+            return false;
+        }
+        let passed = counts.is_some_and(|c| c.passed.is_some());
+        match value.as_str() {
+            "passed" => passed,
+            "passed_some_skipped" => passed || self.skipped,
+            _ => false,
+        }
+    }
 }
 
 pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
@@ -1443,24 +1471,28 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
             && k.digest == view.digest
             && !view.gone
     });
-    let review_counts = review
+    let github = view.kind == "orchard/pull-request";
+    let evidence = review
         .filter(|_| view.why.is_none() && view.reading > 0)
         .and(view.details.as_deref())
-        .and_then(|details| review_counts(details, &view.version));
+        .and_then(|details| review_evidence(details, &view.version, github))
+        .unwrap_or_default();
     let mut progress = known
         .filter(|_| !view.access_denied)
         .map_or_else(Vec::new, |known| steps(&known.kind, view));
-    if review.is_some() && view.kind == "orchard/pull-request" {
+    if review.is_some() && github {
+        let checks = view.fields.get("checks");
+        let none = matches!(checks, Some(Value::Text(value)) if value == "none");
         for step in &mut progress {
             if step.shows.as_deref() == Some("checks") {
-                step.reached &= checks_passed(review_counts.as_ref(), view.fields.get("checks"));
+                step.reached &= none || evidence.checks_passed(checks);
             }
         }
     }
     ArtifactSummary {
         access_denied: view.access_denied.then_some(true),
         review_files: review.map(|k| k.digest.clone()),
-        review_counts,
+        review_counts: evidence.counts,
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),
@@ -1736,16 +1768,18 @@ mod tests {
         .enumerate()
         {
             let read = &case["steps"][i]["answers"][0]["reading"];
-            let counts = review_counts(
+            let evidence = review_evidence(
                 &read["details"].to_string(),
                 read["version"].as_str().unwrap(),
-            );
-            assert_eq!(json!(counts), expected);
+                true,
+            )
+            .unwrap();
+            assert_eq!(json!(evidence.counts), expected);
             let overall = read["fields"]["checks"]
                 .as_str()
                 .map(|s| Value::Text(s.into()));
-            assert_eq!(checks_passed(counts.as_ref(), overall.as_ref()), i == 1);
-            assert!(!checks_passed(counts.as_ref(), None));
+            assert_eq!(evidence.checks_passed(overall.as_ref()), i == 1);
+            assert!(!evidence.checks_passed(None));
         }
         let read = &case["steps"][0]["answers"][0]["reading"];
         let mut details = read["details"].clone();
@@ -1755,13 +1789,16 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("testMerge");
-        let counts = review_counts(&details.to_string(), read["version"].as_str().unwrap());
-        assert!(counts.is_none());
-        assert!(!checks_passed(
-            counts.as_ref(),
-            Some(&Value::Text("passed".into()))
-        ));
-        assert!(!checks_passed(None, Some(&Value::Text("none".into()))));
+        let evidence = review_evidence(
+            &details.to_string(),
+            read["version"].as_str().unwrap(),
+            true,
+        )
+        .unwrap();
+        assert!(evidence.counts.is_none());
+        for state in ["passed", "passed_some_skipped", "none"] {
+            assert!(!evidence.checks_passed(Some(&Value::Text(state.into()))));
+        }
     }
 
     #[test]
@@ -1779,8 +1816,11 @@ mod tests {
                 {"voter":"four","vote":"approved","counts":"no"}, {"vote":"opposed","version":"old"}
             ]}
         });
-        let totals =
-            |parts: serde_json::Value| review_counts(&json!({"parts":parts}).to_string(), "now");
+        let totals = |parts: serde_json::Value| {
+            review_evidence(&json!({"parts":parts}).to_string(), "now", false)
+                .unwrap()
+                .counts
+        };
         assert_eq!(totals(parts), None);
         assert_eq!(
             json!(totals(json!({"votes":{"status":"complete","items":[
@@ -1836,7 +1876,13 @@ mod tests {
             totals(json!({"checks":{"status":"complete","items":[]}})),
             None
         );
-        assert_eq!(review_counts("{}", "now"), None);
+        assert_eq!(review_evidence("{}", "now", false).unwrap().counts, None);
+        assert_eq!(
+            totals(json!({"votes":{"status":"complete","items":[
+                {"voter":"one","vote":"opposed","version":"old","counts":"yes"}
+            ]}})),
+            None
+        );
     }
 
     fn look(version: &str, at: i64) -> Seen {

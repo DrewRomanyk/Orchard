@@ -457,3 +457,102 @@ fn one_file_is_an_exception_from_what_happens_everywhere() {
     assert_eq!((percent(&shop), percent(&bank)), (json!(25), json!(15)));
     host.stop();
 }
+
+fn saved_review() -> (Place, Orchard) {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    agree(&host, "orchard/pull-request");
+    place.sql("INSERT INTO artifacts(space,id,kind,theirs,title,reading,version,digest,changed_at,details)
+        SELECT space,'change',kind,'17','Menu',1,'now',digest,1,
+        '{\"parts\":{\"checks\":{\"status\":\"complete\",\"items\":[{\"version\":\"now\",\"result\":\"passed\"}]}}}'
+        FROM kind_yes WHERE kind='orchard/pull-request' AND ended_at IS NULL");
+    (place, host)
+}
+
+fn review_visible(host: &Orchard, visible: bool) {
+    let card = &host.get("/api/artifacts")[0];
+    let open = host.get("/api/artifacts/change");
+    for one in [card, &open] {
+        assert_eq!(one["reviewFiles"].is_string(), visible);
+        assert_eq!(one["reviewCounts"]["passed"] == 1, visible);
+    }
+    assert_eq!(open["details"].is_string(), visible);
+}
+
+#[test]
+fn review_cards_require_the_files_that_read_the_change() {
+    let (place, host) = saved_review();
+    review_visible(&host, true);
+    place.sql("UPDATE artifacts SET digest='earlier files'");
+    review_visible(&host, false);
+    host.stop();
+}
+
+#[test]
+fn review_cards_require_permission() {
+    let (_place, host) = saved_review();
+    review_visible(&host, true);
+    let types = host.get("/api/kinds");
+    let yes = types["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["id"] == "orchard/pull-request")
+        .unwrap();
+    host.tap(
+        "/api/kinds/orchard%2Fpull-request/take-back",
+        &json!({"at": yes["yesAt"]}),
+    );
+    review_visible(&host, false);
+    host.stop();
+}
+
+#[test]
+fn review_checks_distinguish_skipped_absent_failed_and_unread_after_merge() {
+    let (place, host) = saved_review();
+    for (result, overall, reached) in [
+        ("failed", "failed", false),
+        ("unknown", "passed", false),
+        ("skipped", "passed_some_skipped", true),
+        ("passed", "passed", true),
+        ("none", "none", true),
+    ] {
+        let checks = if result == "none" {
+            json!([])
+        } else {
+            json!([{"title":"Build","version":"now","result":result}])
+        };
+        let fields =
+            json!({"state":"merged","checks":overall,"checks_ended_well": result != "none"});
+        let details = json!({"parts":{"checks":{"status":"complete","items":checks}}});
+        place.sql(&format!(
+            "UPDATE artifacts SET fields='{fields}', details='{details}'"
+        ));
+        let card = &host.get("/api/artifacts")[0];
+        let checks = card["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["shows"] == "checks")
+            .unwrap();
+        assert_eq!(checks["reached"], reached, "{result}");
+    }
+    host.stop();
+}
+
+#[test]
+fn review_cards_count_a_standing_objection_after_a_push_but_not_an_old_approval() {
+    let (place, host) = saved_review();
+    let votes = json!([
+        {"version":"before","vote":"opposed","voter":"first","counts":"yes"},
+        {"version":"before","vote":"approved","voter":"second","counts":"yes"},
+        {"version":"before","vote":"opposed","voter":"third","counts":"no"}
+    ]);
+    let details = json!({"parts":{"votes":{"status":"complete","items":votes}}});
+    place.sql(&format!("UPDATE artifacts SET details='{details}'"));
+    assert_eq!(
+        host.get("/api/artifacts")[0]["reviewCounts"],
+        json!({"opposed":1})
+    );
+    host.stop();
+}

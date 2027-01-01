@@ -1,7 +1,7 @@
 // Guards data: partial readings never mean no evidence, and display names cannot join accounts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, outcomes, partNotice, reviewGroups, reviewsOf, waiting } from "../../src/ui/review.ts";
+import { checksOf, currentVote, outcomes, partNotice, postingAs, reviewGroups, reviewsOf, waiting } from "../../src/ui/review.ts";
 
 test("the review view distinguishes missing, denied, partial and complete checks", () => {
   assert.equal(partNotice("checks", undefined), "Couldn’t read checks.");
@@ -90,4 +90,19 @@ test("a voter needs a verified actor type to share a name or request", () => {
   const items = [{ voter: "7" }, ...(["person", "app", "team"] as const).map((voterType) => ({ voter: "7", voterType }))];
   const rows = reviewsOf({ votes: { status: "complete", items } }, [], new Map([["app/7", "helper"], ["person/7", "reader"]]));
   assert.deepEqual(rows.map(({ type, name }) => [type, name]), [[undefined, "7"], ["person", "reader"], ["app", "helper"], ["team", "7"]]);
+});
+
+test("only GitHub carries a current objection across revisions", () => {
+  const earlier = { vote: "opposed", version: "before", counts: "yes" } as const;
+  assert.equal(currentVote(earlier, "now", false), false);
+  assert.equal(currentVote(earlier, "now", true), true);
+  assert.equal(currentVote({ ...earlier, counts: "no" }, "now", true), false);
+  assert.equal(currentVote({ ...earlier, vote: "approved" }, "now", true), false);
+});
+
+test("only GitHub supplies a posting login for its own account", () => {
+  const data = JSON.stringify({ postingName: "writer" });
+  assert.equal(postingAs({ kindId: "example/proposal", actsAs: "id", data }), "id");
+  assert.equal(postingAs({ kindId: "orchard/pull-request", data }), undefined);
+  assert.equal(postingAs({ kindId: "orchard/pull-request", data: "null", actsAs: "id" }), "id");
 });

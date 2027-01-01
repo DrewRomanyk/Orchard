@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { ChangedLine, Inert } from "../text/Text.tsx";
 import { More, When } from "../ui/parts.tsx";
 import { useHost, useRead, useSay } from "../ui/use.ts";
-import { checksOf, decoded, outcomes, partNotice, reviewGroups, reviewsOf, waiting, type Review, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
+import { checksOf, currentVote, decoded, outcomes, partNotice, reviewGroups, reviewsOf, waiting, type Review, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
 import { ReviewCounts } from "../ui/ReviewCounts.tsx";
 import { Address, LinkOutside } from "./OpenLink.tsx";
 
@@ -83,7 +83,8 @@ function voteText(item: Item) {
 function Reviews({ artifact, parts, supported, entries }: { artifact: Artifact; parts: Parts; supported: string[]; entries: ArtifactEntry[] }) {
   const names = new Map<string, string>();
   const approval = new Map<string, boolean>();
-  if (artifact.kindId === "orchard/pull-request") {
+  const github = artifact.kindId === "orchard/pull-request";
+  if (github) {
     const data = decoded<{ accounts?: unknown }>(artifact.data);
     if (Array.isArray(data?.accounts)) {
       for (const one of data.accounts) {
@@ -97,14 +98,14 @@ function Reviews({ artifact, parts, supported, entries }: { artifact: Artifact; 
   const notices = (["reviewers", "votes"] as const).filter((name) => supported.includes(name) && partNotice(name, parts[name]));
   if (!rows.length && !notices.length) return null;
   const counts = outcomes(artifact, "review");
-  const { visible, folded } = counts.length ? reviewGroups(rows, artifact.version) : { visible: rows, folded: [] };
+  const { visible, folded } = counts.length ? reviewGroups(rows, artifact.version, github) : { visible: rows, folded: [] };
   const list = (group: Review[]) => <ul className="grid w-full list-none divide-y divide-border/60">{group.map(({ name, type, pending, votes, requests, waiting: owed }, index) => (
       <li key={index} className="grid gap-1 py-1.5">
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium">{type && <span className="text-xs font-normal text-muted-foreground">{type === "team" ? "Team" : type === "app" ? "App" : "Person"} </span>}<Inert text={name} /></span>
           <div className="grid gap-1 text-right">
             {waiting(pending, owed) && <span>{waiting(pending, owed)}</span>}
-            {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" && vote.counts === "yes" && vote.version === artifact.version ? "font-semibold text-destructive" : undefined}>
+            {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" && currentVote(vote, artifact.version, github) ? "font-semibold text-destructive" : undefined}>
               <Inert text={voteText(vote)} />{vote.counts === "no" && " · doesn’t count"}{vote.counts === "unknown" && " · eligibility unknown"}
               <RevisionOf version={vote.version} artifact={artifact} />
             </span>)}

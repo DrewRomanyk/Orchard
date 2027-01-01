@@ -1,4 +1,4 @@
-import type { ArtifactEntry, ArtifactSummary } from "../api/types.ts";
+import type { Artifact, ArtifactEntry, ArtifactSummary } from "../api/types.ts";
 
 export type Section = "diff" | "checks" | "reviewers" | "votes" | "discussion" | "targets";
 export type Subject = { type: "team" | "person"; id: string };
@@ -13,6 +13,12 @@ export type Parts = Partial<Record<Section, Part>>;
 export function decoded<T>(text: string | undefined): T | undefined {
   if (!text) return undefined;
   try { return JSON.parse(text) as T; } catch { return undefined; }
+}
+
+export function postingAs({ kindId, actsAs, data }: Pick<Artifact, "kindId" | "actsAs" | "data">) {
+  if (kindId !== "orchard/pull-request" || !actsAs) return actsAs;
+  const name = decoded<{ postingName?: unknown }>(data)?.postingName;
+  return typeof name === "string" && name.trim() ? name : actsAs;
 }
 
 export function partNotice(name: Section, part: Part | undefined) {
@@ -81,11 +87,15 @@ export function waiting(item: Item | undefined, approval?: boolean) {
   return facts.join(" · ") || undefined;
 }
 
+export function currentVote(item: Item, version: string | undefined, github: boolean) {
+  return item.counts === "yes" && ((github && item.vote === "opposed") || (item.version !== undefined && item.version === version));
+}
+
 /** Keep requests and disputed votes visible when folding approvals. */
-export function reviewGroups(rows: Review[], version: string | undefined) {
+export function reviewGroups(rows: Review[], version: string | undefined, github = false) {
   const opposed: Review[] = [], other: Review[] = [], approved: Review[] = [];
   for (const row of rows) {
-    const current = row.votes.filter((item) => item.version && item.version === version && item.counts === "yes");
+    const current = row.votes.filter((item) => currentVote(item, version, github));
     if (current.some((item) => item.vote === "opposed")) opposed.push(row);
     else if (current.length && current.every((item) => item.vote === "approved") && !row.requests.length && !waiting(row.pending, row.waiting)) approved.push(row);
     else other.push(row);

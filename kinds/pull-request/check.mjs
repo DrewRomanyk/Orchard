@@ -422,6 +422,12 @@ function reviewProof() {
   const pr = { headRefOid: "now", reviews: { pageInfo: {}, nodes: [before, after] } };
   const parts = () => evidence("example.org", pr, new Set(), { entries: [] }, [], true, [after]);
   assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "yes"]);
+  pr.headRefOid = "after a push";
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "yes"]);
+  assert.equal(parts().votes.items[1].version, "now");
+  const earlier = evidence("example.org", pr, new Set(), { entries: [] }, [], true, [before]);
+  assert.deepEqual(earlier.votes.items.map((item) => item.counts), ["no", "no"]);
+  pr.headRefOid = "now";
   pr.reviews.nodes.reverse();
   assert.deepEqual(parts().votes.items.map((item) => item.counts), ["yes", "no"]);
   after.state = "DISMISSED";

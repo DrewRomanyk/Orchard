@@ -891,7 +891,9 @@ optional question and answers in one object.
   type and ID can join a vote to a request or a display name.
 * Mark a vote `counts: "yes"` only when the source identifies it as this
   person’s eligible current position for the given version. Mark history and
-  ineligible votes `"no"`. Order proves nothing. A check on a test merge of the
+  ineligible votes `"no"`. Order proves nothing. On GitHub a current request
+  for changes still counts after a push and keeps its original revision.
+  An approval must be for the current head. A check on a test merge of the
   reading’s current head and declared basis may give `testMerge: true` with
   the actual test commit as its version.
 * If access to the whole source is refused, answer `unknown` with `denied: true`.

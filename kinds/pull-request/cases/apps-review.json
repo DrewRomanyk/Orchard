@@ -379,7 +379,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"partial","items":[{"voter":"github.com/703","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"app"},{"voter":"github.com/704","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"person"},{"voter":"github.com/702","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes","voterType":"person"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"partial","items":[{"entry":"review-603"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"partial","items":[{"voter":"github.com/703","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes","voterType":"app"},{"voter":"github.com/704","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"person"},{"voter":"github.com/702","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes","voterType":"person"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"partial","items":[{"entry":"review-603"}]}} },
             "entries": [
               {
                 "id": "review-603",
