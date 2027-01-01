@@ -227,6 +227,8 @@ pub struct Follow {
 /// One artifact of a look.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToLook {
+    /// Keep the source account exact even if the artifact type no longer advertises reviews.
+    pub exact_account: bool,
     pub diff: Option<String>,
     pub id: String,
     /// Only for a kind with settings, and then all of them.
@@ -1561,7 +1563,7 @@ impl Kind {
         let acts_as = body
             .get("actsAs")
             .map(|name| {
-                if self.supports_part("diff") {
+                if self.supports.is_some() || asked.exact_account {
                     line_of(Some(name), "actsAs", NAME)
                 } else {
                     prose(name, "actsAs", NAME).map(|text| one_line(&text))

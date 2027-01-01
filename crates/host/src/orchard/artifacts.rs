@@ -110,6 +110,7 @@ pub(super) struct Then {
 
 /// One artifact of a look, with the parts that somebody wants to know about.
 struct Parts {
+    exact_account: bool,
     id: String,
     /// What its program is told where it is.
     settings: Values,
@@ -146,6 +147,7 @@ impl Parts {
         // Nobody knows the others then, so nothing rests on them.
         follow.truncate(MOST_FOLLOWED);
         packs::ToLook {
+            exact_account: self.exact_account,
             id: self.id.clone(),
             settings: self.settings.clone(),
             follow,
@@ -400,8 +402,10 @@ impl Orchard {
         let (mut views, mut parts) = (Vec::new(), Vec::new());
         for (one, _) in &begun {
             let there = self.store.artifact(SPACE, &one.id).await?;
-            let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            let mut of = self.parts_of(known, &there, flag).await?;
+            let whole = there.ok_or_else(|| nothing_here("artifact"))?;
+            let there = whole.artifact;
+            let exact_account = whole.review_entries.is_some() || there.access_denied;
+            let mut of = self.parts_of(known, &there, flag, exact_account).await?;
             of.over = over;
             parts.push(of);
             views.push(there);
@@ -417,7 +421,9 @@ impl Orchard {
             };
             let mut now = there.clone();
             now.place = there.place.after(look.place.as_deref());
-            let mut now = self.parts_of(known, &now, flag).await?;
+            let mut now = self
+                .parts_of(known, &now, flag, before.exact_account)
+                .await?;
             now.over = over;
             let version = &look.reading.version;
             if now.settings != before.settings {
@@ -502,8 +508,10 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         flag: Option<&str>,
+        exact_account: bool,
     ) -> Reply<Parts> {
         let mut all = Parts {
+            exact_account,
             id: there.theirs.clone(),
             settings: known.settings_in(known.place(there)),
             version: there.version.clone(),

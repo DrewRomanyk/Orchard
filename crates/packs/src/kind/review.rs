@@ -322,6 +322,30 @@ mod tests {
     }
 
     #[test]
+    fn review_keeps_account_ids_exact_even_without_a_diff() {
+        for (name, exact_account, expected) in [
+            ("conversation", false, "a  b"),
+            ("legacy", true, "a  b"),
+            ("legacy", false, "a b"),
+        ] {
+            let case = sample(name);
+            let kind = load(&case["manifest"]).unwrap();
+            let ask = ToLook {
+                exact_account,
+                ..Default::default()
+            };
+            let mut body = case["answers"][0]["reading"].clone();
+            for (input, account) in [("a  b", expected), ("a b", "a b")] {
+                body["actsAs"] = json!(input);
+                assert_eq!(
+                    kind.reading(&ask, &body).unwrap().acts_as.as_deref(),
+                    Some(account)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn review_uses_the_exact_id_for_comparisons() {
         let mut case = sample("github");
         case["manifest"]["supports"]["parts"]

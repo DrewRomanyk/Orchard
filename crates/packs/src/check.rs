@@ -777,6 +777,7 @@ impl<'a> Play<'a> {
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
                 logs: one.logs.as_ref().and_then(|one| one.moments().ok()),
+                exact_account: false,
                 diff: one.diff.clone(),
                 why_failed: one.why_failed,
             })
