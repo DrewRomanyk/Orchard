@@ -2352,7 +2352,16 @@ fn a_rule_after_acceptance_offers_only_the_one_action_that_is_possible() {
 
 #[test]
 fn the_rule_before_linking_names_the_first_approval() {
+    first_approval_with_merge_proof(false);
+    first_approval_with_merge_proof(true);
+}
+
+fn first_approval_with_merge_proof(proven: bool) {
     let desk = Desk::open(|place| {
+        if proven {
+            merge_ticket(place, false);
+            return Orchard::start(place);
+        }
         let path = place.data().join("kinds/ticket/kind.json");
         let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         file["actions"][0]["effect"] = "merge".into();
@@ -2384,9 +2393,31 @@ fn the_rule_before_linking_names_the_first_approval() {
     assert_eq!(desk.says("second")["column"], "Open");
     let yes = approval(&desk.host.task(&task));
     desk.host.tap(&format!("/api/tasks/{task}/approve"), &yes);
-    until("the approved rule acted", || {
-        (desk.says("second")["column"] == "Done").then_some(())
-    });
+    if proven {
+        until("the approved rule acted", || {
+            (desk.says("second")["column"] == "Done").then_some(())
+        });
+    } else {
+        let now = desk.waits(&second);
+        let rule = &now["rules"][0];
+        assert!(text(&rule["rests"]).contains("passed its checks"), "{rule}");
+        assert_eq!(desk.says("second")["column"], "Open");
+        assert!(desk.asked("act").is_empty());
+
+        // A comment that might ask a bot to merge leaves the decision to the owner.
+        let ask = desk.rule(
+            can(&now, "comment").unwrap(),
+            "by_itself",
+            json!({"artifactId":second["id"], "input":[{"name":"text","is":"/merge"}],
+                "conditions":[{"field":"agreed","is":true}]}),
+        );
+        desk.host.tap(&desk.rules(""), &ask);
+        let after = desk.waits(&second);
+        assert_eq!(after["actions"][0]["state"], "asks", "{after}");
+        assert!(desk.comments("second").is_empty());
+        assert_eq!(desk.says("second")["column"], "Open");
+        assert!(desk.asked("act").is_empty());
+    }
     desk.host.stop();
 }
 

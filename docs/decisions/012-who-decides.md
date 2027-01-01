@@ -26,7 +26,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 - **Only the last phases, all of them together, and only if each just reads.** Then the accepted files are the same either way.
 - **It is no accepted result,** and it is said wherever it counts: beside the phase, in the news, and in the text of a pull request. It never holds as `independent_review`.
-- **It ends** when that result is reopened or a design is approved again. The owner can also bring the phases back until the work was sent or merged.
+- **It ends** when any accepted step of that change is reopened or a design is approved again. The owner can also bring the phases back until the work was sent or merged.
 - **Only the owner can do it.** No Lead, worker or workflow has a word for it.
 
 ## The workflow suggests, the project counts

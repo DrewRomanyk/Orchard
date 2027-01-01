@@ -32,7 +32,7 @@ pub struct Rest {
     pub last: Option<String>,
 }
 
-/// What the owner said. It ends if that result is reopened or a design is approved again.
+/// What the owner said. Reopening any accepted step of this change brings the skipped steps back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub id: String,
@@ -163,12 +163,7 @@ impl Store {
         };
         let at = tick(&mut tx).await?;
         crate::artifact_access::give(&mut tx, tap, access, at).await?;
-        sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
-            .bind(at)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        take_back(&mut tx, space, id, at).await?;
         end_for_line(&mut tx, space, task, &line, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
@@ -176,6 +171,16 @@ impl Store {
         tx.commit().await?;
         Ok(Tapped::Done(()))
     }
+}
+
+async fn take_back(tx: &mut SqliteConnection, space: &str, id: &str, at: i64) -> Result<()> {
+    sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
+        .bind(at)
+        .bind(space)
+        .bind(id)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// What the owner can go on without now: every phase that is left, if each only reads and nobody
@@ -299,7 +304,15 @@ pub(crate) async fn back_to_earlier(
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
-    let why = if shown.is_some() { WENT_ON } else { OPENED };
+    let why = if let Some(id) = shown {
+        // Reopening a peer can leave the result that closed its group accepted.
+        // End the skip itself so it cannot survive or return with that result.
+        let at = tick(tx).await?;
+        take_back(tx, space, id, at).await?;
+        WENT_ON
+    } else {
+        OPENED
+    };
     end_for_line(tx, space, task, &line, why).await?;
     Ok(true)
 }

@@ -886,15 +886,10 @@ impl Orchard {
 
     /// Whether the newest design names a change that nobody works on yet.
     async fn adds_a_change(&self, view: &TaskView) -> Reply<bool> {
-        let newest = view.revisions.iter().map(|one| one.number).max();
-        let Some(newest) = newest else {
+        let Some(Ok(now)) = self.changes_for_approval(view).await? else {
             return Ok(false);
         };
-        let named = (self.store).changes_named(SPACE, &view.summary.id, newest);
-        Ok(match named.await? {
-            Ok(now) => now.lines.contains(&None) || !now.back.is_empty(),
-            Err(_) => false,
-        })
+        Ok(now.lines.contains(&None) || !now.back.is_empty())
     }
 
     /// What the owner can allow with the approval of a design: a draft of its work, by itself. Without a
