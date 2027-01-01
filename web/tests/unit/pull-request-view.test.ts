@@ -317,6 +317,12 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "conflicts", value: true }, failed])]), { says: "Has merge conflicts" });
   const ready = { ...pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }]), reviewFiles: "read" };
   assert.deepEqual(onItsWay("t1", [ready]), { says: "Open pull request" });
+  const reached = (value: string) => ({
+    ...ready, fields: [...ready.fields, { name: "checks", title: "Checks", type: "choice" as const, value }],
+    steps: [{ title: "Checks", shows: "checks", reached: true }],
+  });
+  assert.deepEqual(onItsWay("t1", [reached("none")]), { says: "Open pull request" });
+  assert.deepEqual(onItsWay("t1", [reached("passed")]), { says: "Checks passed, not merged" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), { says: "Checks passed, not merged" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), { says: "Open pull request" });
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
@@ -526,7 +532,8 @@ test("the checks step distinguishes skipped, absent and unread results", async (
   const none = await draw("none", "none");
   assert.match(none, /No checks/);
   assert.doesNotMatch(none, /<svg|bg-done|Unknown/);
-  assert.match(none, /aria-current="step"[^>]*>.*Merged/);
+  const current = none.split("</li>").find((step) => step.includes('aria-current="step"'));
+  assert.match(current ?? "", />Merged</);
   assert.match(await draw(), /Unknown/);
 });
 

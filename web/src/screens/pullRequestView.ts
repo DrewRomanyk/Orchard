@@ -275,7 +275,8 @@ export function onItsWay(taskId: string, artifacts: ArtifactSummary[] | undefine
     // A summary has no actions, so a merge can be under way already.
     const ready = pr.fields.some(({ name, value }) => name === "merge" && value === "ready");
     const step = prNextStep({ fields: ready ? pr.fields.filter(({ name }) => name !== "merge") : pr.fields, actions: [], rules: [] }, undefined);
-    const passed = !pr.reviewFiles || pr.steps.some((step) => step.shows === "checks" && step.reached);
+    const passed = fieldOf(pr, "checks") !== "none" &&
+      (!pr.reviewFiles || pr.steps.some((step) => step.shows === "checks" && step.reached));
     return { says: step?.replace(/\.$/, "") ?? (ready && passed ? "Checks passed, not merged" : "Open pull request"), ...(nextIsWrong(pr, undefined) && { wrong: true }) };
   }
   const [flag, ...more] = linked.filter((one) => one.kindId === "orchard/flag-file");
