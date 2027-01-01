@@ -3,14 +3,22 @@
 //! A later look at the source can still stop an action.
 
 use orchard_core::{
-    artifact::No,
     merging::confirmed::Step,
+    resume::Forecast,
     rollout::{WaitFor, percent},
 };
 use orchard_store::{self as store, ProjectView, TaskLine};
 
 use super::{Orchard, Reply, SPACE, runs::now, show::title_of};
 use crate::types::WouldGoOn;
+
+fn wait(when: Forecast) -> String {
+    match when {
+        Forecast::When(reason) => format!(" when {reason}"),
+        Forecast::Now => String::new(),
+        Forecast::NotAutomatic => unreachable!("the store only returns automatic actions"),
+    }
+}
 
 impl Orchard {
     pub(super) async fn after_pause(
@@ -21,6 +29,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let in_project = |task: &str| tasks.iter().any(|one| one.id == task);
+        // A missing or changed kind needs the owner's agreement before it can run.
         let mut places: Vec<_> = artifacts
             .iter()
             .filter(|one| one.links.iter().any(|link| in_project(&link.task)))
@@ -37,6 +46,7 @@ impl Orchard {
         let mut reader_waits = std::collections::BTreeMap::new();
         let of = store::RolloutsOf::Project(&project.id);
         for one in self.store.rollouts_there(SPACE, of).await? {
+            // This task already goes on independently of Resume.
             if project
                 .pause
                 .now
@@ -46,17 +56,21 @@ impl Orchard {
                 continue;
             }
             let Some(place) = places.iter_mut().find(|one_place| one_place.id == one.flag) else {
+                // No linked flag with an approved kind in this project.
                 continue;
             };
-            let Some(there) = artifacts.iter().find(|there| there.id == one.flag) else {
-                continue;
-            };
+            let there = artifacts
+                .iter()
+                .find(|there| there.id == one.flag)
+                .expect("a place is built from this flag");
             let Some(way) = all
                 .named(&there.kind)
                 .and_then(|known| super::rollouts::way(known, there, &one.schedule).ok())
             else {
+                // No approved pair of actions can run this schedule.
                 continue;
             };
+            // Without its chosen account or model the grant names no usable reader.
             let mut reader = None;
             if let Some(logs) = &one.logs
                 && let Ok(account) = self.account(&logs.agent.account).await
@@ -110,42 +124,45 @@ impl Orchard {
                 add(one.line, one.result, one.task, says);
             }
         }
-        let find = |id: &str| artifacts.iter().find(|one| one.id == id);
-        for (id, one) in then.rules {
-            if !one.without_owner() {
+        let find = |id: &str| {
+            artifacts
+                .iter()
+                .find(|one| one.id == id)
+                .expect("the store only considers the supplied artifacts")
+        };
+        for (id, one, forecast) in then.rules {
+            let there = find(&id);
+            let known = all
+                .named(&there.kind)
+                .expect("only approved kinds supplied");
+            let Some(action) = known.action_at(there, &one.rule.action) else {
+                // The approved action no longer exists in this kind.
                 continue;
-            }
-            let when = match one.may {
-                Ok(_) => "",
-                Err(No::Pause | No::TooSoon) => " when its next try is due",
-                Err(No::AtWork) => " once the current run ends",
-                Err(_) => continue,
             };
-            if let Some(there) = find(&id)
-                && let Some(known) = all.named(&there.kind)
-                && let Some(action) = known.action_at(there, &one.rule.action)
-                && action.impossible(&one.fields).is_none()
-            {
-                let says = format!(
-                    "Orchard can run “{}” on “{}”{when}.",
-                    action.title, there.title
-                );
-                add(id, one.rule.action, one.task, says);
-            }
+            let when = if action.impossible(&one.fields).is_some() {
+                " when the action is possible".to_owned()
+            } else {
+                wait(forecast)
+            };
+            let says = format!(
+                "Orchard can run “{}” on “{}”{when}.",
+                action.title, there.title
+            );
+            add(id, one.rule.action, one.task, says);
         }
-        for (id, task, step) in then.confirmed {
-            if let Some(there) = find(&id) {
-                let what = match step {
-                    Step::MakeReady => "mark ready and then merge",
-                    Step::Merge => "merge",
-                };
-                add(
-                    id,
-                    there.version.clone(),
-                    task,
-                    format!("Orchard can {what} “{}”.", there.title),
-                );
-            }
+        for (id, task, step, forecast) in then.confirmed {
+            let there = find(&id);
+            let what = match step {
+                Step::MakeReady => "mark ready and then merge",
+                Step::Merge => "merge",
+            };
+            let when = wait(forecast);
+            add(
+                id,
+                there.version.clone(),
+                task,
+                format!("Orchard can {what} “{}”{when}.", there.title),
+            );
         }
         for one in then.flags {
             let share = percent(one.to);

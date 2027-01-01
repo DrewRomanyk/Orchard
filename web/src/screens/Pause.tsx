@@ -216,7 +216,7 @@ function Ends({ project, paused, starts, goesOn, sendings = [], actions = [] }: 
         }, { say: `${project.name} resumed`, focus: MORE })}>
         Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
       </Act>
-      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{any ? "No agents start right then. Approved work can start when it’s ready." : "Nothing starts then."}</p>}
+      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{any ? "No agents start right then. Approved work can start when it’s ready." : "Nothing is waiting to go on."}</p>}
     </>
   );
 }

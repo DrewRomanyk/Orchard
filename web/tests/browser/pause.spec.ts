@@ -61,7 +61,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(card(page)).toContainText(/by you,/i);
   await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
   await expect(card(page)).toContainText("2 workers wait for your answer, and 6 other things wait.");
-  await expect(card(page)).toContainText("Nothing starts then.");
+  await expect(card(page)).toContainText("Nothing is waiting to go on.");
   await expect(card(page).getByRole("heading", { name: "May go on after Resume" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: /^Needs you/ })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Working 2" }).getByRole("listitem")).toHaveCount(2);
@@ -166,7 +166,7 @@ test.describe("while the page still loads after a tap of the owner", () => {
     await orchard.open("projects/prj-orchard");
     await expect(card(page)).toContainText(one.says);
     await expect(card(page).getByRole("heading", { name: "May go on after Resume" })).toBeVisible();
-    await expect(card(page)).not.toContainText(/Nothing starts|No agents start/);
+    await expect(card(page)).not.toContainText(/Nothing is waiting|Nothing starts|No agents start/);
     const resume = card(page).getByRole("button", { name: "Resume", exact: true });
     await expect(resume).toBeEnabled();
     actions.push({ ...one, id: "notes", about: "second", says: "Orchard can update pull request #17 from notes in cafe/shop." });
@@ -187,7 +187,7 @@ test.describe("while the page still loads after a tap of the owner", () => {
     await orchard.open("projects/prj-orchard");
     await expect(card(page)).toContainText("Orchard may try again to open a pull request for Keep long logs readable from logs in cafe/shop.");
     await expect(card(page).getByRole("heading", { name: "May go on after Resume" })).toBeVisible();
-    await expect(card(page)).not.toContainText(/Nothing starts|No agents start/);
+    await expect(card(page)).not.toContainText(/Nothing is waiting|Nothing starts|No agents start/);
     const resume = card(page).getByRole("button", { name: "Resume", exact: true });
     await expect(resume).toBeEnabled();
     sendings.push({ ...one, branch: "notes", shown: { id: "s2", tries: 1 } });
@@ -448,12 +448,12 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   const { mock } = orchard;
   mock.pause("prj-orchard");
   await orchard.open("projects/prj-orchard");
-  await expect(card(page)).toContainText("Nothing starts then.");
+  await expect(card(page)).toContainText("Nothing is waiting to go on.");
   heard(orchard, "t-logs");
   mock.changed(["t-logs"]);
   await expect(card(page)).toContainText("What this agent waited for has happened, so it goes on then:");
   await expect(card(page).getByRole("listitem")).toHaveText(["Build of Keep long logs readable, on Codex"]);
-  await expect(card(page)).not.toContainText(/Nothing starts|No agents start/);
+  await expect(card(page)).not.toContainText(/Nothing is waiting|Nothing starts|No agents start/);
   await expect(changed(card(page))).toContainText("what goes on then");
   await expect(card(page).getByRole("button", { name: "Resume and start 1 agent" })).toHaveAttribute("aria-disabled", "true");
   await audit(page);

@@ -904,7 +904,9 @@ mod tests {
         let first = store.confirmation("s", "a").await?.unwrap();
         assert_eq!(
             first.next(&mut db, "s", &at, Progress::Pending).await?,
-            Next::Wait
+            Next::Wait(orchard_core::merging::confirmed::Waiting::Merge(
+                orchard_core::merging::Merging::OnOpen
+            ))
         );
 
         sqlx::query("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='lower'")
@@ -939,7 +941,9 @@ mod tests {
             .await?;
         assert_eq!(
             second.next(&mut db, "s", &at, Progress::Pending).await?,
-            Next::Wait
+            Next::Wait(orchard_core::merging::confirmed::Waiting::Merge(
+                orchard_core::merging::Merging::Held
+            ))
         );
         Ok(())
     }
@@ -1125,7 +1129,19 @@ mod tests {
     async fn resume_lists_only_confirmed_steps_that_can_still_begin() -> Result<()> {
         use orchard_core::merging::confirmed::Step;
         for step in [Step::MakeReady, Step::Merge] {
-            for event in ["same", "hold", "withdrawn", "failed checks", "new head"] {
+            use orchard_core::resume::Forecast;
+            for event in [
+                "same",
+                "hold",
+                "source hold",
+                "withdrawn",
+                "failed checks",
+                "new head",
+                "waiting",
+            ] {
+                if event == "waiting" && step == Step::MakeReady {
+                    continue;
+                }
                 let dir = tempfile::tempdir().unwrap();
                 let (store, mut db) = reviewed(dir.path()).await?;
                 let target = target();
@@ -1170,11 +1186,24 @@ mod tests {
                 .execute(&mut db)
                 .await?;
                 match event {
+                    "waiting" => {
+                        sqlx::query(
+                            "UPDATE artifacts SET fields=json_set(fields,'$.merge','waiting')",
+                        )
+                        .execute(&mut db)
+                        .await?;
+                    }
                     "withdrawn" => assert_eq!(
                         store.withdraw_merge(tap("no"), "one", "a", number).await?,
                         Tapped::Done(())
                     ),
                     "hold" => {
+                        assert!(matches!(
+                            store.hold_merge(tap("hold"), "a").await?,
+                            Tapped::Done(_)
+                        ));
+                    }
+                    "source hold" => {
                         sqlx::query("UPDATE artifacts SET hold='yes'")
                             .execute(&mut db)
                             .await?;
@@ -1218,7 +1247,32 @@ mod tests {
                     .await?
                     .is_some();
                 assert_eq!(began, event == "same", "{step:?}: {event}");
-                let expected = began.then(|| ("a".into(), "one".into(), step));
+                if event == "waiting" {
+                    sqlx::query("UPDATE artifacts SET fields=json_set(fields,'$.merge','ready')")
+                        .execute(&mut db)
+                        .await?;
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, Some(&words), 6)
+                            .await?
+                            .is_some()
+                    );
+                }
+                let expected = match event {
+                    "waiting" => Some((
+                        "a".into(),
+                        "one".into(),
+                        step,
+                        Forecast::When("GitHub allows the merge"),
+                    )),
+                    "source hold" => Some((
+                        "a".into(),
+                        "one".into(),
+                        Step::Merge,
+                        Forecast::When("the hold at the source is lifted"),
+                    )),
+                    _ => began.then(|| ("a".into(), "one".into(), step, Forecast::Now)),
+                };
                 assert_eq!(
                     page.confirmed,
                     Vec::from_iter(expected),

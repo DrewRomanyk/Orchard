@@ -30,6 +30,7 @@ pub mod question;
 mod random;
 pub mod request;
 pub mod request_checks;
+pub mod resume;
 pub mod review;
 pub mod rollout;
 pub mod room;

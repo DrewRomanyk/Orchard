@@ -81,7 +81,7 @@ async fn elsewhere(
 }
 
 /// The hold of the owner that counts here, first the one on exactly this artifact.
-async fn hold_on(
+pub(crate) async fn hold_on(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,

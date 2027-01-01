@@ -974,22 +974,18 @@ pub struct AfterPause {
     pub waits: WaitFor,
 }
 
-/// A forecast only. A retry or an unread flag can mask an independent hold in
-/// `next`, so check that hold before looking past a temporary wait.
-pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
-    let (at, outcome) = next(schedule, given);
-    if at.off
-        || given.hold.is_some_and(|hold| hold != Hold::NeedsPerson)
-        || matches!(given.live, Live::OwnerSays(_))
-        || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
-    {
-        return None;
-    }
-    let waits = match outcome {
-        Next::Asks(_) | Next::Done | Next::Off(_) => return None,
-        Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
-        Next::Stands(why) => match why {
-            Why::Hold(_) => return None,
+impl Why {
+    pub(crate) fn after_pause(&self) -> Option<WaitFor> {
+        Some(match self {
+            Why::Hold(
+                Hold::Owner
+                | Hold::Project
+                | Hold::NewerDesign
+                | Hold::TaskIsOver
+                | Hold::KindChanged
+                | Hold::LinkEnded,
+            ) => return None,
+            Why::Hold(Hold::NeedsPerson) => WaitFor::Checks,
             Why::NotMerged => WaitFor::Merge,
             Why::NotLive(_) | Why::CannotTellLive(_) => WaitFor::Release,
             Why::FlagUnknown => WaitFor::Flag,
@@ -1002,7 +998,27 @@ pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
             | Why::Gap(_)
             | Why::NotGood(_)
             | Why::ClockWentBack => WaitFor::Checks,
-        },
+        })
+    }
+}
+
+/// A forecast only. A retry or an unread flag can mask an independent hold in
+/// `next`, so check that hold before looking past a temporary wait.
+pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
+    let (at, outcome) = next(schedule, given);
+    if at.off
+        || given
+            .hold
+            .is_some_and(|hold| Why::Hold(hold).after_pause().is_none())
+        || matches!(given.live, Live::OwnerSays(_))
+        || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
+    {
+        return None;
+    }
+    let waits = match outcome {
+        Next::Asks(_) | Next::Done | Next::Off(_) => return None,
+        Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
+        Next::Stands(why) => why.after_pause()?,
     };
     // Apply the same step and log permissions even if the rollout stopped
     // before it reached them. A reader already running need not start again.

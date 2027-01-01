@@ -1,6 +1,13 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
-use orchard_core::merging::confirmed::{Next, Step};
+use orchard_core::{
+    artifact::{No, Who},
+    merging::{
+        Merging,
+        confirmed::{Next, Step, Waiting},
+    },
+    resume::{Forecast, InProject},
+};
 use std::collections::BTreeSet;
 
 use orchard_core::{Pace, lead::Skip, needs_person::Action};
@@ -25,8 +32,64 @@ pub struct AfterPause {
     pub retries: Vec<crate::SendingView>,
     pub flags: Vec<crate::FlagAfterPause>,
     pub openings: Vec<crate::ToCreate>,
-    pub rules: Vec<(String, crate::RuleHere)>,
-    pub confirmed: Vec<(String, String, Step)>,
+    pub rules: Vec<(String, crate::RuleHere, Forecast)>,
+    pub confirmed: Vec<(String, String, Step, Forecast)>,
+}
+
+/// A source hold can disappear at the next reading. The owner's hold
+/// applies to every card for the change and needs a tap to release.
+async fn in_project(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    merging: Merging,
+) -> Result<InProject> {
+    let held = merging == Merging::Held && crate::holds::hold_on(tx, space, id).await?.is_some();
+    let opposed = if merging == Merging::Opposed {
+        let version: String =
+            sqlx::query_scalar("SELECT version FROM artifacts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        crate::holds::in_orchard(tx, (space, id), &version, None)
+            .await?
+            .0
+            .opposed
+    } else {
+        false
+    };
+    Ok(InProject { held, opposed })
+}
+
+fn rule_forecast(one: &crate::RuleHere, here: InProject) -> Forecast {
+    use crate::RuleAccess;
+    use Forecast::{NotAutomatic, Now, When};
+    if one.rule.choice.who != Who::ByItself || one.came_back.is_some() || one.needs.is_some() {
+        return NotAutomatic;
+    }
+    match one.access {
+        RuleAccess::Allowed => {}
+        RuleAccess::Owner if one.standing.unplaced => {}
+        RuleAccess::Owner
+        | RuleAccess::Needs(_)
+        | RuleAccess::ApproveFirst(_)
+        | RuleAccess::Ended(_)
+        | RuleAccess::PossibleMerge { .. }
+        | RuleAccess::EndsDraft => return NotAutomatic,
+    }
+    match &one.may {
+        Ok(_) if one.asked_owner && !one.asks_anew => When("there is a new version"),
+        Ok(_) => Now,
+        Err(why) => {
+            let input = if let No::Input(name) = why {
+                one.rule.choice.input.get(name)
+            } else {
+                None
+            };
+            here.rule(why, one.standing.unplaced, input)
+        }
+    }
 }
 
 /// Where an action can run, including the draft and ready forms of a pull request.
@@ -244,11 +307,13 @@ impl Store {
                     continue;
                 }
                 let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
-                all.rules.extend(
-                    here.into_iter()
-                        .filter(|one| one.rule.project == project)
-                        .map(|one| (id.clone(), one)),
-                );
+                for one in here.into_iter().filter(|one| one.rule.project == project) {
+                    let facts = in_project(&mut tx, space, id, one.standing.merging).await?;
+                    let when = rule_forecast(&one, facts);
+                    if when != Forecast::NotAutomatic {
+                        all.rules.push((id.clone(), one, when));
+                    }
+                }
                 if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
                     && yes.ended.is_none()
                     && project_of(&mut tx, space, &yes.task).await?.as_deref() == Some(project)
@@ -262,8 +327,20 @@ impl Store {
                         kind,
                         places,
                     };
-                    if let Next::Start(step) = yes.next(&mut tx, space, &at, yes.progress).await? {
-                        all.confirmed.push((id.clone(), yes.task, step));
+                    let next = yes.next(&mut tx, space, &at, yes.progress).await?;
+                    // Missing evidence can return. A known different head has no confirmation.
+                    if next == Next::Wait(Waiting::Evidence) && sqlx::query_scalar::<_,bool>(
+                        "SELECT version<>? AND why IS NULL AND read_at IS NOT NULL FROM artifacts WHERE space=? AND id=?"
+                    ).bind(&yes.target.head).bind(space).bind(id).fetch_one(&mut *tx).await? {
+                        continue;
+                    }
+                    let facts = if let Next::Wait(Waiting::Merge(why)) = next {
+                        in_project(&mut tx, space, id, why).await?
+                    } else {
+                        InProject::default()
+                    };
+                    if let Some((step, when)) = facts.confirmed(next) {
+                        all.confirmed.push((id.clone(), yes.task, step, when));
                     }
                 }
             }

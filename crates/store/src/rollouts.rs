@@ -1795,10 +1795,15 @@ pub(crate) async fn after_pause(
         || row.try_get::<&str, _>("artifact")? != artifact.id
         || row.try_get::<i64, _>("turn")? != flag.turn
         || row.try_get::<Option<&str>, _>("ended")?.is_some()
-        || drafted(tx, space, &artifact.id, &artifact.kind).await? != Drafted::No
     {
+        // This schedule ended or the Host saw a different turn.
         return Ok(None);
     }
+    let unread = match drafted(tx, space, &artifact.id, &artifact.kind).await? {
+        Drafted::Still | Drafted::Unapproved | Drafted::Untold => return Ok(None),
+        Drafted::Unknown => true,
+        Drafted::No => false,
+    };
     let schedule = schedule_of(row.try_get("schedule")?)?;
     let State {
         last,
@@ -1810,7 +1815,9 @@ pub(crate) async fn after_pause(
     let (share, as_agreed) = match flag_ends::observation(&row)? {
         flag_ends::Observation::Present => observed(&row)?,
         // As in `there`, an unread flag is not evidence of a manual change.
-        _ => (None, true),
+        flag_ends::Observation::Gone
+        | flag_ends::Observation::AwaitingLook
+        | flag_ends::Observation::Unknown(_) => (None, true),
     };
     let given = Now {
         now: flag.now,
@@ -1854,7 +1861,11 @@ pub(crate) async fn after_pause(
         to: step.to,
         moves: step.moves,
         reads: step.reads,
-        waits: step.waits,
+        waits: if unread {
+            orchard_core::rollout::WaitFor::Flag
+        } else {
+            step.waits
+        },
         reader_limited,
         reader_busy,
     }))
