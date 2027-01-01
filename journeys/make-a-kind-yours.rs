@@ -2166,6 +2166,10 @@ fn the_words_for_each_task_match_what_reaches_the_ticket() {
         );
         if expected == "ask" {
             assert!(
+                text(&after["rules"][0]["rests"]).contains("checks"),
+                "{after}"
+            );
+            assert!(
                 after["actions"]
                     .as_array()
                     .unwrap()
