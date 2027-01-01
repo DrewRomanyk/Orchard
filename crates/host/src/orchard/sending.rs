@@ -2035,14 +2035,16 @@ impl Orchard {
         let ids: Vec<_> = requests.iter().map(|one| one.id.as_str()).collect();
         let by_hand = self.store.linked_changes(SPACE, &ids).await?;
         for (task, change) in changes {
-            let Some(result) = show::last_result(task, change) else {
+            // Review can be reopened after the inbox was read. Only ask about work that
+            // was still accepted when we read what was sent.
+            let Some(result) = sent.accepted.get(change).map(String::as_str) else {
                 continue;
             };
-            let mut last = sent.get(&task.id).into_iter().flatten();
+            let mut last = sent.by_task.get(&task.id).into_iter().flatten();
             let last = last.find(|one| one.line == *change);
             let project = projects.iter().find(|one| one.id == task.project);
             // What another change sent takes this one no further.
-            let own = sent.get(&task.id).into_iter().flatten();
+            let own = sent.by_task.get(&task.id).into_iter().flatten();
             let own: Vec<_> = own.filter_map(|one| one.artifact.as_ref()).collect();
             let words = task.plan.words.iter().rev();
             let mut by_owner = words.filter(|word| {
@@ -2116,8 +2118,7 @@ impl Orchard {
                     Some(project) if is_base(project, &one.what.base) => &one.what.base,
                     _ => "the project's base branch",
                 },
-                // The acceptance read with the sending can be newer than the one in the inbox.
-                newest: one.accepted.is_some(),
+                newest: one.accepted.as_deref() == Some(result),
                 let_be: one.let_be,
             });
             all.insert(change.clone(), show::after_yes(last, way));

@@ -3027,16 +3027,6 @@ fn own_request(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     }
 }
 
-/// The accepted result of an active change, from the same reading that decided what can go on.
-pub fn last_result<'a>(task: &'a store::TaskSummary, change: &str) -> Option<&'a str> {
-    task.plan
-        .changes
-        .iter()
-        .find(|one| one.id == change)?
-        .result
-        .as_deref()
-}
-
 /// Something that would ask the owner.
 enum Asks<'a> {
     Task(&'a store::TaskSummary, InboxKind),

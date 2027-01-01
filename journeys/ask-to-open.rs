@@ -4041,7 +4041,7 @@ fn opened_for_review(by_rule: bool) -> (Desk, Orchard, String, Value) {
     (desk, orchard, task, sent)
 }
 
-fn accept_review_again(orchard: &Orchard, task: &str) {
+fn reopen_review(orchard: &Orchard, task: &str) {
     let was = orchard.task(task);
     let review = phase(&was, "Review");
     let body = json!({ "resultId": review["result"]["id"], "publication": 1, "undoes": [],
@@ -4051,6 +4051,10 @@ fn accept_review_again(orchard: &Orchard, task: &str) {
         &body,
     );
     assert_eq!(orchard.task(task)["pullRequest"]["holdsAccepted"], false);
+}
+
+fn accept_review_again(orchard: &Orchard, task: &str) {
+    reopen_review(orchard, task);
     orchard.resume(task, "Review");
     orchard.until_status(task, "Review", "result");
     orchard.accept(task, "Review", true);
@@ -4113,8 +4117,7 @@ fn after_another_implementation_the_pull_request_still_needs_the_new_files() {
     orchard.stop();
 }
 
-#[test]
-fn home_read_during_a_second_review_does_not_ask_for_the_same_files() {
+fn home_while_review_changes() -> (Desk, Orchard, String, Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
@@ -4126,6 +4129,49 @@ fn home_read_during_a_second_review_does_not_ask_for_the_same_files() {
     let path = pull_request(&task);
     orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
     desk.is_there_once(&orchard, &task);
+    (desk, orchard, task, hold)
+}
+
+#[test]
+fn home_read_while_review_is_withdrawn_does_not_ask_to_send_or_merge() {
+    let (desk, orchard, task, hold) = home_while_review_changes();
+    hold.on();
+    let during = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| orchard.get("/api/inbox"));
+        hold.until_there();
+        reopen_review(&orchard, &task);
+        hold.go_on();
+        reading.join().unwrap()
+    });
+    for home in [during, orchard.get("/api/inbox")] {
+        let asks = lines(&home, &task);
+        assert!(
+            !asks
+                .iter()
+                .any(|one| one == "needs_you to_open" || one == "needs_you to_merge"),
+            "{asks:?}"
+        );
+        assert!(
+            !home["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|one| one["taskId"] == task
+                    && one["detail"] == "What you accepted last is not in its pull request yet.")
+        );
+    }
+    let (status, why) = orchard.try_get(&pull_request(&task)).unwrap();
+    assert_eq!(status, 422);
+    assert!(
+        text(&why["message"]).starts_with("Review is not accepted yet."),
+        "{why}"
+    );
+    assert_eq!(desk.merges(), 0);
+}
+
+#[test]
+fn home_read_during_a_second_review_does_not_ask_for_the_same_files() {
+    let (_desk, orchard, task, hold) = home_while_review_changes();
     let before = says(&orchard, &task);
     hold.on();
     let during = std::thread::scope(|scope| {

@@ -21,6 +21,12 @@ use crate::{
     words::SENT_FOR,
 };
 
+/// What each change has accepted and what its task sent, read together for Home.
+pub struct Sendings {
+    pub accepted: BTreeMap<String, String>,
+    pub by_task: BTreeMap<String, Vec<SendingView>>,
+}
+
 /// Everything that is sent, as the owner saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSending {
@@ -1526,23 +1532,31 @@ impl Store {
         Ok(all)
     }
 
-    /// What was sent last for each change of these tasks, in the order in which they are built. A task for
-    /// which nothing was is not in it.
-    pub async fn sendings_of(
-        &self,
-        space: &str,
-        tasks: &[&str],
-    ) -> Result<BTreeMap<String, Vec<SendingView>>> {
+    /// Every accepted result by change, including work with no sending yet. The sendings of each
+    /// task are in the order in which its changes are built, including drafts before acceptance.
+    pub async fn sendings_of(&self, space: &str, tasks: &[&str]) -> Result<Sendings> {
         let mut tx = self.0.begin().await?;
-        let mut all: BTreeMap<String, Vec<_>> = BTreeMap::new();
-        for task in tasks {
-            for line in lines::of_task(&mut tx, space, task).await? {
-                if let Some(one) = sending(&mut tx, space, &line).await? {
-                    all.entry((*task).to_owned()).or_default().push(one);
-                }
+        let lines: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT l.task, l.id, (SELECT a.result FROM task_results a
+                WHERE a.space=l.space AND a.task=l.task AND a.line=l.id)
+            FROM lines l WHERE l.space=? AND l.task IN (SELECT value FROM json_each(?))
+            AND l.out_by IS NULL ORDER BY l.task, l.number",
+        )
+        .bind(space)
+        .bind(json(tasks))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut accepted = BTreeMap::new();
+        let mut by_task: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for (task, line, result) in lines {
+            if let Some(one) = sending(&mut tx, space, &line).await? {
+                by_task.entry(task).or_default().push(one);
+            }
+            if let Some(result) = result {
+                accepted.insert(line, result);
             }
         }
-        Ok(all)
+        Ok(Sendings { accepted, by_task })
     }
 
     /// All that was opened for one change or went onto one that was open, the newest first.
