@@ -24,7 +24,7 @@ function reading(one, version) {
   const { checks, approvals, comments, stale, conversations, sums, cut } = read("reviews.json");
   const entries = comments.filter(({ about }) => !stale || about === stale);
   const its = { checks: checks[version] ?? "waiting", approvals: (approvals[version] ?? []).length };
-  const state = one.merged_at ? "merged" : "open";
+  const state = one.merged_at ? "merged" : one.state;
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
   const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
   const changedAt = new Date(Number(commits) * 60_000).toISOString();

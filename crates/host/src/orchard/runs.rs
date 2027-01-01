@@ -1172,6 +1172,7 @@ impl Orchard {
             }
         }
         let _repair = if let Some(artifact) = self.store.repair_artifact(worker).await? {
+            fault::point("repair prepared");
             let all = self.all_kinds().await?;
             let turn = self.artifacts.turn(&artifact).await;
             self.look_with(&turn, &all, &artifact).await?;

@@ -27,6 +27,7 @@ export function useReviewRequests(draft: YesToDrafts | undefined, upstream: Upst
   };
   const change = (part: Partial<HandleReviews>) => {
     const next = { ...reviews, ...part };
+    if (!next.repair) delete next.repair;
     choose(next.reviewers.length ? { reviews: next, shown } : undefined);
   };
   return { reviews, people, change, tries, name: account.name, repository: upstream.repository };
@@ -48,7 +49,7 @@ export function ReviewRequests({ of, busy }: { of: ReturnType<typeof useReviewRe
       ))}
       {!!reviewers.length && <>
         <div className="flex flex-wrap items-center gap-2">Up to <OneOf label="Maximum starts on this draft to read reviews" value={String(starts)} options={counts(10)} onChange={(n) => change({ starts: Number(n) })} className="w-auto" /> {starts === 1 ? "start" : "starts"} to read reviews on this draft</div>
-        {tries > 0 && <Tick checked={reviews.repair === true} onTick={(repair) => change({ repair: repair || undefined })}>Fix small requests within this design · Reopens accepted work and uses the task’s tries</Tick>}
+        {tries > 0 && <Tick checked={reviews.repair === true} onTick={(repair) => change({ repair })}>Fix small requests within this design · Reopens accepted work and uses the task’s tries</Tick>}
         <Tick checked={answer} onTick={(answer) => change({ answer })}>Post the builder’s answers on the pull request</Tick>
         {(answer || reviews.repair) && <div className="flex flex-wrap items-center gap-2">Up to <OneOf label={reviews.repair ? "Maximum rounds per conversation" : "Maximum answers per conversation"} value={String(rounds)} options={counts(3)} onChange={(n) => change({ rounds: Number(n) })} className="w-auto" /> {reviews.repair ? (rounds === 1 ? "round" : "rounds") : (rounds === 1 ? "answer" : "answers")} per conversation</div>}
       </>}

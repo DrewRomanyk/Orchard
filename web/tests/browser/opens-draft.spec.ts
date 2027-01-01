@@ -368,6 +368,8 @@ test("reading a chosen review and posting an answer need separate choices on tha
   await expect(writer).not.toBeChecked();
   await writer.check();
   await expect(repair).not.toBeChecked();
+  await repair.check();
+  await repair.uncheck();
   await expect(post).not.toBeChecked();
   await post.check();
   const limit = async (name: RegExp, value: string) => {

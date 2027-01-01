@@ -675,6 +675,18 @@ fn a_stopped_repair_loses_the_old_acceptance_and_cannot_be_merged() {
 }
 
 #[test]
+fn a_stop_before_launch_keeps_the_prepared_repair_from_running() {
+    review_permissions(Some(true), Some("revoked"));
+}
+
+#[test]
+fn the_prepared_repair_cannot_start_on_a_closed_or_merged_draft() {
+    for mode in ["closed", "merged"] {
+        review_permissions(Some(true), Some(mode));
+    }
+}
+
+#[test]
 fn the_repaired_commit_needs_its_own_review_and_stopping_cancels_the_repeat() {
     for mode in ["again", "end"] {
         review_permissions(Some(true), Some(mode));
@@ -763,7 +775,9 @@ finish
         );
     }
     place.script("implement", WORKER);
+    let preparing = matches!(stop, Some("revoked" | "closed" | "merged"));
     let repair = repeat
+        || preparing
         || matches!(
             stop,
             Some("repair" | "failed" | "read_only" | "merge" | "unchanged" | "stopped")
@@ -938,7 +952,13 @@ finish
         );
         place.sql("UPDATE artifact_actions SET state='unsure',merge_send='sent' WHERE operation='merge-this'");
     }
-    let orchard = start();
+    let (at, hold) = Hold::at(&place, "repair prepared");
+    let orchard = if preparing {
+        hold.on();
+        Orchard::start_build(&program, &place, Some(("ORCHARD_HOLD_AT", &at)))
+    } else {
+        start()
+    };
     if answer.is_none() || stop == Some("start") {
         look(&orchard, &change);
         assert!(orchard.task(&task)["drafts"].get("reviews").is_none());
@@ -998,6 +1018,46 @@ finish
             place.number("SELECT sum(review_rounds) FROM beforehand_phases"),
             Some(1)
         );
+        if preparing {
+            hold.until_there();
+            assert_eq!(
+                orchard.task(&task)["reviewRepairs"][0]["state"],
+                "Changing the work"
+            );
+            if stop == Some("revoked") {
+                orchard.tap(
+                    &format!("/api/tasks/{task}/end-drafts"),
+                    &json!({"number":now["drafts"]["number"],"reviewsOnly":true}),
+                );
+            } else {
+                let all = service.folder.join("all");
+                let mut changes: Value = serde_json::from_slice(&fs::read(&all).unwrap()).unwrap();
+                changes[0]["state"] = "closed".into();
+                if stop == Some("merged") {
+                    changes[0]["merged_at"] = "2026-01-01T00:00:00Z".into();
+                    changes[0]["merge_commit_sha"] = first["commit"].clone();
+                }
+                let new = all.with_extension("new");
+                fs::write(&new, changes.to_string()).unwrap();
+                fs::rename(new, all).unwrap();
+            }
+            hold.go_on();
+            until("nothing was launched", || {
+                orchard.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
+            });
+            let after = orchard.task(&task);
+            if stop == Some("revoked") {
+                assert_eq!(after["reviewRepairs"][0]["draft"], first["commit"]);
+            } else {
+                assert!(after["reviewRepairs"][0].get("draft").is_none());
+            }
+            assert_eq!(
+                place.number("SELECT count(*) FROM results WHERE NOT superseded"),
+                Some(0)
+            );
+            assert!(service.questions("act").is_empty());
+            return;
+        }
         if stop == Some("stopped") {
             until("it stopped", || {
                 orchard.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
