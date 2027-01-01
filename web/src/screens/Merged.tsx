@@ -9,6 +9,7 @@ import { counts, heard, outside, ownerSays, type About, type Outside } from "../
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useWords, VoiceContext } from "../ui/use.ts";
 import { list, short } from "../ui/words.ts";
+import { ofChange, wholeOf, type OneChange } from "../ui/changes.ts";
 import { delivered } from "./Drop.tsx";
 import { ToTask, useOthers } from "./Waits.tsx";
 
@@ -55,15 +56,27 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
   );
 }
 
-/** Whether something is known about an accepted result outside Orchard, or can be said. Nobody merges a review, and the Host takes no word about it. */
-export const saysMerged = (task: Task): boolean => delivered(task) !== undefined && !task.onlyReads;
+/** Whether something is known about an accepted result outside Orchard, or can be said. Nobody merges a review, and the Host takes no word about it or about a change that the design left out. */
+export const saysMerged = (task: OneChange): boolean => delivered(task) !== undefined && !task.onlyReads && !task.change?.out;
 
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. `bare` is without its title. Orchard merges nothing itself. */
-export function Merged({ task, bare = false }: { task: Task; bare?: boolean }) {
+export function Merged({ task, bare = false }: { task: OneChange; bare?: boolean }) {
   return saysMerged(task) && <Accepted task={task} resultId={delivered(task)!} bare={bare} />;
 }
 
-function Accepted({ task, resultId, bare }: { task: Task; resultId: string; bare: boolean }) {
+/**
+ * Which points can be said here, and about what. Each of several changes is merged for itself, and the flag is about all of them, so
+ * it comes once they are. The Host keeps its words with the last one. The same holds if only one is left.
+ */
+function pointsOf(task: OneChange, resultId: string) {
+  const { flag } = task.plan;
+  const whole = wholeOf(task), several = task.change !== undefined;
+  const named = whole.changes?.filter(({ out }) => !out) ?? [], last = named.at(-1);
+  const about = (point: Outside): About => (!several ? { resultId, flag } : point === "merged" ? { resultId, flag: undefined } : { resultId: delivered(ofChange(whole, last?.id)) ?? resultId, flag });
+  return { several, about, points: outside(several && !named.every(({ state }) => state === "merged") ? undefined : flag) };
+}
+
+function Accepted({ task, resultId, bare }: { task: OneChange; resultId: string; bare: boolean }) {
   const id = useId();
   // It goes if the result is taken back, also in another window.
   const box = useRef<HTMLElement>(null);
@@ -71,16 +84,17 @@ function Accepted({ task, resultId, bare }: { task: Task; resultId: string; bare
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
   const { words, flag } = task.plan;
+  const { several, about, points } = pointsOf(task, resultId);
   const Heading = bare ? "h2" : "h3";
   return (
     <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby={id}>
       <Heading id={id} tabIndex={-1} className={bare ? "sr-only" : "text-base font-semibold"}>{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</Heading>
-      {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
+      {flag !== undefined && <p>{several ? "The task" : "It"} ships behind the flag <code><Inert text={flag} /></code>.{several && !points.includes("flag_everyone") && " That is about all of its changes, so you can say more about it once each of them is merged."}</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
-        {outside(flag).map((point) => (
+        {points.map((point) => (
           <div key={point}>
             <dt className="text-sm text-muted-foreground">{TITLE[point]}</dt>
-            <Known words={words} about={{ resultId, flag }} point={point} />
+            <Known words={words} about={about(point)} point={point} />
           </div>
         ))}
       </dl>
@@ -89,10 +103,9 @@ function Accepted({ task, resultId, bare }: { task: Task; resultId: string; bare
   );
 }
 
-function Say({ task, resultId, focus, done }: { task: Task; resultId: string; focus: string; done: () => void }) {
+function Say({ task, resultId, focus, done }: { task: OneChange; resultId: string; focus: string; done: () => void }) {
   const { words: said, flag } = task.plan;
-  const about = { resultId, flag };
-  const points = outside(flag);
+  const { several, about, points } = pointsOf(task, resultId);
   const group = useId();
   const [picked, pick] = useState<{ point: Outside; reached: boolean }>();
   // Without its flag, the task has fewer points.
@@ -107,7 +120,7 @@ function Say({ task, resultId, focus, done }: { task: Task; resultId: string; fo
   const named = (what: string) => (chosen ? what : undefined);
   const shown = useShown(waiters && {
     resultId, flag, waiters, newest: Math.max(0, ...said.map((word) => word.number)),
-    known: points.flatMap((point) => heard(said, about, point).map(({ number, name, reached, fresh, onFor, proof }) => ({ point, number, name, reached, fresh, onFor, proof }))),
+    known: points.flatMap((point) => heard(said, about(point), point).map(({ number, name, reached, fresh, onFor, proof }) => ({ point, number, name, reached, fresh, onFor, proof }))),
   }, {
     resultId: () => named("the accepted result"), flag: () => named("the flag it ships behind"), known: () => named("what is known about it"),
     // It can also be about an older result or another flag, which is not on screen.
@@ -129,7 +142,7 @@ function Say({ task, resultId, focus, done }: { task: Task; resultId: string; fo
     focusOn(focus);
     done();
   });
-  const means = chosen && ownerSays(said, about, chosen.point, chosen.reached);
+  const means = chosen && ownerSays(said, about(chosen.point), chosen.point, chosen.reached, several && chosen.point !== "merged");
   const also = means?.sets.filter((point) => point !== chosen!.point) ?? [];
   return (
     <>

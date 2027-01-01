@@ -10,9 +10,9 @@ mod desk;
 
 use desk::*;
 use orchard_store::{
-    AboutKind, Aim, Approve, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus,
-    MessageAbout, MessageView, NewWords, Order, OwnWords, Progress, Receiver, Refusal, Saving,
-    Store, TalkShown, TalkView, Tapped, UpTo, Verdict, Word, Worker,
+    AboutKind, Aim, Approve, ChangesShown, Decide, Ending, Fate, FateState, Finds, Handed,
+    LeadStatus, MessageAbout, MessageView, NewWords, Order, OwnWords, Progress, Receiver, Refusal,
+    Saving, Store, TalkShown, TalkView, Tapped, UpTo, Verdict, Word, Worker,
 };
 use sqlx::Result;
 
@@ -694,6 +694,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(store.approve(tap(), &on.task, again).await?);
     let refused = on.change(id, "Louder", Some("Softer")).await?;

@@ -73,6 +73,7 @@ struct Text {
 #[derive(Deserialize)]
 struct Accepting {
     result: Option<String>,
+    change: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +172,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/kinds/{kind}/people", choose_person),
         tap!("/api/kinds/{kind}/override", set_override),
         tap!("/api/kinds/{kind}/override/remove", remove_override),
+        tap!("/api/artifacts/{id}/rule", look_at_rule),
         tap!("/api/kinds/{kind}/override/look", look_at_override),
         show!("/api/artifacts", artifacts),
         read(
@@ -197,13 +199,23 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/artifacts/{id}/look", look_again),
         tap!("/api/artifacts/{id}/place", confirm_place),
         tap!("/api/artifacts/{id}/after-draft", yes_after_draft),
+        tap!("/api/artifacts/{id}/hold", hold_merge),
+        tap!("/api/artifacts/{id}/hold/end", end_hold),
         tap!("/api/artifacts/{id}/act", act),
         tap!("/api/actions/{id}/decline", decline_action),
         tap!("/api/actions/{id}/settle", settle_action),
         tap!("/api/tasks/{id}/rollouts", let_move),
         tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
+        tap!("/api/rollouts/{id}/end", end_flag),
         tap!("/api/links/{id}", change_link),
+        change(
+            "/api/links/earlier",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.allow_earlier(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/links/{id}/access", set_task_access),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),
@@ -245,8 +257,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/tasks/{id}/pull-request",
             async |State(app): Host<D>,
                    Path(id): Given,
-                   Query(Accepting { result }): Query<Accepting>| {
-                let would = app.desk.pull_request(&id, result.as_deref());
+                   Query(Accepting { result, change }): Query<Accepting>| {
+                let (result, change) = (result.as_deref(), change.as_deref());
+                let would = app.desk.pull_request(&id, result, change);
                 would.await.map(Json)
             },
         ),

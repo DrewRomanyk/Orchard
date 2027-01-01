@@ -136,6 +136,8 @@ struct ToLink {
     /// As the owner would write it, see [`Story::named`].
     names: String,
     role: String,
+    #[serde(default, rename = "allowChange")]
+    allow_change: bool,
 }
 
 /// What the owner wrote to a Lead before.
@@ -320,7 +322,8 @@ impl Visitor {
         for account in self.orchard.accounts().await? {
             self.let_spend(&account.id).await?;
         }
-        let (tasks, ()) = tokio::try_join!(self.add_all(), self.agree_to_kinds())?;
+        let (tasks, ()) =
+            tokio::try_join!(Box::pin(self.add_all()), Box::pin(self.agree_to_kinds()))?;
         let (projects, mut all) = tasks;
         for project in projects.values() {
             self.let_a_flag_go_on(project).await?;
@@ -350,14 +353,7 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            let links = told
-                .links
-                .iter()
-                .map(|link| Box::pin(self.link(task, link)));
-            tokio::try_join!(
-                try_join_all(links),
-                Box::pin(self.bring(task, told, told.to))
-            )?;
+            Box::pin(self.bring(task, told, told.to)).await?;
             if !told.rollout.is_empty() {
                 Box::pin(self.let_its_flag_move(task)).await?;
             }
@@ -583,21 +579,28 @@ impl Visitor {
     }
 
     async fn play_phases(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
-        if to == Stand::Design {
-            return Ok(());
-        }
         let account = self.account(&told.account);
         let asks = self.asks(told.asks.clone());
         let by_itself = to == Stand::Approved || told.tries.is_some();
-        let task = self
-            .approve(task, account, &asks, by_itself, told.tries)
-            .await?;
+        let approved = if to == Stand::Design {
+            None
+        } else {
+            Some(Box::pin(self.approve(task, account, &asks, by_itself, told.tries)).await?)
+        };
+        // Approval changes what the link card promises. It must not land between reading and confirming it.
+        if self.only.is_none() {
+            let links = told
+                .links
+                .iter()
+                .map(|link| Box::pin(self.link(task, link)));
+            try_join_all(links).await?;
+        }
+        let Some(task) = approved else { return Ok(()) };
         if to == Stand::Approved {
             return Ok(());
         }
         if told.tries.is_some() {
-            self.wait(&task, 0, |phase| is_proposed(phase) && !goes_back(phase))
-                .await?;
+            Box::pin(self.wait(&task, 0, |phase| is_proposed(phase) && !goes_back(phase))).await?;
         } else {
             self.start(&task, 0, account, &asks).await?;
         }
@@ -606,7 +609,7 @@ impl Visitor {
                 PhaseStatus::Working => phase.save.is_some(),
                 status => status == PhaseStatus::Continue && phase.handoff_blocked.is_none(),
             };
-            let now = self.wait(&task, 0, begun).await?;
+            let now = Box::pin(self.wait(&task, 0, begun)).await?;
             let phase = &now.phase_details[0];
             return match phase.status {
                 PhaseStatus::Continue => self.go_on(&now, phase, account, &asks).await,
@@ -620,11 +623,11 @@ impl Visitor {
         };
         if to >= Stand::Result {
             let handed = |phase: &Phase| phase.result.is_some();
-            self.wait(&task, 0, handed).await?;
+            Box::pin(self.wait(&task, 0, handed)).await?;
             self.handed_in.send_modify(|now| *now += 1);
         }
         loop {
-            let now = self.wait(&task, 0, asks_or_ends).await?;
+            let now = Box::pin(self.wait(&task, 0, asks_or_ends)).await?;
             let phase = &now.phase_details[0];
             if phase.status == PhaseStatus::Continue && to > Stand::Continue {
                 match self.go_on(&now, phase, account, &asks).await {
@@ -641,11 +644,11 @@ impl Visitor {
         }
         for position in 0..task.phase_details.len() {
             if position > 0 {
-                let now = self.orchard.task(&task.summary.id).await?;
+                let now = Box::pin(self.orchard.task(&task.summary.id)).await?;
                 self.start(&now, position, account, &asks).await?;
             }
-            let done = self.wait(&task, position, is_proposed).await?;
-            self.accept(&done.phase_details[position]).await?;
+            let done = Box::pin(self.wait(&task, position, is_proposed)).await?;
+            Box::pin(self.accept(&done, position)).await?;
             if told.is_small {
                 self.leave_out_the_rest(&task).await?;
                 break;
@@ -688,9 +691,12 @@ impl Visitor {
             asks: asks.clone(),
             tries,
             checks_accept: None,
+            request_checks: None,
             checks_shown: None,
         };
         let approval = Approval {
+            access: None,
+            effects: None,
             request_id: Self::tap(),
             revision: 1,
             newest: 1,
@@ -707,9 +713,10 @@ impl Visitor {
             drafts: None,
             optional: None,
             rollouts: None,
+            changes: None,
         };
         let id = &task.summary.id;
-        self.orchard.approve(&self.owner, id, approval).await
+        Box::pin(self.orchard.approve(&self.owner, id, approval)).await
     }
 
     /// Another task can be merged meanwhile, and then this one starts from something newer. A busy
@@ -741,7 +748,7 @@ impl Visitor {
                 keep: None,
                 design: None,
             };
-            begun = self.orchard.start(&self.owner, &phase.id, start).await;
+            begun = Box::pin(self.orchard.start(&self.owner, &phase.id, start)).await;
             match &begun {
                 Err(refusal) if is_for_now(refusal) => sleep(BETWEEN).await,
                 _ => break,
@@ -777,11 +784,12 @@ impl Visitor {
             newer_base: None,
             design: None,
         };
-        self.orchard.resume(&self.owner, &phase.id, resume).await?;
+        Box::pin(self.orchard.resume(&self.owner, &phase.id, resume)).await?;
         Ok(())
     }
 
-    async fn accept(&self, phase: &Phase) -> Reply<()> {
+    async fn accept(&self, shown: &Task, position: usize) -> Reply<()> {
+        let phase = &shown.phase_details[position];
         let Some(result) = &phase.result else {
             return Ok(());
         };
@@ -791,6 +799,11 @@ impl Visitor {
             attempt: check.attempt,
         };
         let accept = ResultDecision {
+            effects: shown
+                .change
+                .after_acceptance
+                .as_ref()
+                .map(|after| after.facts(super::super::owner::Acceptance::Plain)),
             request_id: Self::tap(),
             result_id: result.id.clone(),
             commit: result.commit.clone(),
@@ -809,19 +822,23 @@ impl Visitor {
 
     async fn leave_out_the_rest(&self, task: &Task) -> Reply<()> {
         let id = &task.summary.id;
-        let rest = self.orchard.task(id).await?.rest;
+        let shown = self.orchard.task(id).await?.change;
+        let rest = shown.rest;
         let leave = LeaveOut {
+            effects: shown
+                .after_ending
+                .map(|after| after.facts(super::super::owner::Acceptance::Ending)),
             request_id: Self::tap(),
             rest: rest.expect("its first phase is accepted"),
         };
-        self.orchard.leave_out(&self.owner, id, leave).await?;
+        Box::pin(self.orchard.leave_out(&self.owner, id, leave)).await?;
         Ok(())
     }
 
     /// Opens the pull request as Orchard suggests it. Gives the ID of what it became.
     async fn send(&self, task: &Task) -> Reply<String> {
         let (desk, id) = (&self.orchard, &task.summary.id);
-        let shown = desk.pull_request(id, None).await?;
+        let shown = desk.pull_request(id, None, None).await?;
         let send = SendPullRequest {
             request_id: Self::tap(),
             sends: shown.sends,
@@ -1033,7 +1050,36 @@ impl Visitor {
             wants: vec![],
             phase_id: None,
         };
-        desk.link_artifact(owner, link).await.map(drop)
+        let mut artifact = desk.link_artifact(owner, link).await?;
+        if !told.allow_change {
+            return Ok(());
+        }
+        for _ in 0..TRIES {
+            let link = artifact
+                .summary
+                .links
+                .iter()
+                .find(|link| &link.task_id == task_id);
+            if let Some(link) = link
+                && let Some(access) = &link.access
+                && access.change == Some(false)
+            {
+                let allow = SetTaskAccess {
+                    request_id: Self::tap(),
+                    number: link.number,
+                    shown: access.shown.clone(),
+                    action: "change".into(),
+                    allow: true,
+                };
+                match desk.set_task_access(owner, &link.id, allow).await {
+                    Err(refusal) if matches!(refusal.error, Problem::Outdated) => {}
+                    done => return done.map(drop),
+                }
+            }
+            sleep(BETWEEN).await;
+            artifact = desk.artifact(&artifact.summary.id).await?;
+        }
+        Err(too_slow())
     }
 
     /// As the page shows it once everything that the design names is linked and was read.
@@ -1215,7 +1261,8 @@ impl Visitor {
         until: impl Fn(&Phase) -> bool,
     ) -> Reply<Task> {
         for _ in 0..TRIES {
-            let now = self.orchard.task(&task.summary.id).await?;
+            // Each wait in play_phases would otherwise reserve a full task read on the worker stack.
+            let now = Box::pin(self.orchard.task(&task.summary.id)).await?;
             if until(&now.phase_details[position]) {
                 return Ok(now);
             }

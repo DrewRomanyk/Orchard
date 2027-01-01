@@ -151,6 +151,13 @@ pub struct Step {
         skip_serializing_if = "Option::is_none"
     )]
     pub designs: Option<bool>,
+    /// Members of one such phase all read the same accepted commit.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parallel: Option<bool>,
     /// Set to true for a step in the middle of a phase that the agent of the phase must not do.
     #[serde(
         default,
@@ -268,6 +275,8 @@ struct PhaseFile {
     optional: Option<String>,
     #[serde(default, deserialize_with = "not_null")]
     designs: Option<bool>,
+    #[serde(default, deserialize_with = "not_null")]
+    parallel: Option<bool>,
     #[serde(deserialize_with = "objects")]
     steps: Vec<Step>,
 }
@@ -502,7 +511,7 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
         if let Some(when) = &phase.optional {
             check_line(&format!("optional of phase {number}"), when, LONGEST_WHEN)?;
         }
-        check_phase(&phase.steps).map_err(|why| format!("phase {number} {why}"))?;
+        check_phase(&phase).map_err(|why| format!("phase {number} {why}"))?;
         for (step, at) in phase.steps.into_iter().zip(1..) {
             not_named(&step)?;
             places.push(format!("step {at} of phase {number}"));
@@ -510,6 +519,7 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
                 phase: Some(phase.name.clone()),
                 phase_optional: phase.optional.clone(),
                 designs: phase.designs,
+                parallel: phase.parallel,
                 ..step
             });
         }
@@ -560,6 +570,9 @@ fn check_design_phase(phases: &[PhaseFile]) -> Checked {
 
 /// Only a snapshot says at the step where it belongs.
 fn not_named(step: &Step) -> Checked {
+    ensure(step.parallel.is_none(), || {
+        format!("{UNKNOWN_FIELD} 'parallel'")
+    })?;
     ensure(step.designs.is_none(), || {
         format!("{UNKNOWN_FIELD} 'designs'")
     })?;
@@ -570,7 +583,33 @@ fn not_named(step: &Step) -> Checked {
 }
 
 /// Who does a step has to be clear from the file alone.
-fn check_phase(steps: &[Step]) -> Checked {
+fn check_phase(phase: &PhaseFile) -> Checked {
+    let steps = &phase.steps;
+    if let Some(parallel) = phase.parallel {
+        ensure(
+            parallel
+                && (2..=4).contains(&steps.len())
+                && phase.optional.is_none()
+                && phase.designs.is_none()
+                && steps.iter().all(|step| {
+                    step.read_only
+                        && step.is_review()
+                        && step.optional.is_none()
+                        && step.own_agent.is_none()
+                }),
+            || {
+                "needs two to four readOnly reviews for parallel, without optional, designs or ownAgent".into()
+            },
+        )?;
+        let names: BTreeSet<_> = steps.iter().map(|s| &s.name).collect();
+        return ensure(
+            steps
+                .iter()
+                .flat_map(|step| step.earlier_results.iter().flatten())
+                .all(|name| !names.contains(name)),
+            || "has earlierResults naming a parallel reviewer of the same phase".into(),
+        );
+    }
     let Some(first) = steps.first() else {
         return Err("has no steps".into());
     };

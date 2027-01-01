@@ -11,9 +11,19 @@ use crate::artifact::{
 /// In a fixed text it stands for the version that the yes is about.
 const VERSION: &str = "{version}";
 
+/// Only an explicit declaration can give plain words their own permission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    Comment,
+    Merge,
+    #[default]
+    Change,
+}
+
 /// An action as its kind describes it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Action {
+    pub effect: Option<Effect>,
     pub name: String,
     pub title: String,
     pub says: String,
@@ -929,16 +939,22 @@ impl Effective {
         check_input(&self.inputs, given)?;
         let mut all = given.clone();
         for (input, value) in &self.fixed {
-            let value = match text(input, value) {
-                Some(text) => Value::Text(text.replace(VERSION, version)),
-                None => value.clone(),
-            };
+            let value = at_version(input, value, version);
             if !input.takes(&value) {
                 return Err(format!("{} cannot be this value.", input.title));
             }
             all.insert(input.name.clone(), value);
         }
         Ok(all)
+    }
+
+    /// What is fixed, as the program gets it for this version. Without a version it is as the owner wrote it.
+    pub fn fixed_at(&self, version: Option<&str>) -> Values {
+        let fixed = self.fixed.iter().map(|(input, value)| {
+            let value = version.map_or_else(|| value.clone(), |one| at_version(input, value, one));
+            (input.name.clone(), value)
+        });
+        fixed.collect()
     }
 
     /// The part of it that somebody said.
@@ -958,6 +974,13 @@ fn credit(account: Option<&str>) -> String {
     match account.map(str::trim).filter(safe) {
         Some(name) => format!("From Orchard, for {name}\n\n"),
         None => "From Orchard\n\n".into(),
+    }
+}
+
+fn at_version(input: &Input, value: &Value, version: &str) -> Value {
+    match text(input, value) {
+        Some(text) => Value::Text(text.replace(VERSION, version)),
+        None => value.clone(),
     }
 }
 
@@ -1016,6 +1039,16 @@ pub fn same_as(
         }
     }
     None
+}
+
+/// A slash command or mention can address a bot even when no later outcome was declared.
+pub fn addresses_a_bot(values: &Values) -> bool {
+    values.values().any(|one| match one {
+        Value::Text(text) => signs(&crate::needs_person::without_links(&text.to_lowercase()))
+            .iter()
+            .any(|word| word.starts_with(['/', '@'])),
+        _ => false,
+    })
 }
 
 /// How to recognize the orders in a text, whatever else stands in them: by each command such as `/merge`
@@ -1081,6 +1114,7 @@ fn lines(text: &str) -> impl Iterator<Item = String> {
 
 fn of_kind(action: &Action) -> Effective {
     let Action {
+        effect: _,
         name,
         title,
         says,
@@ -2075,6 +2109,23 @@ mod tests {
                 here.action(name).and_then(|one| one.rests.as_ref()),
                 Some(&all[0].why)
             );
+        }
+    }
+
+    #[test]
+    fn a_link_in_plain_words_is_not_a_command() {
+        let command = |text: &str| {
+            addresses_a_bot(&Values::from([("text".into(), Value::Text(text.into()))]))
+        };
+        assert!(!command("See https://example.org/a"));
+        assert!(!command("See [this](https://example.org/repo/merge/1)"));
+        for text in [
+            "/ci run",
+            "See https://example.org/a, /ci run",
+            "Quoted: `/CI run`",
+            "@bot test",
+        ] {
+            assert!(command(text), "{text}");
         }
     }
 }

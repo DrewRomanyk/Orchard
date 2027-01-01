@@ -101,6 +101,7 @@ impl Snapshot {
                     phase: None,
                     phase_optional: None,
                     designs: None,
+                    parallel: None,
                     optional: None,
                     review: None,
                     own_agent: Some(true),
@@ -140,6 +141,7 @@ impl Snapshot {
         let phase = |name: &str, designs, steps| PhaseFile {
             name: name.into(),
             designs,
+            parallel: None,
             optional: None,
             steps,
         };

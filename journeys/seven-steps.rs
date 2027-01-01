@@ -489,18 +489,57 @@ fn send_and_merge(orchard: &Orchard, task: &str) {
 /// running demo holds its own, and a folder without the proof of a demo can be anybody's.
 #[test]
 fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
+    use std::{os::unix::process::ExitStatusExt, process::Stdio};
+
     let place = Place::new();
     let temporary = place.path("temporary");
     fs::create_dir(&temporary).unwrap();
-    let start = || Orchard::demo_in(&temporary);
-    let folder = |demo: &Orchard| {
-        let repo = demo.get("/api/projects")[0]["repo"].clone();
-        Path::new(text(&repo)).parent().unwrap().to_owned()
+    // Both Hosts have their real demo folders, keys and locks before either fills the story.
+    let start = || {
+        let mut command = Command::new(own(env!("CARGO_BIN_EXE_orchard")));
+        command
+            .args(["serve", "--demo", "--port", "0", "--web", "/nowhere"])
+            .env_clear()
+            .env("HOME", std::env::home_dir().unwrap())
+            .env("PATH", path())
+            .env("TMPDIR", &temporary)
+            .env("ORCHARD_LIMITS", LIMITS)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command
     };
-    let (running, killed) = (start(), start());
-    let (kept, left) = (folder(&running), folder(&killed));
-    killed.signal("-KILL");
-    killed.died();
+    let folder = |except: Option<&Path>| {
+        let folders: Vec<_> = fs::read_dir(&temporary)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|one| Some(one.as_path()) != except && one.join("data").is_dir())
+            .collect();
+        assert_eq!(folders.len(), 1, "{folders:?}");
+        let folder = &folders[0];
+        assert!(folder.join("data/private/host.key").is_file());
+        folder.clone()
+    };
+    struct Starting(std::process::Child);
+    impl Drop for Starting {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let (at, held) = Hold::at(&place, "data opened");
+    held.on();
+    let mut running = Starting(start().env("ORCHARD_HOLD_AT", at).spawn().unwrap());
+    held.until_there();
+    let kept = folder(None);
+    let lock = fs::File::open(kept.join("data/host.lock")).unwrap();
+    assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+    drop(lock);
+    let killed = start()
+        .env("ORCHARD_DIE_AT", "data opened")
+        .status()
+        .unwrap();
+    assert_eq!(killed.signal(), Some(9), "{killed}");
+    let left = folder(Some(&kept));
     assert!(left.join("data").is_dir());
     // Everything of a demo, each time without one thing that proves it.
     let copy = |name: &str, without: &str| {
@@ -525,13 +564,22 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
         copy("orchard-demo-00000003", "data/private/host.key"),
     ];
 
-    let next = start();
+    let next = Orchard::demo_in(&temporary);
+    let repo = next.get("/api/projects")[0]["repo"].clone();
+    let current = Path::new(text(&repo)).parent().unwrap().to_owned();
     assert!(!left.exists());
-    for folder in others.iter().chain([&kept, &folder(&next)]) {
+    for folder in others.iter().chain([&kept, &current]) {
         assert!(folder.join("data").is_dir(), "{folder:?}");
     }
     assert!(next.stop().success());
-    assert!(running.stop().success());
+    let stopped = Command::new("/bin/kill")
+        .arg("-INT")
+        .arg(running.0.id().to_string())
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    held.go_on();
+    assert!(running.0.wait().unwrap().success());
     assert!(!kept.exists());
 }
 
@@ -566,6 +614,7 @@ fn the_demo_has_things_outside_that_really_change() {
 
     // The owner switches the flag on, and their rule takes the next step by itself.
     let flag = of("Show free places before signing in", "orchard/flag-file");
+    assert_eq!(orchard.get(&flag)["links"][0]["access"]["change"], true);
     act(
         &flag,
         "switch",

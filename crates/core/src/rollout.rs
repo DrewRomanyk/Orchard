@@ -4,11 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::artifact::{Measured, Measurement};
-
-/// How a block of a design begins that names a flag, and how it ends.
-const BEGINS: &str = "```rollout";
-const ENDS: &str = "```";
+use crate::{
+    artifact::{Measured, Measurement},
+    block,
+};
 
 const HOUR: i64 = 60 * 60_000;
 const MOST_STEPS: usize = 10;
@@ -106,7 +105,7 @@ pub enum CleanUp {
 /// Every flag that a design names. The error says in words what is missing, and such a design cannot be
 /// approved.
 pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
-    let blocks = blocks(design)?;
+    let blocks = block::all(design, &SCHEDULE)?;
     let all: Vec<Schedule> = blocks
         .iter()
         .map(|block| Schedule::read(block))
@@ -118,47 +117,17 @@ pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
     }
 }
 
-/// The text of each block. One that a reader could take for a schedule and Orchard not is refused, so
-/// that nobody approves a schedule that is none.
-fn blocks(design: &str) -> Result<Vec<String>, String> {
-    // The page draws each of these as the end of a line.
-    let design = design.replace("\r\n", "\n");
-    let design = design.replace(['\r', '\u{2028}', '\u{2029}'], "\n");
-    let mut all = Vec::new();
-    let mut open: Option<Vec<&str>> = None;
-    for line in design.lines() {
-        match &mut open {
-            Some(_) if line.trim_end() == ENDS => {
-                all.extend(open.take().map(|lines| lines.join("\n")));
-            }
-            Some(lines) => lines.push(line),
-            None if line.trim_end() == BEGINS => open = Some(Vec::new()),
-            None if looks_like_one(line) => {
-                return Err(format!(
-                    "A schedule begins with a line that is only “{BEGINS}”, and this has “{}”.",
-                    line.trim()
-                ));
-            }
-            None => {}
-        }
-    }
-    match open {
-        Some(_) => Err("The schedule for a flag does not end.".into()),
-        None => Ok(all),
-    }
-}
-
-/// Also one in a list, with another word beside it, or with no word at all.
-fn looks_like_one(line: &str) -> bool {
-    let of_a_list = |c: char| c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c);
-    let line = line.trim_start_matches(of_a_list);
-    let rest = line.trim_start_matches(['`', '~']);
-    let word = rest.to_lowercase();
-    let mut words = word.split(|c: char| !c.is_alphanumeric());
-    let has_steps = |text: &str| steps(text.trim()).is_ok();
-    line.len() - rest.len() >= 3 && words.any(|word| word == "rollout")
-        || line.strip_prefix("steps:").is_some_and(has_steps)
-}
+const SCHEDULE: block::Sort = block::Sort {
+    begins: "```rollout",
+    is: "A schedule",
+    no_end: "The schedule for a flag does not end.",
+    looks_like_one: |line, words| {
+        let has_steps = |text: &str| steps(text.trim()).is_ok();
+        let words = words.unwrap_or_default().to_lowercase();
+        let mut words = words.split(|c: char| !c.is_alphanumeric());
+        words.any(|word| word == "rollout") || line.strip_prefix("steps:").is_some_and(has_steps)
+    },
+};
 
 const FLAG: &str = "flag";
 const WITH: &str = "with";
@@ -567,7 +536,7 @@ pub enum Live {
     Not(String),
     /// Also if nobody looked.
     CannotTell(String),
-    /// The design names no source. This is the change that the owner is asked about.
+    /// No source can tell. This is what the owner is asked about, with a space between several changes.
     OwnerSays(String),
     Yes,
 }

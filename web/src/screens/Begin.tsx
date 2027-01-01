@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
@@ -17,6 +18,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { accountName, afterInterrupt, checkWord, count, GOES_ON_SOON, hasFailed, howItEnded, isGoingOn, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence, whatItDoes } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { ChangeReviewers } from "./Approve.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
@@ -55,7 +57,7 @@ function what(task: Task, phase?: Phase): [string, ReactNode][] {
     ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
     ))}</ul>]] as [string, ReactNode][] : []),
-    ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
+    ...(phase?.save ? [["Newest save", <><Commit task={task} phase={phase} commit={phase.save.commit} />: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", yes ? <>{text} {nameOf(task, yes.revision)}, {done} <When at={yes.at} /></> : `Nothing ${done} yet`],
   ];
@@ -274,13 +276,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
+      {(tries || after?.stuck || phase.handoffBlocked || last?.atLimit || phase.status === "stopped" || last && hasFailed(last)) && <ChangeReviewers view={view} name={phase.name} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
       {goesOn && (goesOn.stuck ? <Stuck kept={task.kept} what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {after?.says !== undefined && <p className="note"><Why text={after.says} kept={task.kept} /></p>}
       {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
-      {phase.limitIsOver && <p className="note">The limit has reset. You can continue now.</p>}
+      {phase.limitIsOver && <p className="note">That limit no longer applies. You can continue now.</p>}
       {after?.next === "taps" && after.says === undefined && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
       {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
       {reviews && <p>{anew && `An agent reads ${anew} from the beginning. `}You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve {reviews} as it is</button>.</p>}

@@ -635,3 +635,65 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();
   await audit(page);
 });
+
+for (const when of ["before launch", "while reading"] as const) test(`a missing reviewer leads back to the one approval without changing it, ${when}`, async ({ page, orchard }) => {
+  const names = ["Code", "Tests"];
+  const steps = names.map((name) => step(name, "Review", true, { optional: true, parallel: true, review: true }));
+  const task = optional(orchard.mock, [step("Build", "Build", false), ...steps],
+    names.map((name) => ({ part: "step", name, on: true, reviewGroup: "Review", worth: "Check " + name, may: "Read only." })));
+  const at = new Date().toISOString();
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at };
+  for (const phase of task.phaseDetails) {
+    phase.status = phase.name === "Build" ? "done" : "ready";
+    delete phase.blockedBy;
+  }
+  const code = task.phaseDetails[1]!;
+  if (when === "before launch") {
+    task.startsItself = { number: 1, accountId: "acc-codex", holds: true, says: "Code starts by itself.", by: "Sam", triesUsed: 0, at,
+      phaseIds: [code.id], tries: 0, stuck: "Codex has reached its limit for now." };
+  } else {
+    code.status = "continue";
+    code.run = { ...orchard.mock.phase("t-drafts-build")[0].run!, ending: "failed", endedAt: at, atLimit: true };
+  }
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("list", { name: "Reviewers", exact: true })).toContainText("Code · Missing");
+  await page.getByRole("button", { name: "Change reviewers" }).click();
+  await expect(approve(page).getByRole("checkbox", { name: "Include Code reviewer" })).toBeChecked();
+  await approve(page).getByRole("checkbox", { name: "Include Code reviewer" }).click();
+  await expect(approve(page).getByRole("checkbox", { name: "Include Tests reviewer" })).toBeDisabled();
+  expect(taps(orchard)).toHaveLength(0);
+  await (await startLater(page)).click();
+  await expect(way(page)).not.toContainText("Code");
+  expect(taps(orchard)).toMatchObject([{ optional: [{ name: "Code", on: false }, { name: "Tests", on: true }] }]);
+});
+
+for (const elsewhere of [false, true]) test(elsewhere ? "a new effect after switching off the remaining steps must be read first" : "switching off the remaining steps shows what the earlier result will do", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
+  task.phaseDetails.forEach((phase, i) => (phase.status = i < 3 ? "done" : "ready"));
+  const last = task.phaseDetails[2]!;
+  last.result = structuredClone(orchard.mock.task("t-index").phaseDetails[0]!.result!);
+  const effect = { fact: { kind: "open" as const, target: "tide/timer", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
+  task.afterEnding = { endsWith: last.result.id, accept: [effect], onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "" };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(dock(page)).not.toContainText(effect.says);
+  await box(approve(page), "Log check").click();
+  await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(effect.says);
+  await expect(news(page)).toHaveCount(0);
+  const changed = { ...effect, fact: { ...effect.fact, kind: "draft" as const }, says: "Can open a draft in tide/timer." };
+  if (elsewhere) {
+    task.afterEnding.accept = [changed];
+    orchard.mock.changed([task.id]);
+    await expect(news(page)).toContainText("what approving does");
+    const yes = dock(page).getByRole("button", { name: /^Approve/ }).first();
+    await expect(yes).toBeDisabled();
+    expect(taps(orchard)).toEqual([]);
+    await news(page).getByRole("button", { name: "I read what changed" }).click();
+    await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(changed.says);
+  }
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [elsewhere ? changed.fact : effect.fact], optional: [{ on: true }, { on: false }] }]);
+});

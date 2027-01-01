@@ -25,11 +25,16 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | `checks` | Check runs and commit statuses of the newest commit, and of the test merge that GitHub makes of it and its target branch. If that has any, the required ones have to pass there. `passed`: each one that is required succeeded, and none failed. `passed_some_skipped`: a required one was skipped or neutral, which is enough for GitHub. If none is required, each skipped one counts. `none`: there is none, and none is required. |
 | `checks_ended_well` | `true` if `checks` is `passed` or `passed_some_skipped`, `false` if a check failed or runs or there is none, unknown if `checks` is. Without it, a repository that demands no check would be "ready" in the minute before its first check appears. |
 | `merge` | `mergeStateStatus`. `ready_without_all_checks`: only checks that are not required did not pass. `not_allowed_yet`: a rule of the branch blocks it. `needs_update`: the rules want the newest commits of the target branch first. |
+| `checks_running` | Jobs at work, plus workflows in the queue or between jobs with none at work yet. |
+| `checks_failed` | Only the conclusion or state `failure`. It goes back to the agent. |
+| `checks_stopped` | `cancelled`, `timed_out`, `action_required`, `stale`, `startup_failure`, and `error` of a commit status, which GitHub gives if a service broke. The owner looks. |
+| `checks_not_run` | `skipped` and `neutral`, and a required one that nobody reported for this commit |
 | `not_passed` | The names of the checks that did not pass, for the question before a merge. |
 | `changes_requested` | People and apps that may write and want changes. |
 | `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
 | `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and apps can too, and that does not count here. An account of a machine that is no app looks like a person. |
 | `asked_without_approval` | How many people and teams were asked for a review and have not approved the newest commit since. See [below](#who-was-asked-and-has-not-approved). |
+| `on_hold`, `held_by` | Whether a label says that nobody should merge it, and who set that. See [below](#on-hold). |
 | `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
 | `changedAt` | `updatedAt`. A push moves it, also one that brings an earlier commit back. An answer with an earlier one than the last is [an old answer](../../contracts/artifact/README.md#an-old-answer). |
 
@@ -42,6 +47,14 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 - **The panel names them** below "Reviews", because a rule can wait for somebody who is not on GitHub's list any more.
 - If a list is cut off or somebody asked is not shown, the number is unknown, and nothing happens by itself.
 - **A team needs the right `read:org`.** Without it GitHub shows `null` for the team. `gh auth refresh --scopes read:org` adds it, and a token of your own needs "Members: read" of the organization. We have not seen a real team's review yet, only recorded answers.
+
+## On hold
+
+**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge`, `DoNotMerge` and `donotmerge`, and `hold` finds `status: on-hold` and no `threshold`. `onhold` is one word, so `on hold` is an entry of its own. An entry without a letter, such as `🛑`, holds as it stands. A dash alone means that no label holds.
+
+- Who set it is in the last hundred `LabeledEvent` of the timeline. If it is older, the words say that GitHub does not say it.
+- **If GitHub shows only a part of the labels, and none of those holds, it is unknown.** Orchard then merges nothing.
+- `act.mjs` reads the labels and the newest commit once more as the last thing before a merge, also before it puts one in the merge queue and before a comment that Orchard calls a merge, such as `/merge` for a bot. If the commit is another one, nothing goes out. A label that comes later than that is not seen, and in the queue GitHub goes on without Orchard. GitHub compares the commit of a merge once more, but not of a comment.
 
 ## One check by its name
 
@@ -62,6 +75,7 @@ An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner
   - if the test merge has checks, but a required one stands only at the newest commit.
   - if a rule names an app and there is only a commit status of that name, because GitHub does not say which app wrote it.
 - **Only the newest run of a workflow meets a requirement,** and only if a push, a pull request, a review or a deployment started it. Runs that somebody started by hand are left out, as at GitHub.
+- **A cancelled run or job can be replaced** by a higher run number on the same commit, workflow and event. [Which answers count](../../docs/decisions/012-who-decides.md).
 - **A merge although a check did not pass** needs its name in the input `despite`. The question begins with those names, and the program refuses if another one failed since.
 - **What it opened counts only once Orchard found it itself,** with the branch and the commit that Orchard pushed. So `create.mjs` tries nothing twice and looks for nothing.
 - **`was_draft` and `drafts_again` come from GitHub's own history,** because your rules rest at a pull request that ever was a draft until you say yes to it. The program asks for the number of entries and never counts a list that can be cut off. If GitHub keeps a part of that back, both are unknown, and nothing happens by itself. We have not seen the server of a company yet.

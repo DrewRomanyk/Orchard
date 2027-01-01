@@ -2,7 +2,7 @@
   "why": "A check of another app with the same name does not count, and nothing passed if somebody cannot know what has to",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -53,12 +53,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -83,7 +84,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -114,6 +115,10 @@
               "checks": "waiting",
               "checks_ended_well": false,
               "not_passed": "safety",
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "safety",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -136,6 +141,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -193,7 +200,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -244,12 +251,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -285,7 +293,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -316,6 +324,10 @@
               "checks": "passed",
               "checks_ended_well": true,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -338,6 +350,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -395,7 +409,7 @@
       "events": ["checks_passed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -446,12 +460,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -473,7 +488,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -504,6 +519,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -526,6 +545,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -571,7 +592,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -619,12 +640,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -649,7 +671,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -680,6 +702,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -702,6 +728,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -747,7 +775,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -801,12 +829,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -831,7 +860,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -862,6 +891,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -884,6 +917,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -929,7 +964,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -980,12 +1015,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -1010,7 +1046,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -1041,6 +1077,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -1063,6 +1103,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1108,7 +1150,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1156,12 +1198,13 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -1186,7 +1229,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -1217,6 +1260,10 @@
               "checks": "waiting",
               "checks_ended_well": false,
               "not_passed": "safety",
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "safety",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -1239,6 +1286,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },

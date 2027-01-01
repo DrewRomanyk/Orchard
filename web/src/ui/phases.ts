@@ -1,5 +1,6 @@
 import type { Agent, PlannedAgent, ArtifactSummary, Designing, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
+import { openedFor, wholeOf } from "./changes.ts";
 import { counts, outside } from "./points.ts";
 import { nameOf as nameOfText } from "./design.ts";
 import { tabOf } from "./tabs.ts";
@@ -36,8 +37,8 @@ export interface TaskPhase {
 
 export const isFlag = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "flag";
 const isPull = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "pull_request";
-/** Those that Orchard did not open itself. The one that it opened stands with what it sent. */
-export const pullsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isPull(artifact) && !(task.pullRequest?.state === "opened" && task.pullRequest.artifactId === artifact.id));
+/** Those that Orchard did not open itself. One that it opened stands with what it sent. */
+export const pullsOf = (task: Task): TaskArtifact[] => { const own = openedFor(task); return task.artifacts.filter(({ artifact }) => isPull(artifact) && !own.has(artifact.id)); };
 export const hasOwnPart = (artifact: Pick<ArtifactSummary, "icon">): boolean => isFlag(artifact) || isPull(artifact);
 export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
 export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0 || task.rollouts.length > 0 || (task.rolloutPlans?.plans.length ?? 0) > 0;
@@ -225,12 +226,23 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   // Its schedule can get another yes, but that says nothing about how far the flag is.
   if (moved.length === 0 && rollouts.some(({ state }) => state === "left")) return [];
   const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag, state: undefined }));
-  return all.flatMap(({ id, flag, steps, state }) => steps.map(({ share, is }, i): PhaseStep => ({
-    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later", ...(is === "now" && { opens: state === "opens" }),
-  })));
+  const stands = { over: "past", now: "now", next: "later" } as const;
+  return all.flatMap((one) => {
+    const { id, flag, steps, state } = one;
+    const end = "end" in one && one.end && !one.end.kept ? one.end : undefined;
+    const named = (word: string) => (all.length > 1 ? `${flag}: ${word}` : word);
+    return [
+      ...steps.map(({ share, is }, i): PhaseStep => ({ key: `${id}-${i}`, word: named(share), is: is ? stands[is] : "later", ...(is === "now" && { opens: state === "opens" }) })),
+      ...(end ? [
+        { key: `${id}-code`, word: named("Out of the code"), is: stands[end.outOfCode] },
+        { key: `${id}-gone`, word: named("Delete the flag"), is: stands[end.deleted] },
+      ] : []),
+    ];
+  });
 }
 
-export function rolloutSteps(task: Task): PhaseStep[] {
+export function rolloutSteps(of: Task): PhaseStep[] {
+  const task = wholeOf(of);
   const steps = scheduled(task);
   if (steps.length > 0) return steps;
   const flags = flagsOf(task);
@@ -265,7 +277,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish" || kind === "to_open" || kind === "to_settle") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open" || kind === "to_merge" || kind === "to_settle") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;

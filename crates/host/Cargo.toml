@@ -61,10 +61,6 @@ name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 
 [[test]]
-name = "closed-room"
-path = "../../journeys/closed-room.rs"
-
-[[test]]
 name = "after-a-limit"
 path = "../../journeys/after-a-limit.rs"
 
@@ -171,6 +167,10 @@ path = "../../journeys/room-on-the-disk.rs"
 [[test]]
 name = "held-checks"
 path = "../../journeys/held-checks.rs"
+
+[[test]]
+name = "one-agent-several-changes"
+path = "../../journeys/one-agent-several-changes.rs"
 
 [[test]]
 name = "build-on-others"

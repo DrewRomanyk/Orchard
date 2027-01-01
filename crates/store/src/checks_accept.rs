@@ -18,6 +18,7 @@ use crate::{
     commands::Touches,
     lead_accepts::{Facts, Ran, UNREADABLE, kept, ran},
     needs_person::{About, held},
+    request_checks,
     results::{Decided, Proposal},
     tries::goes_back,
     values::json,
@@ -39,12 +40,12 @@ pub struct ToAccept {
 
 /// The newest result of this step, if the checks can accept it under this yes and Orchard did not look at
 /// it yet. Its checks can still run, and a no can still go back to the agent first.
-pub(crate) async fn waits_for_checks(
+async fn waits_for_checks(
     tx: &mut SqliteConnection,
     space: &str,
     one: &Beforehand,
     phase: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, String)>> {
     let covers = one.begun.iter().any(|named| named.id == phase);
     if !one.checks_accept || one.ended.is_some() || !covers {
         return Ok(None);
@@ -52,7 +53,7 @@ pub(crate) async fn waits_for_checks(
     type Row = (String, bool, bool, Option<String>);
     let found: Option<Row> = sqlx::query_as(
         "SELECT r.id, p.review, p.designs, (SELECT l.phase FROM phase_facts l WHERE l.space=f.space
-            AND l.task=f.task AND l.position>f.position ORDER BY l.position LIMIT 1)
+            AND l.task=f.task AND l.line=f.line AND l.position>f.position ORDER BY l.position LIMIT 1)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
             AND r.files=f.files AND r.publication=f.publication
@@ -64,15 +65,15 @@ pub(crate) async fn waits_for_checks(
     .bind(phase)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((result, is_review, designs, next)) = found else {
+    let Some((result, is_review, designs, Some(next))) = found else {
         return Ok(None);
     };
     let step = Step {
         is_review,
         designs,
-        next_follows: next.is_some_and(|next| one.phases.iter().any(|named| named.id == next)),
+        next_follows: one.phases.iter().any(|named| named.id == next),
     };
-    Ok(checks_may_accept(step).then_some(result))
+    Ok(checks_may_accept(step).then_some((result, next)))
 }
 
 /// The yes that lets the checks accept this result now, or `None` if it is not its turn: a pause, a check
@@ -86,7 +87,10 @@ async fn is_due(
     let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
         return Ok(None);
     };
-    if waits_for_checks(tx, space, &one, phase).await?.as_deref() != Some(result) {
+    if waits_for_checks(tx, space, &one, phase)
+        .await?
+        .is_none_or(|(id, _)| id != result)
+    {
         return Ok(None);
     }
     let rests: bool = sqlx::query_scalar(
@@ -100,7 +104,9 @@ async fn is_due(
     .bind(resuming)
     .fetch_one(&mut *tx)
     .await?;
-    let rests = rests || goes_back(tx, space, phase).await?;
+    let rests = rests
+        || goes_back(tx, space, phase).await?
+        || request_checks::holds(tx, space, task, phase).await?;
     Ok((!rests).then_some(one))
 }
 
@@ -115,10 +121,12 @@ pub(crate) async fn choice(
     if one.ended.is_some() || one.phases.is_empty() || one.answers {
         return Ok(vec![]);
     }
-    let steps: Vec<(String, bool, bool, bool)> = sqlx::query_as(
+    type Row = (String, bool, bool, bool, Option<String>);
+    let steps: Vec<Row> = sqlx::query_as(
         "SELECT f.phase, p.review, p.designs, f.accepted OR f.left_out OR EXISTS (
             SELECT 1 FROM results r JOIN check_looks k ON k.space=r.space AND k.result=r.id
-            WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation)
+            WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation),
+            lead(f.phase) OVER (PARTITION BY f.line ORDER BY f.position)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=? AND f.task=? ORDER BY f.position",
     )
@@ -128,18 +136,17 @@ pub(crate) async fn choice(
     .await?;
     let covers = |phase: &str| one.phases.iter().any(|next| next.id == phase);
     let names = steps
-        .windows(2)
-        .filter(|pair| {
-            let (id, is_review, designs, over) = &pair[0];
+        .iter()
+        .filter(|(id, is_review, designs, over, next)| {
             !over
                 && (covers(id) || one.begun.iter().any(|p| p.id == *id))
                 && checks_may_accept(Step {
                     is_review: *is_review,
                     designs: *designs,
-                    next_follows: covers(&pair[1].0),
+                    next_follows: next.as_deref().is_some_and(covers),
                 })
         })
-        .map(|pair| pair[0].0.clone());
+        .map(|step| step.0.clone());
     Ok(names.collect())
 }
 
@@ -151,24 +158,32 @@ pub(crate) async fn after_acceptance(
     task: &str,
     one: &Beforehand,
     phase: &str,
-) -> Result<bool> {
-    let Some(result) = waits_for_checks(tx, space, one, phase).await? else {
-        return Ok(false);
+) -> Result<Option<String>> {
+    let Some((result, next)) = waits_for_checks(tx, space, one, phase).await? else {
+        return Ok(None);
     };
     if is_due(tx, space, (task, phase, &result), true)
         .await?
         .is_none()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(found) = Proposal::read(tx, space, &result).await? else {
-        return Ok(false);
+        return Ok(None);
     };
+    if request_checks::of_result(tx, space, task, phase)
+        .await?
+        .doubt()
+        .is_some()
+    {
+        return Ok(None);
+    }
     let nothing = Touched::default();
     Ok(
         why_owner(tx, space, &found, &result, one.number, Some(&nothing))
             .await?
-            .is_none(),
+            .is_none()
+            .then_some(next),
     )
 }
 
@@ -256,6 +271,8 @@ impl Store {
         if one.is_none_or(|one| one.number != new.beforehand) || now != new.checks {
             return Ok(false);
         }
+        let of_request =
+            request_checks::of_result(&mut tx, space, found.task(), &found.phase).await?;
         let because = match touched {
             None => Some(UNREADABLE.into()),
             Some(touched) => {
@@ -263,6 +280,8 @@ impl Store {
                 why_owner(&mut tx, space, &found, result, new.beforehand, touched).await?
             }
         };
+        let all: Vec<_> = because.into_iter().chain(of_request.doubt()).collect();
+        let because = (!all.is_empty()).then(|| all.join(" "));
         sqlx::query(
             "INSERT INTO check_looks(space,result,beforehand,touched,checks,owner_because)
             VALUES (?,?,?,?,?,?)",
@@ -270,7 +289,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(new.beforehand)
-        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(kept(touched.unwrap_or(&Touched::unknown())))
         .bind(json(&new.checks))
         .bind(&because)
         .execute(&mut *tx)
@@ -292,7 +311,9 @@ impl Store {
             };
             found.decide(&mut tx, space, result, &decided).await?;
             let (phase, title): (String, String) = sqlx::query_as(
-                "SELECT p.name, t.title FROM phases p JOIN tasks t ON t.space=p.space AND t.id=p.task
+                "SELECT p.name, coalesce(l.title, t.title) FROM phases p
+                JOIN tasks t ON t.space=p.space AND t.id=p.task
+                LEFT JOIN lines l ON l.space=p.space AND l.id=p.line
                 WHERE p.space=? AND p.id=?",
             )
             .bind(space)
@@ -300,7 +321,13 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             // Nobody asks the owner about it, so they hear that it happened.
-            let says = format!("Every check passed, so Orchard accepted {phase} of “{title}”.");
+            let says = match of_request {
+                orchard_core::request_checks::Stands::NotRun(names) => {
+                    let why = orchard_core::request_checks::did_not_run(&names, true);
+                    format!("Orchard accepted {phase} of “{title}”. {why}")
+                }
+                _ => format!("Every check passed, so Orchard accepted {phase} of “{title}”."),
+            };
             let at = tick(&mut tx).await?;
             tell(&mut tx, space, &says, at, &[found.task().into()]).await?;
         }

@@ -843,3 +843,27 @@ test("a list kept before the source was recorded does not claim to know the pack
   await expect(line(page, task.title)).toContainText(`The source of ${task.workflow.name} was not recorded.`);
   await expect(line(page, task.title)).not.toContainText("which is not Orchard’s own");
 });
+
+test("one yes shows the reviewers and keeps at least one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  const first = mock.proposes().tasks[0]!;
+  const names = ["Code", "Tests", "Docs"];
+  const [build, review] = first.workflow.phases;
+  first.workflow.phases = [build!, ...names.map((name) => ({ ...review!, name, partOf: "Review", parallel: true, optional: true }))];
+  first.optional = names.map((name) => ({ name, part: "step", reviewGroup: "Review", may: "Read only", worth: "Look at " + name.toLowerCase(), on: false }));
+  first.starts!.phases = ["Build", ...names];
+  first.starts!.suggestedModels = [{ step: "Tests", accountId: "acc-claude", model: "claude-opus-5" }];
+  mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
+  mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  await orchard.open(AT);
+  await expect(decide(page)).toContainText("3 reviewers, up to 12 runs");
+  await page.getByRole("checkbox", { name: /Include Docs/ }).click();
+  await page.getByRole("checkbox", { name: /Include Code/ }).click();
+  await expect(page.getByRole("checkbox", { name: /Include Tests/})).toBeDisabled();
+  await expect(decide(page)).toContainText("1 reviewer, up to 4 runs");
+  await expect(decide(page)).toContainText(/Tests ·\s+Claude Code, Opus/);
+  await accept(page).click();
+  await expect.poll(() => lists(orchard).length).toBe(1);
+  expect(lists(orchard)[0]!.body["optional"]).toMatchObject([{ chosen: [{ on: false }, { on: true }, { on: false }] }]);
+});

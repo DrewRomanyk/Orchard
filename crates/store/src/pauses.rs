@@ -209,6 +209,7 @@ impl Store {
         if ended.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        crate::flag_ends::changed(&mut tx, space, None, Some(project)).await?;
         note_rests(&mut tx, space).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -284,7 +285,7 @@ async fn only_paused(
     space: &str,
     project: &str,
 ) -> Result<Vec<ToStart>> {
-    let mut all = ready(tx, space, Some(project)).await?;
+    let mut all = ready(tx, space, Some(project), None).await?;
     all.retain(|one| one.needs.is_none());
     Ok(all)
 }

@@ -65,7 +65,7 @@ Drew decided on 2026-12-25 how it looks ([the calm pages](../proposals/calm-page
 - **Each adapter of the [runner](../../crates/runner/src/step.rs) turns the lines of its tool into the same few kinds of steps,** once and before they are stored. So neither the Host nor the page knows a tool, and the hiding of tokens covers all of it. A tool that nobody knows keeps its raw texts.
 - **A step is several lines with one ID.** The log only grows, and the last line says how the step stands. A list leaves out texts above 2,000 characters. The line's own address has them.
 - **What is too much:** one text ends after a million characters, and after 40 MB of a run only the closed line of a step is kept. The page says so.
-- **What a tool does not tell is not shown.** Codex writes whole messages only, so its words do not come letter by letter. No tool lets somebody else stop one of its helpers, so there is only one "Stop", for the agent. A plugin has [plain lines](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md), and its commands and files are read from their kind.
+- **What a tool does not tell is not shown.** Codex writes whole messages only, so its words do not come letter by letter. No tool lets somebody else stop one of its helpers, so there is only one "Stop", for the agent.
 
 ### Words to an agent at work
 

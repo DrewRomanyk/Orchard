@@ -641,8 +641,8 @@ impl Hosts {
         hosts.one.ready("home", PHASE).await?;
         let steps = "UPDATE phases SET part_of='Build', shares_agent=1;
             INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
-                part_of,shares_agent)
-            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1 FROM phases";
+                part_of,shares_agent,line)
+            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1,line FROM phases";
         sqlx::raw_sql(steps).execute(&hosts.raw).await?;
         Ok(hosts)
     }
@@ -841,7 +841,8 @@ async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     .fetch_one(&hosts.raw)
     .await?;
     let before = format!(
-        "{readers} ALTER TABLE phases DROP COLUMN shares_agent;
+        "{readers} ALTER TABLE phases DROP COLUMN parallel;
+        ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN designs; ALTER TABLE phases DROP COLUMN part_of;
         ALTER TABLE runs DROP COLUMN conversation_in; ALTER TABLE runs DROP COLUMN read_step;
         PRAGMA user_version = {};",

@@ -12,7 +12,7 @@ test("a start says what a no leads to and how many runs that can be, and promise
 
 test("a start without a phase that changes files says nothing about checks", () => {
   assert.match(triesSay({ tries: 2, runs: 3, change: [] }), /^If an agent ends without a result, Orchard/);
-  assert.match(triesSay({ tries: 2, runs: 3, change: ["Implement", "Repair"], each: true }), /check of Implement or Repair fails.*2 times at most in each task\./);
+  assert.match(triesSay({ tries: 2, runs: 3, change: ["Implement", "Repair"], each: "task" }), /check of Implement or Repair fails.*2 times at most in each task\./);
 });
 
 test("only the last phase that changes files is repaired", () => {

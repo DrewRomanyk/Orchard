@@ -31,6 +31,7 @@ export const beginnings = "/api/beginnings";
 
 export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
+export const earlier = "/api/links/earlier";
 export const link = (id: T.Id) => `/api/links/${segment(id)}`;
 export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
 export const rollout = (id: T.Id) => `/api/rollouts/${segment(id)}`;
@@ -76,7 +77,7 @@ export const read = {
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   /** With `accepting`, what would be sent once this result is accepted. */
-  pullRequest: (id: T.Id, accepting?: T.Id) => `${task(id)}/pull-request${accepting === undefined ? "" : `?result=${encodeURIComponent(accepting)}`}` as Read<T.PullRequest>,
+  pullRequest: (id: T.Id, accepting?: T.Id, change?: T.Id) => `${task(id)}/pull-request${accepting !== undefined ? `?result=${encodeURIComponent(accepting)}` : change === undefined ? "" : `?change=${encodeURIComponent(change)}`}` as Read<T.PullRequest>,
   /** What a pull request of others would change. The Host reads it at GitHub now, and every answer is a new look. */
   incoming: (id: T.Id, link: string) => `${project(id)}/pull-request?link=${encodeURIComponent(link)}` as Read<T.Incoming>,
   initiatives: "/api/initiatives" as Read<T.InitiativeSummary[]>,

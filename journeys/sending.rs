@@ -180,8 +180,8 @@ pub fn better(orchard: &Orchard, task: &str, note: &str) {
 pub fn follows_its_branch(there: &Path, github: &Path) {
     let follows = format!(
         "cd '{}'\nwhile read old new ref; do\n\
-         touch arrived; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
-         for one in all 7; do\n\
+         touch arrived; while [ -e pushing ]; do sleep 0.05; done; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
+         for one in all 7 8 9; do\n\
          grep -q '\"state\":\"open\"' $one 2>/dev/null || continue\n\
          sed \"s/$old/$new/\" $one > new && mv new $one\ndone\ndone\n\
          [ ! -e reopens ] || mv reopens 7",

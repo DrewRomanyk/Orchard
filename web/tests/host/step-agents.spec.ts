@@ -1,6 +1,6 @@
 // Guards tap, rights: one approval shows and keeps a different agent for review
-import { dock, newTask, sidebar, tapRow } from "../browser/orchard.ts";
-import { expect, QUIET_PLAN, test } from "./orchard.ts";
+import { dock, newTask, sidebar, startLater, tapRow } from "../browser/orchard.ts";
+import { expect, plays, QUIET_PLAN, test, toTask } from "./orchard.ts";
 
 test.use({ demo: true });
 test.describe.configure({ timeout: 180_000 });
@@ -55,4 +55,59 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   const plan = page.getByRole("list", { name: "The way of this task" });
   await expect(plan).toContainText(/Review.*Sonnet.*on your Claude plan/i);
   await expect(page.getByRole("region", { name: "Starts by itself" })).not.toContainText("Sonnet");
+});
+
+test.describe("another change", () => {
+  test.use({ demo: false });
+
+  test("the approval names Implement again only for the new change", async ({ page, orchard, wrong }) => {
+    const change = (name: string) => ["", "```change", "name: " + name, "title: The " + name, "stands on: nothing", "```", ""].join("\n");
+    plays(orchard, "implement", ['call get_brief {}\nwrite notes.md right\ncall finish_phase {"summary":"Built it","gaps":[]}\nfinish\n']);
+    await toTask(page, orchard, "Small change", undefined, QUIET_PLAN + change("data"));
+    await (await startLater(page)).click();
+    await dock(page).getByRole("button", { name: /^Start with / }).click();
+    await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(dock(page).getByRole("button", { name: /^Start with / })).toBeVisible();
+    await page.goto(page.url().split("?")[0] + "?show=design");
+    await page.getByRole("button", { name: "Edit the brief" }).click();
+    const brief = page.getByRole("textbox", { name: "Brief" });
+    await brief.fill(await brief.inputValue() + change("page"));
+    await page.getByRole("button", { name: "Save as a new revision" }).click();
+    const card = page.getByRole("region", { name: "Approve r2" });
+    await expect(card).toContainText("The page");
+    await expect(dock(page)).not.toContainText("Then Implement of “The data”");
+    await card.getByRole("button", { name: "Change how often it tries again" }).click();
+    await card.getByText("Once", { exact: true }).click();
+    await expect(card).toContainText("up to 7 runs");
+    await card.getByRole("button", { name: "Another agent for a step" }).click();
+    await expect(page.getByRole("option", { name: "Implement" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Lose both the step and its model in transit. The intact approval can still be used.
+    await page.route("**/approve", async (route) => {
+      const body = route.request().postDataJSON();
+      const starts = body.startsItself;
+      const build = starts.choices.find((one: { stepName: string }) => one.stepName === "Implement");
+      const keep = (step: { phaseId: string }) => step.phaseId !== build.phaseId;
+      const postData = { ...body, startsItself: { ...starts, choices: starts.choices.filter(keep), phases: starts.phases.filter(keep) } };
+      await route.continue({ postData: JSON.stringify(postData) });
+    }, { times: 1 });
+    const submit = async () => {
+      const answer = page.waitForResponse((response) => response.url().endsWith("/approve"));
+      await dock(page).getByRole("button", { name: /^Approve and start/ }).click();
+      return answer;
+    };
+    const refused = await submit();
+    expect(refused.status(), await refused.text()).toBe(409);
+    expect(wrong.shift()).toBe("409 " + refused.url());
+    await page.reload();
+    await expect(card).toBeVisible();
+    const response = await submit();
+    expect(response.ok(), await response.text()).toBe(true);
+    const task = await response.json();
+    const ids = task.phaseDetails.filter((step: {name: string}) => step.name === "Implement").map((step: {id: string}) => step.id);
+    expect(ids).toHaveLength(2);
+    expect(task.startsItself.phaseIds).toContain(ids[1]);
+    expect(task.startsItself.phaseIds).not.toContain(ids[0]);
+  });
 });

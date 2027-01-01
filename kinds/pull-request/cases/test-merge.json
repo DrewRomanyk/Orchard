@@ -2,7 +2,7 @@
   "why": "Checks of the test merge that GitHub makes count too, and the reading says on which of the two one failed",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -46,17 +46,16 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -86,8 +85,8 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": {
-                    "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                     "contexts": {
                       "pageInfo": { "hasNextPage": false, "endCursor": null },
                       "nodes": [
@@ -136,6 +135,10 @@
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "build (test merge)",
+              "checks_running": 0,
+              "checks_failed": "build (test merge)",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready_without_all_checks",
               "review": "approved",
               "approvals": 0,
@@ -158,6 +161,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -171,6 +176,7 @@
                   "app": "Safety scanner",
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": false,
                   "says": "failure",
                   "link": "https://ci.example/build",
@@ -215,7 +221,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -266,17 +272,16 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -306,8 +311,8 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": {
-                    "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                     "contexts": {
                       "pageInfo": { "hasNextPage": false, "endCursor": null },
                       "nodes": [
@@ -356,6 +361,10 @@
               "checks": "passed",
               "checks_ended_well": true,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "approved",
               "approvals": 0,
@@ -378,6 +387,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -435,7 +446,7 @@
       "events": ["checks_passed", "ready_to_merge"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -486,17 +497,16 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -526,8 +536,8 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": {
-                    "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                     "contexts": {
                       "pageInfo": { "hasNextPage": false, "endCursor": null },
                       "nodes": [
@@ -576,6 +586,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "ready",
               "review": "approved",
               "approvals": 0,
@@ -598,6 +612,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -655,7 +671,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -699,17 +715,16 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -737,7 +752,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -768,6 +783,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": "one that GitHub does not show",
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": "ready_without_all_checks",
               "review": "approved",
               "approvals": 0,
@@ -790,6 +809,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -835,7 +856,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -879,17 +900,16 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -948,6 +968,10 @@
               "checks": null,
               "checks_ended_well": null,
               "not_passed": null,
+              "checks_running": null,
+              "checks_failed": null,
+              "checks_stopped": null,
+              "checks_not_run": null,
               "merge": null,
               "review": "approved",
               "approvals": 0,
@@ -970,6 +994,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },

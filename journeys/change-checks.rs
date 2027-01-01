@@ -102,6 +102,7 @@ impl Desk {
             read_only,
             review: read_only,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],
@@ -137,6 +138,7 @@ impl Desk {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.one.approve(tap(), task, shown).await?);
         Ok(())
@@ -570,6 +572,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);
@@ -985,6 +988,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         read_only,
         review: true,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: &[],
@@ -1098,6 +1102,10 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
     let old = desk.approved("Volume").await?;
     let before = "DROP VIEW one_agent; DROP TRIGGER a_review_is_about_one_design;
         DROP TRIGGER an_answer_is_about_a_change;
+        DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
+        DROP TRIGGER access_accepted; DROP TRIGGER access_skipped; DROP TRIGGER access_done;
+        DROP VIEW accepted_tasks; DROP VIEW link_phases; DROP VIEW check_states; DROP VIEW task_results; DROP VIEW phase_facts;
+        DROP VIEW unfinished_reviews; ALTER TABLE phases DROP COLUMN parallel;
         ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";

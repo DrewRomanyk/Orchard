@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Asker};
 use orchard_store::{
-    Approve, NewPhase, NewProject, NewTask, Order, PauseShown, Progress, Reach, Replaced, Saving,
-    Store, Tap, Tapped, Worker,
+    Approve, ChangesShown, NewPhase, NewProject, NewTask, Order, PauseShown, Progress, Reach,
+    Replaced, Saving, Store, Tap, Tapped, Worker,
 };
 use sqlx::Result;
 
@@ -93,6 +93,7 @@ impl Host {
             read_only: false,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],
@@ -125,6 +126,7 @@ impl Host {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.approve(tap(4), &task, approve).await?);
         let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", self.file.display())).await?;

@@ -2,7 +2,7 @@
   "why": "What strangers write stays text everywhere, and an address that runs something is no link",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -46,7 +46,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [{ "name": "<img src=x onerror=alert(1)>" }] },
+                "labels": { "totalCount": 1, "nodes": [{ "name": "<img src=x onerror=alert(1)>" }] },
+                "labeled": { "nodes": [ { "label": { "name": "<img src=x onerror=alert(1)>" }, "actor": { "login": "kim" } } ] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -65,8 +66,8 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -104,7 +105,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "<b>src</b>/a.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -158,6 +159,10 @@
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "<svg onload=alert(3)>",
+              "checks_running": 0,
+              "checks_failed": "<svg onload=alert(3)>",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -180,6 +185,8 @@
               "base": "main",
               "head": "</script><script>alert(2)</script>",
               "author": "<img src=x onerror=alert(1)>",
+              "on_hold": false,
+              "held_by": null,
               "labels": "<img src=x onerror=alert(1)>",
               "merge_methods": "squash, rebase"
             },
@@ -211,6 +218,7 @@
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": true,
                   "says": "failure",
                   "link": null,

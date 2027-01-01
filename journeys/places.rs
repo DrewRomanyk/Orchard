@@ -22,7 +22,8 @@ for (const { id, contains = [] } of asked.artifacts ?? []) {
     const answer = (change) => ({ version: change, is: has.includes(change) ? "yes" : "no", says: `It runs ${version}.` });
     say({ id, reading: { title: "The shop", version, fields: { open: true }, entries: [], contains: contains.map(answer) } });
   } catch {
-    say({ id, unknown: "Nobody answers." });
+    let wait; try { wait = Number(readFileSync(`${id}.until`, "utf8")); } catch {}
+    say({ id, unknown: "Nobody answers.", ...(wait !== undefined && { notBefore: new Date(Date.now() + wait * 1000).toISOString() }) });
   }
 }
 say({ done: true });

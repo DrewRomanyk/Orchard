@@ -11,6 +11,7 @@ export class Reviews {
   /** What the agent at work has to answer, by its phase. */
   readonly #asked = new Map<string, T.SendFindings>();
   answers: Answers = ANSWERS;
+  groups: string[][] = [];
 
   /** As the store keeps it: the newest one stays, also after the work went on, until it goes back to its reviewer. */
   of(task: T.Task, isReview: (phase: T.Phase) => boolean): { changeReviews?: T.ChangeReview[] } {
@@ -32,22 +33,39 @@ export class Reviews {
       const kept = this.#kept.get(phase.id);
       return kept ? [kept] : [];
     });
+    for (const review of all) {
+      const group = this.groups.find((ids) => ids.includes(review.phaseId));
+      if (!group) continue;
+      review.reviewerIds = group;
+      review.complete = group.every((id) => all.some((one) => one.phaseId === id && one.commit === review.commit));
+      if (review.complete) review.round = 1;
+    }
     return all.length > 0 ? { changeReviews: all } : {};
   }
 
   #one = (id: string) => [...this.#kept.values()].find((one) => one.resultId === id);
 
   /** False if this is not the newest review of what that phase made. */
-  sent(phase: T.Phase, { reviewId, chosen }: T.SendFindings): boolean {
-    const review = this.#one(reviewId);
-    if (!review || review.madeBy !== phase.id) return false;
-    for (const one of chosen) {
-      const finding = review.findings[one.finding - 1];
-      if (!finding || one.choice === "ask" && !one.words) return false;
-      finding.chosen = one;
-      if (one.choice !== "set_aside") delete finding.answer;
+  sent(phase: T.Phase, request: T.SendFindings): boolean {
+    const members = [request, ...request.others ?? []];
+    const anchor = this.#one(request.reviewId);
+    if (!anchor || anchor.complete === false || anchor.round !== request.round) return false;
+    const expected = new Set(anchor.reviewerIds ?? [anchor.phaseId]);
+    for (const { reviewId, chosen } of members) {
+      const review = this.#one(reviewId);
+      if (!review || !expected.delete(review.phaseId) || review.madeBy !== phase.id || review.commit !== anchor.commit) return false;
+      if (chosen.some((one) => !review.findings[one.finding - 1] || one.choice === "ask" && !one.words)) return false;
     }
-    this.#asked.set(phase.id, { reviewId, chosen: chosen.filter(({ choice }) => choice !== "set_aside") });
+    if (expected.size) return false;
+    for (const { reviewId, chosen } of members) {
+      const review = this.#one(reviewId)!;
+      for (const one of chosen) {
+        const finding = review.findings[one.finding - 1]!;
+        finding.chosen = one;
+        if (one.choice !== "set_aside") delete finding.answer;
+      }
+    }
+    this.#asked.set(phase.id, request);
     return true;
   }
 
@@ -55,10 +73,14 @@ export class Reviews {
   answered({ id }: T.Phase, commit: string): void {
     const asked = this.#asked.get(id);
     this.#asked.delete(id);
-    const review = asked && this.#one(asked.reviewId);
-    for (const one of asked?.chosen ?? []) {
-      const says = this.answers(one);
-      if (says && review) review.findings[one.finding - 1]!.answer = { ...says, commit };
+    if (!asked) return;
+    for (const { reviewId, chosen } of [asked, ...asked.others ?? []]) {
+      const review = this.#one(reviewId);
+      for (const one of chosen) {
+        if (one.choice === "set_aside") continue;
+        const says = this.answers(one);
+        if (says && review) review.findings[one.finding - 1]!.answer = { ...says, commit };
+      }
     }
   }
 }

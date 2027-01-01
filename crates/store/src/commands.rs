@@ -29,6 +29,7 @@ pub enum Refusal {
     Missing,
     /// What was on screen is no longer current.
     Outdated,
+    EffectsChanged,
     NoteNeeded,
     /// An agent has these words, so they can no longer be changed or taken back.
     AlreadyGiven,
@@ -89,6 +90,12 @@ pub enum Refusal {
     AlreadySent,
     /// Nor if it is merged.
     AlreadyMerged,
+    /// Somebody holds the merge of this change, in Orchard or at its source.
+    Held,
+    /// Nobody can tell whether somebody holds it.
+    HoldUnknown,
+    /// The change that this one stands on is not merged. This is its title.
+    BelowNotMerged(String),
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),
@@ -102,6 +109,8 @@ pub enum Refusal {
     WaitedFor(String),
     /// The design names a flag, and this is what is wrong with its schedule.
     Schedule(String),
+    /// The design names several changes, and this is what is wrong with their list.
+    Changes(String),
     /// Some people get this flag, and nobody would watch it any more. This is its title.
     FlagIsOpen(String),
     /// Another project has this key or had it.

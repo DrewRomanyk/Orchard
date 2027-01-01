@@ -2,7 +2,6 @@
 //! sandbox does and does not stop.
 
 mod adapter;
-mod agent_room;
 mod attempt;
 #[cfg(target_os = "linux")]
 mod below;
@@ -10,7 +9,6 @@ mod both_ways;
 #[cfg(not(target_os = "linux"))]
 mod by_group;
 mod claude_names;
-pub mod contract;
 mod error;
 mod git;
 mod group;
@@ -42,22 +40,21 @@ mod written_program;
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, Became, ByUse, Claude, Codex,
     Conversation, Effort, Ending, Exit, Failure, Heard, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf,
-    LineKind, LogLine, McpCommand, Model, OwnerWords, Person, Reader, Reset, StandIn, Steered,
-    Stream, Talks, TokenCommand, WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers,
-    told_to_stop, tool_log_says_why,
+    LimitReading, LineKind, LogLine, McpCommand, Model, OwnerWords, Person, Reader, Reset, StandIn,
+    Steered, Stream, Talks, TokenCommand, WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end,
+    steers, told_to_stop, tool_log_says_why,
 };
-pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::{Attempt, is_a_try};
 pub use error::{Error, Result};
 pub use git::{
     Account, Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange,
     Found, Got, Half, Held, Joined, Kept, Known, LeftOut, Leftover, Looked, Misplaced, Name, Named,
     Newer, NotRead, OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request,
-    SAVES_LEAVE, Said, Sent, SignIn, Size, Stood, TakenBack, Tally, Upstream, Words, WouldJoin,
-    Written, author, begin_repository, halves, has_room, incoming, move_away, park, read_file,
-    remove, remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
+    SAVES_LEAVE, Said, Sent, SignIn, Size, Special, Stood, TakenBack, Tally, Upstream, Words,
+    WorkSoFar, WouldJoin, Written, author, begin_repository, halves, has_room, incoming, move_away,
+    park, read_file, remove, remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
 };
-pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
+pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;
 pub use hidden::{Traces, stop_hidden};
 pub use only_gateway::{Goal, OnlyGateway};

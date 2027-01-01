@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { TickMark } from "../components/choice.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFailure } from "./failure.ts";
@@ -21,6 +22,7 @@ import { cn } from "cn";
 
 /** Of a button that is off and stays focusable, so that its reason can be read. */
 export const IS_OFF = "aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground";
+const CHANGED = "The page had just changed here, so nothing was sent.";
 /** `first` is the answer that somebody suggests. */
 const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destructive" } as const;
 
@@ -33,11 +35,14 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
+export function Act<T extends object>({ checked, children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who, retry }: {
   children: ReactNode;
+  checked?: boolean;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
+  /** The page has offered another try even though it may still be reconnecting. */
+  retry?: boolean;
   off?: string | false | undefined;
   about?: string | undefined;
   look?: keyof typeof LOOKS;
@@ -64,7 +69,13 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
   const { press, misses, stands } = useMoved(button, who);
-  const [missed, miss] = useState<string>();
+  const [missed, miss] = useState<{ why: string; retry: boolean | undefined }>();
+  if (missed && missed.retry !== retry) miss(undefined);
+  const explain = (why?: string) => {
+    const message = retry && why === CHANGED ? "The page had just changed here. The second tap sent nothing."
+      : retry ? "The second tap sent nothing." : why;
+    if (message) refuses(() => flushSync(() => miss({ why: message, retry })));
+  };
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
@@ -83,7 +94,9 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      className={cn(checked !== undefined ? "flex min-h-touch cursor-pointer items-center gap-2 text-sm font-semibold" : buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      role={checked === undefined ? undefined : "checkbox"}
+      aria-checked={checked}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
@@ -94,19 +107,23 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       onPointerDown={(event) => press(event.currentTarget, "finger", means(isHeld(event)))}
       // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
-        if (disabled || !facts || event.detail > 1) return;
+        if (disabled || !facts || event.detail > 1) {
+          if (retry) explain();
+          return;
+        }
         // A key on the button does what the button says, whatever else is held.
         const by = event.detail === 0 ? "key" : "finger", held = by === "finger" && isHeld(event);
         const why = misses(event.currentTarget, by, means(held));
         if (why) {
           const changedKey = more !== undefined && by === "finger" && !misses(event.currentTarget, by, means(!held));
-          return refuses(() => flushSync(() => miss(changedKey ? "The key went down or up during the click, so nothing was sent."
-            : why === "changed" ? "The page had just changed here, so nothing was sent." : UNCLEAR)));
+          return explain(changedKey ? "The key went down or up during the click, so nothing was sent."
+            : why === "changed" ? CHANGED : UNCLEAR);
         }
         miss(undefined);
         onAct(facts);
       }}
     >
+      {checked !== undefined && <TickMark checked={checked} />}
       {name}
     </button>
   );
@@ -116,8 +133,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div>
         : beside ? <div className="flex max-w-full gap-px [&>:first-child]:rounded-r-none">{all.map(draw)}{beside}</div> : all.map(draw)}
-      {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">{missed}</span>}
+      {reason && <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>}
+      {missed && (!reason || retry) && <span className="hint" role="status">{missed.why}</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
@@ -332,7 +349,7 @@ export function Summary({ id, className, children }: { id?: string; className?: 
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
-export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
+export function More({ title, summaryClassName = "", open: begins = false, of = String(begins), children }: { title: ReactNode; summaryClassName?: string; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
   const [was, now] = useState(of);
   if (was !== of) {
@@ -341,7 +358,7 @@ export function More({ title, open: begins = false, of = String(begins), childre
   }
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <Summary>{title}</Summary>
+      <Summary className={summaryClassName}>{title}</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>
   );

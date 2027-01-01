@@ -177,6 +177,7 @@ const GOOD: Standing = Standing {
     confirmed: true,
     ends_draft: false,
     drafted: Drafted::No,
+    merging: Merging::Free,
     paused: false,
     rests: false,
     unplaced: false,
@@ -184,6 +185,7 @@ const GOOD: Standing = Standing {
     same_grounds: false,
     last_ago: None,
     in_a_row: 0,
+    interrupted: None,
     last: None,
     at_work: false,
 };
@@ -229,6 +231,20 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
                 ..GOOD
             },
             No::Paused,
+        ),
+        (
+            Standing {
+                merging: Merging::Held,
+                ..GOOD
+            },
+            No::Merging(Merging::Held),
+        ),
+        (
+            Standing {
+                merging: Merging::Unreviewed,
+                ..GOOD
+            },
+            No::Merging(Merging::Unreviewed),
         ),
         (
             Standing {
@@ -877,6 +893,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         contains: None,
         measured: None,
         logs: None,
+        why_failed: None,
         parts,
     };
     let of_version = |version: &str, runs: Option<Vec<Part>>| {

@@ -378,6 +378,49 @@ fn a_phase_can_only_wait_for_results_that_come_before_it() {
 }
 
 #[test]
+fn only_independent_reviews_can_run_together() {
+    let step = |name: &str| json!({"name":name,"purpose":"Look.","proof":"A word.","skills":[],"readOnly":true,"review":true});
+    let phases = |steps: Vec<Value>| {
+        json!({"phases":[
+            {"name":"Work","steps":[{"name":"Write","purpose":"Change.","proof":"A commit.","skills":[],"readOnly":false}]},
+            {"name":"Look","parallel":true,"steps":steps}
+        ]})
+    };
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let valid = phases(vec![step("Code"), step("Tests"), step("Docs")]);
+    change(&pack, RECIPE, &valid);
+    let snapshot = Pack::load(&pack)
+        .unwrap()
+        .snapshot("example/describe-a-release")
+        .unwrap();
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(saved["workflow"]["phases"][2]["parallel"], true);
+    assert!(
+        snapshot.workflow.steps[1..]
+            .iter()
+            .all(|s| !s.shares_agent())
+    );
+    for n in [1, 5] {
+        let wrong = phases((0..n).map(|i| step(&format!("Look {i}"))).collect());
+        let why = refusal("number", |pack| change(pack, RECIPE, &wrong));
+        assert!(why.contains("two to four"), "{why}");
+    }
+    for (field, value) in [
+        ("readOnly", json!(false)),
+        ("review", json!(false)),
+        ("optional", json!("Sometimes")),
+        ("earlierResults", json!(["Code"])),
+        ("ownAgent", json!(true)),
+    ] {
+        let mut wrong = valid.clone();
+        wrong["phases"][1]["steps"][1][field] = value;
+        let why = refusal(field, |pack| change(pack, RECIPE, &wrong));
+        assert!(why.contains("parallel"), "{why}");
+    }
+}
+
+#[test]
 fn a_phase_says_which_steps_its_agent_does() {
     let step = |name: &str, more: Value| {
         let mut step = json!({"name": name, "purpose": "Do it.", "readOnly": true, "skills": [],

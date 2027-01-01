@@ -1,3 +1,4 @@
+import { decisions } from "../ui/changes.ts";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -16,7 +17,7 @@ import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
 import { closest, compare, condense } from "../ui/lines.ts";
 import { agentFor, type StepAhead } from "../ui/phases.ts";
-import { chosenOf, isOn, type Switched } from "../ui/optional.ts";
+import { chosenOf, isOn, missingReviewer, reviewRuns, type Switched } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
@@ -42,7 +43,7 @@ import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { WholeWay, type Doer } from "./WholeWay.tsx";
-import { CHECKS_ACCEPT, ChecksAccept, decisions } from "./ChecksAccept.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, RequestChecks } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -522,11 +523,13 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
   const steps = begins.flatMap(({ line, phases }) => {
     const choices = decisions(line.workflow, line.workflow.phases.map(({ name }) => name), phases, checks);
-    return begins.length === 1 ? choices : choices.map((step) => ({ ...step, name: `${step.name} of “${line.title}”` }));
+    return choices.map((step) => ({ ...step, key: line.key, step: step.name, name: begins.length === 1 ? step.name : `${step.name} of “${line.title}”` }));
   });
-  const can = steps.some((step) => step.byChecks);
+  const checksAccept = steps.flatMap(({ key, step, byChecks }) => byChecks ? [{ key, step }] : []);
+  const can = checksAccept.length > 0;
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
+  const reviews = begins.map(({ line, phases }) => reviewRuns(line.optional, phases, tries));
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
   const byAccount = begins.flatMap(({ line, phases, takes, agents }) => {
     const grouped = Map.groupBy(phases, (step) => agentFor(takes, step, agents).accountId);
@@ -539,6 +542,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const builds = (some: ProposalLine[]) => some.some((line) => line.approves && !line.isBrief && line.workflow.phases.some((phase) => !phase.readOnly));
   // Of the whole list, so that leaving out a task is no news about this.
   const drafts = useDrafts(project.upstream && builds(list.tasks) ? paths.read.mayDraftList(project.id) : undefined);
+  const requestChecks = !!(drafts.on && drafts.can && !drafts.kept) && changers.length > 0 && (can && accepts || tries > 0);
   const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks: list.tasks, checks }, leaves: left.map(({ key }) => key), from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
     steps: Object.fromEntries(all.map(({ line, resolved }) => [line.key, resolved])),
@@ -560,6 +564,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     agent: () => undefined,
     pause: (was, now) => (used.length ? pauseChanged(was, now) : undefined),
   });
+  const missing = approved.map((line) => missingReviewer(line.optional, chosen(line))).find(Boolean);
   const untouched = [...briefs, ...approved].filter((line) => line.untouched);
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
   const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, resolved, why }) => {
@@ -567,7 +572,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
-    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={tasks.find(({ workflow }) => workflow.stale)?.workflow.stale ?? (declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : stuck)} onAct={(was) =>
+    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={tasks.find(({ workflow }) => workflow.stale)?.workflow.stale ?? (declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : missing ?? stuck)} onAct={(was) =>
       void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
         proposal: was.list.number, ...(was.leaves.length > 0 && { leaves: was.leaves }), ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {
@@ -579,7 +584,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(steps.find((step) => !step.exception)?.takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept }), ...(requestChecks && { requestChecks: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -612,7 +617,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           </div>
         );
       })}
-      {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
+      {begins.length > 0 && <HowOften tries={tries} set={setTries} reviews={reviews} runs={reviews.reduce((sum, group) => sum + group.total, 0)} change={[...new Set(changers)]} each={begins.length > 1 ? "task" : undefined} />}
       <ChecksAccept steps={steps} on={accepts} set={setAccepts} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
@@ -626,6 +631,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           {untouched.map(({ key, title, untouched }) => <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched!)} /></p>)}
         </div>
       )}
+      {requestChecks && <RequestChecks />}
       {builds(tasks) && <OpensDraft of={drafts} busy={change.busy} />}
       <More title="Details">{() => (
         <>

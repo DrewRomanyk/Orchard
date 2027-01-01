@@ -2,22 +2,65 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, made, more, startLater, step, test, type Orchard } from "./orchard.ts";
 
+const MERGE = "A merge rule still waits for acceptance and review.";
 const TICK = "Accept a step by itself if every check passes";
 const tick = (page: Page) => page.getByRole("checkbox", { name: TICK });
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
+const withDraft = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
+const draft = (page: Page) => page.getByRole("checkbox", { name: "Open the work as a draft pull request by itself" });
+const OF_REQUEST = "The checks on the pull request count too.";
 const starts = (orchard: Orchard) => (orchard.sent().at(-1)!.body as { startsItself: object }).startsItself;
 const approve = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Codex" });
 
+const reminder = (page: Page) => dock(page).getByRole("button", { name: "The checks may accept steps." });
+
+test("the dock names the right before the tap and brings its tick into view", async ({ page, orchard }) => {
+  usual(orchard);
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
+  await expect(reminder(page)).toBeInViewport({ ratio: 1, timeout: 3000 });
+  await reminder(page).click();
+  await expect(tick(page)).toBeInViewport({ ratio: 1 });
+  await expect(tick(page)).toBeFocused();
+  await expect(page.getByText(MERGE)).toBeVisible();
+  await tick(page).uncheck();
+  await expect(page.getByText(MERGE)).toHaveCount(0);
+  await expect(reminder(page)).toHaveCount(0);
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
+  await approve(page).click();
+  await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+  expect(starts(orchard)).not.toHaveProperty("checksAccept");
+});
+
+test("the checks may accept the first step of each new change, never its last one", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = orchard.mock.task("t-guide");
+  task.namesChanges = { changes: [
+    { name: "data", title: "Keep the time", says: "Goes on with the work so far", id: "t-guide-1" },
+    { name: "page", title: "Show the time", says: "New", anew: true },
+  ], out: [] };
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(tick(page)).toBeChecked();
+  await expect(page.getByRole("main")).toContainText("The checks may accept Build of “Keep the time” and Build of “Show the time”. You accept the other steps.");
+  await tick(page).uncheck();
+  await expect(page.getByRole("main")).not.toContainText("The checks may accept Build");
+});
+
 test("the yes to start lets the checks accept, and says what still waits for the owner", async ({ page, orchard }) => {
+  withDraft(orchard);
   usual(orchard);
   await orchard.open("tasks/t-guide?show=design");
   await expect(tick(page)).toBeChecked();
   await expect(page.getByRole("main")).toContainText("mise exec -- node scripts/check.mjs");
   await expect(page.getByRole("main")).toContainText("The checks may accept Build. You accept the other steps.");
+  await expect(page.getByRole("main")).toContainText(OF_REQUEST);
+  await expect(dock(page).getByText(OF_REQUEST)).toBeInViewport({ ratio: 1 });
   await audit(page);
+  await expect(reminder(page)).toBeInViewport({ ratio: 1 });
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
-  expect(starts(orchard)).toMatchObject({ checksAccept: true, checksShown: orchard.mock.project("prj-orchard").checks });
+  expect(starts(orchard)).toMatchObject({ checksAccept: true, requestChecks: true, checksShown: orchard.mock.project("prj-orchard").checks });
 });
 
 for (const lead of [[], ["Build"]]) {
@@ -135,6 +178,107 @@ test("without the tick each step waits, and nothing of it is sent", async ({ pag
   expect(starts(orchard)).not.toHaveProperty("checksAccept");
 });
 
+// The Host takes this yes only from a page that said it, and it is for what Orchard sends back too.
+test("the checks of the pull request count only with a yes that says so", async ({ page, orchard }) => {
+  withDraft(orchard);
+  usual(orchard);
+  await orchard.open("tasks/t-guide?show=design");
+  const main = page.getByRole("main");
+  await tick(page).click();
+  await expect(main, "one that failed is still sent back").toContainText(OF_REQUEST);
+  await expect(dock(page).getByText(OF_REQUEST)).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Change how often it tries again" }).click();
+  await page.getByRole("radio", { name: "Never" }).click();
+  await expect(main).not.toContainText(OF_REQUEST);
+  await approve(page).click();
+  await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+  expect(starts(orchard)).not.toHaveProperty("requestChecks");
+});
+
+for (const place of [false, true]) {
+  test(`no pull request checks ${place ? "after taking back the draft" : "without a place for a draft"}`, async ({ page, orchard }) => {
+    usual(orchard);
+    if (place) withDraft(orchard);
+    await orchard.open("tasks/t-guide");
+    await expect(tick(page)).toBeChecked();
+    if (place) {
+      await expect(dock(page).getByText(OF_REQUEST)).toBeInViewport({ ratio: 1 });
+      await draft(page).uncheck();
+    }
+    await expect(page.getByText(OF_REQUEST)).toHaveCount(0);
+    await approve(page).click();
+    await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+    expect(starts(orchard)).not.toHaveProperty("requestChecks");
+    expect(starts(orchard)).toMatchObject({ checksAccept: true });
+  });
+}
+
+test("the list counts the checks only for an approved draft", async ({ page, orchard }) => {
+  usual(orchard);
+  withDraft(orchard);
+  orchard.mock.proposes();
+  await orchard.open("projects/prj-orchard/proposal");
+  await expect(page.getByText(OF_REQUEST)).toBeVisible();
+  await draft(page).uncheck();
+  await expect(page.getByText(OF_REQUEST)).toHaveCount(0);
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
+  expect(yes).not.toHaveProperty("requestChecks");
+});
+
+test("what did not run on the pull request is named beside the step and in each question about it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [build, task] = mock.phase("t-late-build");
+  for (const check of build.checks) check.state = "pass";
+  const says = "Did not run on GitHub: Windows.";
+  build.result!.requestChecks = { says: "The checks of the pull request passed.", passed: true };
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("The checks of the pull request passed.");
+  await expect(main).not.toContainText(says);
+  build.result!.requestChecks = { says };
+  mock.changed([task.id], []);
+  await expect(main).toContainText(says);
+  // The tap was for what stood there before.
+  await expect(dock(page).getByRole("group", { name: "What changed" })).toContainText("what the checks of the pull request say");
+  await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeDisabled();
+  await audit(page);
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main).toContainText("Did not run on GitHub: Windows.");
+  const acceptedByChecks = "Did not run on GitHub: Windows, so the project's checks decided.";
+  await expect(main).not.toContainText("so the project's checks decided");
+  build.result!.requestChecks = { says: acceptedByChecks };
+  build.status = "done";
+  build.result!.decision = { kind: "accepted", by: "orchard", at: "2026-12-21T09:00:00Z", byChecks: { tests: [] } };
+  mock.changed([task.id], []);
+  await orchard.open("tasks/t-late");
+  await expect(step(page, "Build")).toHaveText(/, done$/);
+  const accepted = await made(page, "Build");
+  await expect(accepted).toContainText(acceptedByChecks);
+  await expect(accepted).not.toContainText("every check passed");
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  last.result = { ...build.result!, id: "latest" };
+  delete last.result.decision;
+  delete last.result.requestChecks;
+  mock.changed([task.id], []);
+  await orchard.open("tasks/t-late?phase=" + last.id);
+  const question = page.getByRole("region", { name: "What is asked of you" });
+  await expect(question).toContainText(acceptedByChecks);
+  await expect(question).not.toContainText("every check passed");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main).toContainText(acceptedByChecks);
+});
+
+test("a reason that Orchard gave already is not said twice", async ({ page, orchard }) => {
+  const [build] = orchard.mock.phase("t-late-build");
+  const says = "Checks of the pull request failed: Linux.";
+  Object.assign(build.result!, { requestChecks: { says }, checksLeft: `The result names a gap. ${says}` });
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await expect(page.getByRole("main").getByText(says)).toHaveCount(1);
+});
+
 test("it is not asked where no check could accept anything, or nothing starts", async ({ page, orchard }) => {
   usual(orchard);
   const { mock } = orchard;
@@ -165,7 +309,7 @@ test("a step that the checks accepted says so, also at the draft, and names the 
   await expect(step(page, "Build")).toHaveText(/, done$/);
   const one = await made(page, "Build");
   await expect(one).toContainText("Accepted by Orchard, because every check passed");
-  await expect(one).toContainText("This change also touched what a check can go by: tests/late.rs.");
+  await expect(one).toContainText("Changed tests that Orchard recognizes: tests/late.rs.");
   const there = page.getByRole("region", { name: /#\d+$/ });
   await expect(there).toContainText("Opened by itself. Orchard accepted Build, because every check passed. You accept the work at the end.");
   await expect(there).not.toContainText("You have not accepted this work yet");
@@ -199,6 +343,20 @@ test("the page of who accepts says that a yes can let the checks do it, and how 
   await expect(page.getByRole("main")).toContainText("Accept a result");
 });
 
+test("the tick names only the steps on lines that leave them to the checks", async ({ page, orchard }) => {
+  usual(orchard);
+  const list = orchard.mock.proposes();
+  const other = list.tasks[1]!;
+  other.workflow = { ...other.workflow, leadByHand: [] };
+  await orchard.open("projects/prj-orchard/proposal");
+  await expect(tick(page)).toBeChecked();
+  await expect(page.getByRole("main")).toContainText("The checks may accept Build of “Write a month as CSV”. You accept the other steps.");
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
+  expect(yes).toHaveProperty("checksAccept", [{ key: "format", step: "Build" }]);
+});
+
 for (const checked of [true, false]) {
   test(`the owner accepts the Lead’s list with the tick ${checked ? "on" : "off"}`, async ({ page, orchard }) => {
     usual(orchard);
@@ -209,7 +367,7 @@ for (const checked of [true, false]) {
     await page.getByRole("button", { name: "Accept and start when ready" }).click();
     await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
     const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
-    if (checked) expect(yes).toHaveProperty("checksAccept", true);
+    if (checked) expect(yes).toHaveProperty("checksAccept", [{ key: "format", step: "Build" }, { key: "kept", step: "Build" }]);
     else expect(yes).not.toHaveProperty("checksAccept");
   });
 }

@@ -1,5 +1,5 @@
 import type * as T from "../src/api/types.ts";
-import { chosenOf, isOn } from "../src/ui/optional.ts";
+import { chosenOf, isOn, missingReviewer } from "../src/ui/optional.ts";
 import type { Mock } from "./server.ts";
 
 // What a workflow leaves to the owner. The workflows of the story have nothing optional, so a test or a picture asks for it.
@@ -35,7 +35,7 @@ export class Parts {
   /** Whether this is a choice for each, and none for something else. */
   fits(optional: T.Optional[] = [], chosen: T.ChosenOptional[] = []): boolean {
     const named = (all: Pick<T.Optional, "part" | "name">[]) => all.map(({ part, name }) => `${part} ${name}`).sort().join("\n");
-    return named(optional) === named(chosen) && optional.every((one) => one.fixed === undefined || chosen.some((next) => next.part === one.part && next.name === one.name && next.on === one.on));
+    return !missingReviewer(optional, chosen) && named(optional) === named(chosen) && optional.every((one) => one.fixed === undefined || chosen.some((next) => next.part === one.part && next.name === one.name && next.on === one.on));
   }
 
   choose(task: T.Task, chosen: T.ChosenOptional[]): void {

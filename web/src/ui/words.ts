@@ -22,7 +22,7 @@ export const isFinished = ({ status }: { status: PhaseStatus }): boolean => stat
 /** What follows a word such as "accepted" for a task that the owner went on with. Nothing if they left out no phase. */
 export function withoutOf(phases: { name: string; status: PhaseStatus }[]): string {
   const left = phases.filter(({ status }) => status === "left_out");
-  return left.length ? `, without ${list(left.map(({ name }) => name))}` : "";
+  return left.length ? `, without ${list([...new Set(left.map(({ name }) => name))])}` : "";
 }
 
 /** What has to hold before the Lead can accept a result. */
@@ -58,8 +58,9 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
   to_open: "Pull request to open",
+  to_merge: "Ready to merge",
   to_settle: "Merged or not",
-  rollout: "Flag stands still",
+  rollout: "Flag waits for you",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",
@@ -253,23 +254,16 @@ export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-/** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
+/** The Host names the task and decides what its rule allows with these exact words. */
 export function actsThen(all: ActsThen[]): string {
-  const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
-  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && one.who === who));
-  const [itself, lead, worker, asks] = [free(), free("lead"), free("worker"), of(all.filter((one) => one.asks))];
-  return [
-    itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
-    lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
-    worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
-    all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
-    asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
-  ].filter(Boolean).join(" ");
+  return [...new Set(all.map(({ decision, title, waitsForLink }) => waitsForLink
+    ? `${title} asks you first because of an unconfirmed link. Without that link, your rule can merge this by itself.`
+    : decision ?? title))].join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown, who, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
+  now.some(({ action, shown, who, permission, taskId, decision, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && one.permission === permission && one.taskId === taskId && one.decision === decision && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {
@@ -291,10 +285,10 @@ export const count = (n: number, one: string, many = one + "s") => `${n} ${n ===
  * Beside a start: what a no leads to, and how many runs that can be. `change` names the phases whose checks count, and is
  * empty if none of them is part of this. With `each` it is about several tasks.
  */
-export function triesSay({ tries, runs, change, each = false }: { tries: number; runs: number; change: string[]; each?: boolean }): string {
+export function triesSay({ tries, runs, change, each }: { tries: number; runs: number; change: string[]; each?: "task" | "change" | undefined }): string {
   const when = change.length ? `If a check of ${change.join(" or ")} fails, or an agent ends without a result,` : "If an agent ends without a result,";
   if (tries === 0) return `${when} it waits for you`;
-  return `${when} Orchard sends the work back by itself, ${tries === 1 ? "once" : `${tries} times`} at most${each ? " in each task" : ""}. So up to ${runs} runs`;
+  return `${when} Orchard sends the work back by itself, ${tries === 1 ? "once" : `${tries} times`} at most${each ? ` in each ${each}` : ""}. So up to ${runs} runs`;
 }
 
 /** The phase whose checks count for this. An earlier one can leave a failing test on purpose. */

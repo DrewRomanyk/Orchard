@@ -1,4 +1,4 @@
-//! The only way out of a room for an agent. The room has a network with nothing but itself. Its
+//! A tool held to its gateway has a network of its own. Its
 //! ports are handed to the Host, and here is what answers there: a small proxy that opens a
 //! connection to a confirmed server and to no other. It speaks what every program knows from
 //! proxies, `CONNECT name:port`, and never looks at what goes through.
@@ -46,12 +46,9 @@ mod system;
 
 use proxy::Next;
 pub use proxy::Route;
-pub(crate) use proxy::is_another;
 use reach::Here;
 pub use reach::{LeadsTo, Reach};
 
-/// Where that folder is in every room.
-pub(crate) const DOOR: &str = "/run/orchard";
 /// It is there only until the room has handed over its ports.
 pub(crate) const SOCKET: &str = "out";
 const LONGEST_HEAD: usize = 8 * 1024;
@@ -198,8 +195,8 @@ impl WayOut {
         files.map_or_else(
             || {
                 refused(
-                    "All closed rooms together already use as many open files as they may. Try again \
-                     when a run has ended",
+                    "Runs held to their gateways already use as many open files as they may. \
+                     Try again when a run has ended",
                 )
             },
             Ok,
@@ -207,11 +204,10 @@ impl WayOut {
     }
 
     /// Waits in `folder`, which has to be new, for the ports of the room: those of [`local`], and one
-    /// for everything else. `proxy` is the owner's, also if it is on the way to none of the servers.
+    /// for everything else.
     pub(crate) fn open(
         folder: &Path,
         servers: BTreeMap<String, Route>,
-        proxy: Option<&str>,
         tools: Option<Tools>,
         files: Files,
         secret: Secret,
@@ -221,7 +217,7 @@ impl WayOut {
         let door = Arc::new(through(folder, UnixListener::bind)?);
         let (send, news) = channel();
         let shared = Arc::new(Shared {
-            proxies: proxies(&servers, proxy).map(str::to_owned).collect(),
+            proxies: proxies(&servers).map(str::to_owned).collect(),
             servers,
             behind_a_proxy: behind_a_proxy(),
             state: Mutex::new(State {
@@ -271,15 +267,11 @@ pub(crate) fn local(servers: &BTreeMap<String, Route>, tools: Option<&Tools>) ->
     ports(servers, tools).into_keys().collect()
 }
 
-pub(crate) fn proxies<'a>(
-    servers: &'a BTreeMap<String, Route>,
-    named: Option<&'a str>,
-) -> impl Iterator<Item = &'a str> {
-    let on_the_way = servers.values().filter_map(|route| match route {
+fn proxies(servers: &BTreeMap<String, Route>) -> impl Iterator<Item = &str> {
+    servers.values().filter_map(|route| match route {
         Route::Proxy { server, .. } => Some(&**server),
         Route::Direct(_) => None,
-    });
-    on_the_way.chain(named)
+    })
 }
 
 fn port_of(server: &str) -> Option<u16> {
@@ -330,7 +322,7 @@ fn ports(servers: &BTreeMap<String, Route>, tools: Option<&Tools>) -> BTreeMap<u
             all.insert(port, To::Server(server.clone()));
         }
     }
-    // Last, so that it wins. No server has this number, see `AgentRoom::start`.
+    // Last, so that it wins. No server has this number, see [`allows`].
     all.extend(tools.map(|tools| (tools.port, To::Tools(tools.clone()))));
     all
 }

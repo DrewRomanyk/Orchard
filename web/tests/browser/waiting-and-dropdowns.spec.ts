@@ -193,30 +193,33 @@ test("Open is always there on artifacts with an address, also while loading or u
     deploy.state = state;
     orchard.mock.artifacts.changed(pull);
     orchard.mock.artifacts.changed(deploy);
-    await expect(page.getByRole("button", { name: `Open ${pull.title} outside` })).toBeVisible();
-    await expect(page.getByRole("button", { name: `Open ${deploy.title} outside` })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Open ${pull.title} outside` })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Open ${deploy.title} outside` })).toBeVisible();
   }
   // An artifact without a web address (local flag file) has no Open button.
-  await expect(page.getByRole("button", { name: "Open who-pays outside" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open who-pays outside" })).toHaveCount(0);
   await audit(page);
 
-  // Clicking Open on a linked row opens the confirmation dialog without opening the artifact panel,
-  // and keeps the exact address that was shown even if the artifact changes underneath.
-  await page.getByRole("button", { name: `Open ${deploy.title} outside` }).click();
-  await expect(dialog(page)).toContainText(PLACE);
-  await expect(dialog(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PLACE);
+  const outside = page.getByRole("link", { name: `Open ${deploy.title} outside` });
+  await expect(outside).toHaveAttribute("href", PLACE);
+  await expect(outside).toHaveAttribute("rel", "noopener noreferrer");
+  await page.context().route(PLACE, (route) => route.fulfill({ body: "Deployment" }));
+  const opened = page.context().waitForEvent("page");
+  await outside.click();
+  const tab = await opened;
   expect(page.url()).not.toContain("panel=artifact");
   deploy.link = "https://other.example/changed";
   orchard.mock.artifacts.changed(deploy);
-  await expect(dialog(page)).toContainText(PLACE);
-  await expect(dialog(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PLACE);
-  await page.keyboard.press("Escape");
+  await expect(outside).toHaveAttribute("href", deploy.link);
+  await expect(page.getByText(deploy.link, { exact: true })).toBeVisible();
+  await expect(tab).toHaveURL(PLACE);
+  await tab.close();
   await expect(dialog(page)).toHaveCount(0);
 
   // An unsafe or hidden-character address gets no Open button.
   deploy.link = "https://github.example/orchard/\u202e482";
   orchard.mock.artifacts.changed(deploy);
-  await expect(page.getByRole("button", { name: `Open ${deploy.title} outside` })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: `Open ${deploy.title} outside` })).toHaveCount(0);
 
   // 2. In the artifact panel while Orchard is still loading the artifact and kinds.
   let releaseArtifact = () => {};
@@ -226,12 +229,11 @@ test("Open is always there on artifacts with an address, also while loading or u
   orchard.mock.artifacts.changed(pull);
   await page.goto(`${orchard.url}#/tasks/t-pays?panel=artifact.t-pays.art-pull`);
   await expect(page.getByText("Loading the artifact…")).toBeVisible();
-  const panelOpen = page.getByRole("button", { name: "Open outside", exact: true });
+  const panelOpen = page.getByRole("link", { name: "Open outside", exact: true });
   await expect(panelOpen).toBeVisible();
-  await panelOpen.click();
-  await expect(dialog(page)).toContainText(PULL);
-  await expect(dialog(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
-  await page.keyboard.press("Escape");
+  await expect(panelOpen).toHaveAttribute("href", PULL);
+  await expect(panelOpen).toHaveAttribute("target", "_blank");
+  await expect(panelOpen).toHaveAttribute("rel", "noopener noreferrer");
   releaseArtifact();
   await expect(page.getByText("Orchard has not read it yet.")).toBeVisible();
   await expect(panelOpen).toBeVisible();
@@ -243,7 +245,7 @@ test("Open is always there on artifacts with an address, also while loading or u
   await page.reload();
   await expect(page.getByText("Could not read artifact.")).toBeVisible();
   await expect(panelOpen).toBeVisible();
-  await panelOpen.click();
-  await expect(dialog(page)).toContainText(PULL);
-  await expect(dialog(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
+  await expect(panelOpen).toHaveAttribute("href", PULL);
+  await expect(panelOpen).toHaveAttribute("target", "_blank");
+  await expect(panelOpen).toHaveAttribute("rel", "noopener noreferrer");
 });

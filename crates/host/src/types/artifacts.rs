@@ -71,7 +71,7 @@ pub struct InputValue {
 /// What a rule of the owner lets happen without asking them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ActsThen {
     pub action: Id,
     pub title: String,
@@ -89,10 +89,28 @@ pub struct ActsThen {
     )]
     #[cfg_attr(test, ts(optional))]
     pub asks_to_merge: Option<bool>,
+    /// An unconfirmed link asks now. The approval still allows the rule to act once that link ends.
+    #[serde(
+        default,
+        rename = "waitsForLink",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub waits_for_link: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub who: Option<WhoMay>,
+    /// What this rule can do here with the current permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub task_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub permission: Option<String>,
 }
 
 /// How a task wants one event. `event` is one of `Kind.events`.
@@ -499,6 +517,8 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
+        /// Only these whole values of `data` may open outside. The rest stays text.
+        data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
@@ -513,6 +533,41 @@ sent! {
         /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
         /// until then.
         after_draft: AfterDraft,
+        /// Absent if nothing here merges it, or if it is merged already.
+        hold: MergeHold,
+    }
+
+    /// What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too.
+    struct MergeHold {
+        /// Nobody can tell now whether somebody holds it where it is. Nothing merges then.
+        unknown: bool,
+        /// It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+        /// earlier version. No hold in Orchard stops that any more.
+        under_way: bool,
+        ;
+        /// The owner took back the result sent as this commit. Only their own tap can merge it.
+        taken_back: String,
+        /// A rule can merge this once every hold is gone.
+        by_itself: bool,
+        /// What can merge by itself if the owner releases the hold, across the whole address.
+        after_hold: String,
+        /// The address that reported a queue entry, which can be different from this card.
+        stop_at: String,
+        /// The owner set it in Orchard.
+        own: OwnHold,
+        /// What holds it where it is and who set that, in words of others, or which other artifact in
+        /// Orchard knows of a hold on the same change. Empty if its kind does not say.
+        there: String,
+    }
+
+    struct OwnHold {
+        number: i64,
+        by: String,
+        at: String,
+        ;
+        /// The title of the other artifact on which the owner set it, if that is not this one. It is the same
+        /// change, and the hold ends there. Empty if the project of that one is deleted.
+        on: String,
     }
 
     struct AfterDraft {
@@ -650,6 +705,29 @@ sent! {
         worker: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
+        access: TaskAccess,
+    }
+
+    struct EarlierPublication {
+        link_id: Id,
+        artifact_id: Id,
+        task_id: Id,
+        task: String,
+        title: String,
+        comment: bool,
+        change: bool,
+        shown: String,
+    }
+
+    struct AccessResult {
+        skipped: Vec<Id>,
+    }
+
+    struct TaskAccess {
+        shown: String,
+        ;
+        comment: bool,
+        change: bool,
     }
 
     struct MadeBy {
@@ -658,6 +736,11 @@ sent! {
         artifact: String,
         /// How the action was called then.
         action: String,
+    }
+
+    struct RuleLook {
+        decision: String,
+        rule: String,
     }
 
     /// What rules of the owner allow at an artifact as soon as it is linked to a task.
@@ -681,6 +764,9 @@ sent! {
         waiting: Vec<ArtifactNews>,
         /// After ten batches in a row that went by themselves, the owner is asked again.
         asks_again: bool,
+        ;
+        /// Offered again only beside the tap that approves work.
+        proposal: TaskAccess,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.
@@ -737,6 +823,8 @@ sent! {
         again_of: Id,
         /// A later attempt has taken over this question or settled it.
         tried_again: bool,
+        /// Three starts ended before permission. Only a tap can retry this merge.
+        merge_stopped: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
         /// A draft with words that do the same as this other action, which the owner gave the same ones.
@@ -761,6 +849,8 @@ sent! {
         until: String,
         /// Orchard asks again by itself then, if everything else is right.
         next_at: String,
+        /// Why the retry has to wait instead of coming at a known time.
+        retry_waits: String,
         stopped: AskedStop,
         /// The version that was there when it happened, if that is another one.
         happened_to: String,
@@ -795,6 +885,9 @@ sent! {
         /// Those that do not hold now, or of which nobody knows.
         waits_for: Vec<NeededHere>,
         ;
+        decision: String,
+        /// Permission this rule still needs from the task.
+        missing: String,
         /// Absent for a rule of the project.
         from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
@@ -925,11 +1018,25 @@ received! {
         request_id: RequestId,
         /// `ArtifactSummary.version` on screen. The yes is for that one alone.
         version: String,
+        /// A hold that came after this reading ends the tap, even if it has since been lifted.
+        reading: Option<i64>,
         /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
         again: i64,
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    /// Nothing merges it from then on, also no tap. It counts from an old page too.
+    struct HoldMerge { request_id: RequestId, }
+
+    /// After a fresh look the owner's rules count again.
+    struct EndHold {
+        request_id: RequestId,
+        /// `OwnHold.number` on screen.
+        number: i64,
+        /// The automatic merge and its conditions as shown by `MergeHold`.
+        after_hold: Option<String>,
     }
 
     /// It also takes back the yes.
@@ -990,10 +1097,50 @@ received! {
         ends_yes: Option<bool>,
     }
 
+    struct LinkChoice {
+        link_id: Id,
+        shown: String,
+        comment: Option<bool>,
+        change: Option<bool>,
+    }
+
+    struct AllowEarlier {
+        request_id: RequestId,
+        links: Vec<EarlierLink>,
+    }
+
+    struct EarlierLink {
+        link_id: Id,
+        shown: String,
+        allow: bool,
+    }
+
+    struct SetTaskAccess {
+        request_id: RequestId,
+        number: i64,
+        shown: String,
+        action: String,
+        allow: bool,
+    }
+
     struct Unlink {
         request_id: RequestId,
         number: i64,
         ends_yes: Option<bool>,
+    }
+
+    struct LookAtRule {
+        request_id: RequestId,
+        task_id: Id,
+        action: String,
+        shown: String,
+        scope: String,
+        who: WhoMay,
+        conditions: Vec<Condition>,
+        input: Vec<InputLimit>,
+        every_hours: Option<i64>,
+        when: Option<String>,
+        again: Option<Again>,
     }
 
     struct LookAgain { request_id: RequestId, }
