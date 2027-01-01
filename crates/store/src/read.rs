@@ -484,7 +484,7 @@ pub struct TaskLine {
     pub flag: Option<String>,
     pub initiative: Option<String>,
     pub ranked: Ranked,
-    /// It reviews a commit of somebody else, so accepted is its end.
+    /// It reviews a commit of somebody else. Only a one-off review ends on acceptance.
     pub only_reads: bool,
     pub follow_end: Option<bool>,
     /// The account of the newest run of the last phase that anybody worked on.

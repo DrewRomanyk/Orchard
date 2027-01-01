@@ -176,6 +176,9 @@ impl Orchard {
                     return Err(outdated("The project has another place on GitHub now."));
                 }
                 if let Some(follow) = &following {
+                    if kept.fingerprint != follow.terms.workflow {
+                        return Err(not_offered());
+                    }
                     self.check_basis(&view, follow).await?;
                 }
                 account

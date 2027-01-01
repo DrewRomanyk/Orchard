@@ -11,6 +11,17 @@ pub struct Evidence {
 }
 
 impl Evidence {
+    /// A later paste cannot turn a delayed open answer into another opening.
+    pub fn after_end(&self, previous: &Self) -> bool {
+        match (previous.opening, self.opening) {
+            (Some(old), Some(new)) => new > old,
+            (None, None) => {
+                matches!((previous.changed, self.changed), (Some(old), Some(new)) if new > old)
+            }
+            _ => false,
+        }
+    }
+
     pub fn read(
         read: &Reading,
         field: &str,
@@ -62,14 +73,16 @@ pub fn decide(
     endings: &[String],
 ) -> Decision {
     use Decision::*;
+    if let Some(old) = last.changed
+        && now
+            .changed
+            .is_none_or(|new| new < old || new == old && last != now)
+    {
+        return Uncertain;
+    }
     match (last.opening, now.opening) {
         (Some(old), Some(new)) if new > old => return Reopened,
         (old, new) if old != new => return Uncertain,
-        _ => {}
-    }
-    match (last.changed, now.changed) {
-        (Some(old), Some(new)) if new < old || new == old && last != now => return Uncertain,
-        (Some(_), None) => return Uncertain,
         _ => {}
     }
     if !endings.contains(&now.state) {

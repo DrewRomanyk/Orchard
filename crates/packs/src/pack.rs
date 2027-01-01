@@ -863,6 +863,27 @@ fn could_be_title(line: &str) -> bool {
 mod tests {
     use super::{REQUIRED, REQUIRED_IN_BRIEF, check_text};
 
+    #[test]
+    fn following_is_only_a_subject_and_unique_endings() {
+        use serde_json::json;
+        let valid = |value| {
+            serde_json::from_value::<super::Following>(value)
+                .is_ok_and(|choice| choice.check().is_ok())
+        };
+        assert!(valid(
+            json!({"follow":"subject","endOn":["merged","closed"]})
+        ));
+        for invalid in [
+            json!({"follow":"subject","endOn":[]}),
+            json!({"follow":"subject","endOn":["a","a"]}),
+            json!({"follow":"subject","endOn":["OPEN"]}),
+            json!({"follow":"1","endOn":["done"]}),
+            json!({"follow":"subject","endOn":["done"],"roundOn":["requested"]}),
+        ] {
+            assert!(!valid(invalid));
+        }
+    }
+
     fn check_design(text: &str) -> crate::Checked {
         check_text(text, REQUIRED)
     }

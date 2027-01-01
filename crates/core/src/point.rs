@@ -642,7 +642,6 @@ mod tests {
         assert_eq!(task(CleanUp::Over, &[merged]).done(None, 7), None);
     }
 
-    /// Whoever waits for such a task goes on once it is accepted, whichever point they wait for.
     #[test]
     fn following_never_turns_an_ending_into_acceptance_or_a_merge() {
         for ended in [false, true] {

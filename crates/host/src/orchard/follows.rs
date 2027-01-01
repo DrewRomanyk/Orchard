@@ -208,6 +208,14 @@ impl Orchard {
         let link = shown.link.clone();
         let lock = self.reading(&format!("follow {}", known.kind.name));
         let _turn = lock.lock().await;
+        let still_shown = async || -> Reply<()> {
+            let view = self.project_view(&project.id).await?;
+            if self.suggestion(&view).await? != options {
+                return Err(changed());
+            }
+            Ok(())
+        };
+        still_shown().await?;
         let Ok(Ok(Find::Found(named))) = self
             .ask_kind(&known, move |kind, ask| kind.find(ask, &link))
             .await
@@ -217,6 +225,7 @@ impl Orchard {
         if !agrees(named.link.as_deref(), named.place.as_deref(), &terms) {
             return Err(changed());
         }
+        still_shown().await?;
         let Answer::Read(first, read) = self.direct(&known, &terms, &named.id, None).await else {
             return Err(changed());
         };
@@ -239,9 +248,7 @@ impl Orchard {
         {
             return Err(changed());
         }
-        if self.suggestion(&project).await? != options {
-            return Err(changed());
-        }
+        still_shown().await?;
         Ok(Begin {
             terms,
             subject: named.id,
@@ -315,6 +322,9 @@ impl Orchard {
             Some(Seen::Reading(read)) => {
                 if !agrees(read.link.as_deref(), read.place.as_deref(), terms) {
                     return Answer::Expired;
+                }
+                if orchard_runner::Commit::parse(&read.reading.version).is_err() {
+                    return Answer::Unknown;
                 }
                 if read.acts_as.as_deref().is_none_or(|s| s.trim().is_empty()) {
                     return Answer::Unknown;

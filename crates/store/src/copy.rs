@@ -527,7 +527,12 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 21] = [
+    const COUNTS: [(&str, &str); 22] = [
+        (
+            "INSERT INTO task_follows(space,project,task,artifact_type,subject,terms,account,endings,trusted,due)
+            VALUES ('s','p','t','test/review','change','{}','reader','[]','[]',1)",
+            "SELECT count(*) FROM task_follows WHERE status='waiting'",
+        ),
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)

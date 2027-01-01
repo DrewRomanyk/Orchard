@@ -159,8 +159,27 @@ pub(crate) async fn begin(
     task: &str,
     new: &Begin,
 ) -> Result<bool> {
-    if !allowed(tx, space, &new.terms).await?
+    if new.endings.is_empty()
+        || new.read.reading.version != new.first.version
+        || new.read.acts_as.as_deref() != Some(&new.account)
+        || !allowed(tx, space, &new.terms).await?
         || choices(tx, space, project).await?.revision != new.revision
+    {
+        return Ok(false);
+    }
+    let previous: Option<String> = sqlx::query_scalar(
+        "SELECT trusted FROM task_follows WHERE space=? AND project=? AND artifact_type=?
+         AND subject=? AND ended IS NOT NULL AND outcome NOT IN ('manual','gone')
+         ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(&new.terms.artifact_type)
+    .bind(&new.subject)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(previous) = previous
+        && !new.first.after_end(&evidence(&previous)?)
     {
         return Ok(false);
     }
@@ -357,7 +376,7 @@ async fn current(tx: &mut SqliteConnection, space: &str, f: &Follow) -> Result<b
     .bind(f.generation)
     .fetch_optional(tx)
     .await?;
-    Ok(found.is_some())
+    Ok(found.map(follow).transpose()?.as_ref() == Some(f))
 }
 
 async fn close(
@@ -438,5 +457,182 @@ impl Store {
         tap.record(&mut tx, &what, task, Some(&f.project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{VERSION, copy};
+    use orchard_core::artifact::Reading;
+    use std::path::Path;
+
+    async fn older(file: &Path) {
+        let store = Store::open(file).await.unwrap();
+        let mut tx = store.write().await.unwrap();
+        sqlx::raw_sql("INSERT INTO projects(space,id,name,repo,git,base,checks)
+            VALUES('s','p','Timer','','','','[]');
+            INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+            VALUES ('s','old','p','Review','','','{}'),('s','t','p','Review','','','{}');
+            INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+            VALUES ('s','old','github.com','tide/timer','12','a','b',1,'place');
+            INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES('s','source','digest','{}',1,'owner');")
+            .execute(&mut *tx).await.unwrap();
+        let triggers: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'follow_*'",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        for name in triggers {
+            sqlx::query(&format!("DROP TRIGGER {name}"))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        sqlx::raw_sql(&format!("DROP TABLE follow_entries; DROP TABLE task_follows; DROP TABLE follow_choices; PRAGMA user_version={}",VERSION-1))
+            .execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        store.close().await;
+    }
+
+    fn look() -> Box<Look> {
+        Box::new(Look {
+            reading: Reading {
+                version: "a".into(),
+                ..Reading::default()
+            },
+            details: None,
+            title: "Change".into(),
+            link: Some("link".into()),
+            place: Some("place".into()),
+            acts_as: Some("reader".into()),
+            signed: vec![],
+            data: "{}".into(),
+            parts: None,
+            contains: None,
+            measured: None,
+            logs: None,
+            why_failed: None,
+        })
+    }
+
+    async fn start(store: &Store) -> Follow {
+        let new = Begin {
+            terms: Terms {
+                artifact_type: "source".into(),
+                digest: "digest".into(),
+                allowed: 1,
+                settings: None,
+                workflow: "review".into(),
+                link: "link".into(),
+                place: "place".into(),
+                interval: 100,
+            },
+            subject: "change".into(),
+            account: "reader".into(),
+            endings: vec!["closed".into()],
+            revision: 0,
+            first: Evidence {
+                state: "open".into(),
+                version: "a".into(),
+                opening: None,
+                changed: None,
+            },
+            read: look(),
+        };
+        let mut tx = store.write().await.unwrap();
+        assert!(begin(&mut tx, "s", "p", "t", &new).await.unwrap());
+        assert!(!begin(&mut tx, "s", "p", "old", &new).await.unwrap());
+        tx.commit().await.unwrap();
+        store.follow("s", "t").await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn upgrade_leaves_old_reviews_alone_and_the_old_copy_expires_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data");
+        let before = dir.path().join("before");
+        older(&file).await;
+        copy::copy_data(&file, &before).await.unwrap();
+        let store = Store::open(&file).await.unwrap();
+        assert_eq!(copy::data_number(&file).await.unwrap(), Some(VERSION));
+        assert!(store.follow("s", "old").await.unwrap().is_none());
+        start(&store).await;
+        store.close().await;
+        copy::end_what_was_allowed(&before, &file).await.unwrap();
+        assert_eq!(copy::data_number(&before).await.unwrap(), Some(VERSION - 1));
+        let restored = Store::open(&before).await.unwrap();
+        assert!(
+            restored
+                .due_follows("s", i64::MAX)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(restored.kind_yeses("s").await.unwrap().is_empty());
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT task FROM reviews")
+                .fetch_one(&restored.0)
+                .await
+                .unwrap(),
+            "old"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_gap_a_restart_a_pause_and_a_revocation_each_break_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data");
+        older(&file).await;
+        let store = Store::open(&file).await.unwrap();
+        let first = start(&store).await;
+        let answer = || {
+            Answer::Read(
+                Evidence {
+                    state: "closed".into(),
+                    ..first.trusted.clone()
+                },
+                look(),
+            )
+        };
+        let current = async || store.follow("s", "t").await.unwrap().unwrap();
+        let read = async |f: &Follow, at| store.read_follow("s", f, answer(), at).await.unwrap();
+        assert!(read(&first, first.due).await.is_some());
+        assert!(read(&first, first.due).await.is_none());
+        let pending = current().await;
+        assert!(pending.pending.is_some());
+        assert!(read(&pending, pending.due + 100).await.is_some());
+        assert!(current().await.pending.is_some());
+        store.forget_reads().await.unwrap();
+        let restarted = current().await;
+        assert!(restarted.pending.is_none());
+        assert!(read(&restarted, restarted.due).await.is_some());
+        let before = current().await;
+        sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('s','p',2,'owner')")
+            .execute(&store.1)
+            .await
+            .unwrap();
+        assert!(store.due_follows("s", i64::MAX).await.unwrap().is_empty());
+        sqlx::query("UPDATE pauses SET ended_at=3,ended_by='owner'")
+            .execute(&store.1)
+            .await
+            .unwrap();
+        assert!(read(&before, before.due).await.is_none());
+        let resumed = current().await;
+        assert!(resumed.pending.is_none());
+        assert!(store.may_read_follow("s", &resumed).await.unwrap());
+        sqlx::raw_sql("UPDATE kind_yes SET ended_at=4,ended_by='owner';
+            INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES('s','source','digest','{}',5,'owner');")
+            .execute(&store.1).await.unwrap();
+        assert!(
+            store
+                .read_follow("s", &resumed, Answer::Gone("gone".into()), resumed.due)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(current().await.status, "expired");
+        assert!(current().await.ended.is_none());
     }
 }
