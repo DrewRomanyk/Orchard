@@ -2,8 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { useRepository, newTask } from "../browser/orchard.ts";
-import { expect, test, toTask } from "./orchard.ts";
+import type { Page } from "@playwright/test";
+import { dock, useRepository, newTask } from "../browser/orchard.ts";
+import { expect, plays, QUIET_PLAN, test, toTask } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
 
@@ -144,6 +145,17 @@ test("a blocked shared copy still leads from Settings to an editable project cop
   await page.unrouteAll({ behavior: "wait" });
 });
 
+function taskFromProjectCopy(page: Page) {
+  return page.evaluate(async () => {
+    const headers = { accept: "application/json", "content-type": "application/json", "x-orchard-page-key": localStorage.getItem("orchard.page-key") ?? "" };
+    const [copy] = await (await fetch("/api/workflow-copies", { headers })).json();
+    const body = { requestId: crypto.randomUUID(), title: "Evening bells", outcome: "Quiet at night.", workflow: copy.flow.id, fingerprint: copy.flow.fingerprint, design: "## Outcome\n\nQuiet at night." };
+    const response = await fetch(`/api/projects/${copy.scope}/tasks`, { method: "POST", headers, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).id;
+  });
+}
+
 test("before Send a brief names the copy it kept, even after another save", async ({ page, orchard }) => {
   await toTask(page, orchard, "Build a change");
   const send = page.getByRole("region", { name: "Send brief r1" });
@@ -167,14 +179,7 @@ test("before Send a brief names the copy it kept, even after another save", asyn
   await page.goto(firstTask);
   await expect(send).toContainText("Build a change · Supplied version (newer copy saved)");
   await expect(send).not.toContainText("Version 1");
-  const id = await page.evaluate(async () => {
-    const headers = { accept: "application/json", "content-type": "application/json", "x-orchard-page-key": localStorage.getItem("orchard.page-key") ?? "" };
-    const [copy] = await (await fetch("/api/workflow-copies", { headers })).json();
-    const body = { requestId: crypto.randomUUID(), title: "Evening bells", outcome: "Quiet at night.", workflow: copy.flow.id, fingerprint: copy.flow.fingerprint, design: "## Outcome\n\nQuiet at night." };
-    const response = await fetch(`/api/projects/${copy.scope}/tasks`, { method: "POST", headers, body: JSON.stringify(body) });
-    if (!response.ok) throw new Error(await response.text());
-    return (await response.json()).id;
-  });
+  const id = await taskFromProjectCopy(page);
   await page.goto(`${orchard.url}#/tasks/${id}`);
   await expect(send).toContainText("Build a change · This project · Version 1");
   await expect(send).not.toContainText("newer copy saved");
@@ -219,4 +224,65 @@ test("a shared edit and restore name the project that keeps its own copy", async
   await expect(page.getByText(`${except} · Version 2`, { exact: false })).toBeVisible();
   await page.getByRole("radio", { name: /Lights · Own copy/ }).check();
   await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
+});
+
+test("each change gets exactly the Build steps from the approved copy", async ({ page, orchard, wrong }) => {
+  test.setTimeout(120_000);
+  await toTask(page, orchard, "Build a change");
+  await page.goto(`${orchard.url}#/packs`);
+  await page.getByRole("link", { name: /^Build a change/ }).click();
+  await page.getByRole("radio", { name: "Bells" }).check();
+  await page.getByRole("button", { name: "Edit a copy" }).click();
+  await page.getByRole("button", { name: "Add a read-only step to Build" }).click();
+  await page.getByRole("textbox", { name: "Instruction", exact: true }).fill("Read the tests.");
+  await page.getByRole("textbox", { name: "Done when", exact: true }).fill("Name the tests.");
+  await page.getByRole("button", { name: "Move up" }).click();
+  await page.getByText("Compare with the original", { exact: true }).click();
+  await page.getByRole("button", { name: "Save new version" }).click();
+  await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
+
+  const change = (name: string) => ["", "```change", "name: " + name, "title: The " + name, "stands on: nothing", "```", ""].join("\n");
+  const text = QUIET_PLAN + change("data") + change("page");
+  plays(orchard, "draft-the-design", [`call get_brief {}\ncall write_design ${JSON.stringify({ after: 1, text, answered: [] })}\ncall finish_phase {"summary":"Two changes.","gaps":[]}\nfinish\n`]);
+  plays(orchard, "review-the-design", ['call get_brief {}\ncall finish_phase {"summary":"Checked.","gaps":[],"review":"clear","findings":[]}\nfinish\n']);
+  plays(orchard, "implement", ["call get_brief {}\nhang\n"]);
+  const id = await taskFromProjectCopy(page);
+  await page.goto(`${orchard.url}#/tasks/${id}`);
+  await dock(page).getByRole("button", { name: "Send", exact: true }).click();
+  const card = page.getByRole("region", { name: "Approve v1" });
+  await expect(card).toContainText("This project · Version 1", { timeout: 60_000 });
+  await expect(card).toContainText("names 2 changes");
+  const names = ["Implement", "Verify", "Read through", "Review"];
+  await card.getByRole("button", { name: "Another agent for a step" }).click();
+  await expect(page.getByRole("option")).toHaveText(names);
+  await page.keyboard.press("Escape");
+
+  const submit = async () => {
+    const answer = page.waitForResponse((response) => response.url().endsWith("/approve"));
+    await dock(page).getByRole("button", { name: /^Approve the design and start/ }).click();
+    return answer;
+  };
+  await page.route("**/approve", async (route) => {
+    const body = route.request().postDataJSON();
+    const starts = body.startsItself;
+    const read = starts.choices.find((one: { stepName: string }) => one.stepName === "Read through");
+    const keep = (step: { phaseId: string }) => step.phaseId !== read.phaseId;
+    const postData = { ...body, startsItself: { ...starts, choices: starts.choices.filter(keep), phases: starts.phases.filter(keep) } };
+    await route.continue({ postData: JSON.stringify(postData) });
+  }, { times: 1 });
+  const refused = await submit();
+  expect(refused.status(), await refused.text()).toBe(409);
+  expect(wrong.shift()).toBe("409 " + refused.url());
+  await page.reload();
+  await expect(card).toBeVisible();
+  const response = await submit();
+  expect(response.ok(), await response.text()).toBe(true);
+  const task = await response.json();
+  expect(response.request().postDataJSON().startsItself.choices.map((one: { stepName: string }) => one.stepName)).toEqual(names);
+  expect(task.changes).toHaveLength(2);
+  for (const change of task.changes) {
+    const steps = task.phaseDetails.filter((step: { id: string }) => change.phaseIds.includes(step.id));
+    expect(steps.map((step: { name: string }) => step.name)).toEqual(names);
+  }
+  expect(task.startsItself.phaseIds).toEqual(task.changes.flatMap((change: { phaseIds: string[] }) => change.phaseIds));
 });

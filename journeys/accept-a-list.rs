@@ -335,6 +335,7 @@ async fn the_tick_is_for_exactly_the_named_steps_even_when_a_setting_changes() -
         },
     });
     let setting = SetWhoAccepts {
+        fingerprint: "shown",
         workflow: "unused",
         snapshot: "{}",
         lead: None,
