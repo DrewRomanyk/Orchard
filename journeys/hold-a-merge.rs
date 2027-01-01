@@ -157,7 +157,11 @@ impl Change {
         // Without this the store lets nothing out at all.
         let (store, files) = (&change.desk.store, BTreeMap::new());
         for kind in ["letter", "card", "note"] {
-            done(store.agree_to_kind(tap(), kind, "files", &files).await?);
+            done(
+                store
+                    .agree_to_kind(tap(), kind, "files", &files, None)
+                    .await?,
+            );
         }
         change.reads(&good("one")).await?;
         change.lets_merge().await?;

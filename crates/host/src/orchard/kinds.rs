@@ -702,7 +702,7 @@ impl Orchard {
                 "Its files or what is different for you have changed since.",
             ));
         }
-        let agreed = (self.store).agree_to_kind(tap, kind, &agree.shown, &known.files);
+        let agreed = (self.store).agree_to_kind(tap, kind, &agree.shown, &known.files, agree.over);
         did(agreed.await?)?;
         self.changed();
         self.look_soon.notify_one();

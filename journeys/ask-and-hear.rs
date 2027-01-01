@@ -381,7 +381,7 @@ impl World {
             world
                 .desk
                 .store
-                .agree_to_kind(tap(), "pulls", &world.kind.digest, &BTreeMap::new())
+                .agree_to_kind(tap(), "pulls", &world.kind.digest, &BTreeMap::new(), None)
                 .await?,
         );
         Ok(world)

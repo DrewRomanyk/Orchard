@@ -131,6 +131,7 @@ pub enum Kept {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArtifactView {
+    pub details: Option<String>,
     pub id: String,
     pub kind: String,
     /// The ID that its kind gave it.
@@ -180,6 +181,7 @@ pub struct ArtifactView {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryView {
+    pub recipient: Option<String>,
     pub id: String,
     pub sort: String,
     pub text: String,
@@ -726,6 +728,7 @@ async fn keep_reading(
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
+        && row.try_get::<Option<&str>, _>("details")? == look.details.as_deref()
         && row.try_get::<&str, _>("data")? == look.data
         && row.try_get::<Option<String>, _>("parts")? == parts
         && row.try_get::<Option<String>, _>("contains")? == contains
@@ -739,7 +742,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19, source_at=?20, older_since=NULL, older_held=0
+        parts=?18, contains=?19, source_at=?20, details=?21, older_since=NULL, older_held=0
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -762,6 +765,7 @@ async fn keep_reading(
     .bind(parts)
     .bind(contains)
     .bind(next.source_at)
+    .bind(&look.details)
     .execute(&mut *tx)
     .await?;
     came_back::looked(tx, space, id, !same, older).await?;
@@ -861,15 +865,15 @@ async fn keep_entries(
     for (entry, signed) in look.reading.entries.iter().zip(&look.signed) {
         let done = sqlx::query(
             "INSERT INTO artifact_entries(space,artifact,id,sort,text,about,by_id,by_name,at,link,
-                place,reply_to)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(space,artifact,id) DO UPDATE
+                place,reply_to,recipient)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(space,artifact,id) DO UPDATE
             SET sort=excluded.sort, text=excluded.text, about=excluded.about,
                 by_id=excluded.by_id, by_name=excluded.by_name, at=excluded.at,
-                link=excluded.link, place=excluded.place, reply_to=excluded.reply_to, here=1,
+                link=excluded.link, place=excluded.place, reply_to=excluded.reply_to, recipient=excluded.recipient, here=1,
                 edited=max(edited, text<>excluded.text)
-            WHERE (sort,text,about,by_id,by_name,at,link,place,reply_to,here) IS NOT
+            WHERE (sort,text,about,by_id,by_name,at,link,place,reply_to,recipient,here) IS NOT
                 (excluded.sort,excluded.text,excluded.about,excluded.by_id,excluded.by_name,
-                excluded.at,excluded.link,excluded.place,excluded.reply_to,1)",
+                excluded.at,excluded.link,excluded.place,excluded.reply_to,excluded.recipient,1)",
         )
         .bind(space)
         .bind(id)
@@ -883,6 +887,7 @@ async fn keep_entries(
         .bind(&signed.link)
         .bind(&signed.place)
         .bind(&signed.reply_to)
+        .bind(&signed.recipient)
         .execute(&mut *tx)
         .await?;
         changed |= done.rows_affected() > 0;
@@ -952,9 +957,9 @@ async fn tell(
     let older = entry.is_some_and(|entry| entry.older);
     sqlx::query(
         "INSERT INTO artifact_news(space,seq,artifact,event,says,reading,version,at,closed,was,
-            is_now,edited,older,action,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)
+            is_now,edited,older,action,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to,recipient)
         SELECT a.space, ?, a.id, ?, ?, ?, a.version, ?, ?, ?, ?, ?, ?, ?, e.id, e.sort, e.text, e.about,
-            e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to
+            e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to, e.recipient
         FROM artifacts a
         LEFT JOIN artifact_entries e ON e.space=a.space AND e.artifact=a.id AND e.id=?
         WHERE a.space=? AND a.id=?",
@@ -1090,6 +1095,7 @@ async fn views(
             fields: values(row.try_get("fields")?)?,
             more: row.try_get("more")?,
             data: row.try_get("data")?,
+            details: row.try_get("details")?,
             digest: row.try_get("digest")?,
             changed_at: row.try_get("changed_at")?,
             read_at: row.try_get("read_at")?,
@@ -1119,7 +1125,7 @@ pub(crate) fn place_of(row: &SqliteRow) -> Result<Where> {
 pub(crate) const NEWS_ROWS: &str =
     "SELECT n.seq, n.artifact, n.event, n.says, n.reading, n.version,
     n.at AS came, n.closed, n.was, n.is_now, n.entry AS id, n.sort, n.text, n.about, n.by_id,
-    n.by_name, n.written_at AS at, n.link, n.place, n.reply_to, n.edited,
+    n.by_name, n.written_at AS at, n.link, n.place, n.reply_to, n.recipient, n.edited,
     EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space AND x.artifact=n.artifact
         AND x.entry=n.entry) AS ours,
     n.action, o.words AS action_words, o.by AS action_by, o.task AS action_task,
@@ -1173,6 +1179,7 @@ fn entry(row: &SqliteRow) -> Result<EntryView> {
         text: row.try_get("text")?,
         about: row.try_get("about")?,
         by_id: row.try_get("by_id")?,
+        recipient: row.try_get("recipient")?,
         by: row.try_get("by_name")?,
         at: row.try_get("at")?,
         link: row.try_get("link")?,

@@ -147,12 +147,16 @@ pub(crate) async fn agreed_with(
     space: &str,
     kind: &str,
     files: &str,
-) -> Result<()> {
+    shown: Option<i64>,
+) -> Result<bool> {
+    if counts(tx, space, kind).await? != shown {
+        return Ok(false);
+    }
     sqlx::query("UPDATE kind_overrides SET files=? WHERE space=? AND kind=? AND ended_at IS NULL")
         .bind(files)
         .bind(space)
         .bind(kind)
         .execute(tx)
         .await?;
-    Ok(())
+    Ok(true)
 }

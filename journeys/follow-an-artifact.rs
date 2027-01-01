@@ -585,7 +585,9 @@ async fn _05_a_crash_while_a_reading_is_kept_leaves_all_or_nothing() -> Result<(
     let desk = Desk::open().await?;
     let other = Host::open(&desk.dir.path().join("orchard.db")).await?;
     let kind = letters("files");
-    let new = signed().remark("r1", "sam", "Softer").look();
+    let mut new = signed().remark("r1", "sam", "Softer").look();
+    new.details = Some(r#"{"parts":{"votes":{"status":"unknown"}}}"#.into());
+    new.signed[0].recipient = Some(r#"{"type":"team","id":"catalog"}"#.into());
     let (mut cuts, mut pauses) = (0, 0);
     for one in 0..200 {
         let phase = format!("p{one}");
@@ -599,6 +601,10 @@ async fn _05_a_crash_while_a_reading_is_kept_leaves_all_or_nothing() -> Result<(
         let next = other.begin_look("home", &ids.artifact, 3).await?.unwrap();
         let there = other.artifact("home", &ids.artifact).await?.unwrap();
         let whole = there.artifact.reading == 2;
+        assert_eq!(there.artifact.details.is_some(), whole);
+        if whole {
+            assert_eq!(there.entries[0].recipient, new.signed[0].recipient);
+        }
         let news = if whole { 2 } else { 0 };
         assert_eq!((there.news.len(), there.entries.len()), (news, news / 2));
         other
@@ -2205,5 +2211,93 @@ async fn a_task_that_is_taken_up_again_does_not_hear_of_the_change_of_another() 
     };
     done(desk.take_up(tap("home"), &other, shown).await?);
     assert_eq!(desk.queues("read").await?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_evidence_changes_the_reading_but_never_rewrites_news() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (_, ids) = desk.working("write").await?;
+    let file = desk.dir.path().join("orchard.db");
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE artifacts DROP COLUMN details;
+        ALTER TABLE artifact_entries DROP COLUMN recipient;
+        ALTER TABLE artifact_news DROP COLUMN recipient;
+        PRAGMA user_version=102",
+    )
+    .execute(&raw)
+    .await?;
+    let host = Host::open(&file).await?;
+    let id = &ids.artifact;
+    assert!(
+        host.artifact("home", id)
+            .await?
+            .unwrap()
+            .artifact
+            .details
+            .is_none()
+    );
+    let mut new = first().remark("r1", "writer", "Please review").look();
+    let recipient = r#"{"type":"person","id":"reader"}"#;
+    new.signed[0].recipient = Some(recipient.into());
+    for (now, number, news) in [(2, 2, 1), (3, 3, 0), (4, 3, 0), (5, 4, 0)] {
+        if now == 3 {
+            new.details = Some(r#"{"parts":{"checks":{"status":"unknown"}}}"#.into());
+        }
+        if now == 5 {
+            new.signed[0].recipient = None;
+        }
+        let look = host.begin_look("home", id, now).await?.unwrap();
+        let kept = host
+            .keep_look(
+                "home",
+                id,
+                look,
+                &letters("files"),
+                Seen::Reading(&new),
+                now,
+            )
+            .await?;
+        assert_eq!(
+            kept,
+            Kept::Kept {
+                reading: number,
+                news
+            }
+        );
+        let there = host.artifact("home", id).await?.unwrap();
+        assert_eq!(there.artifact.details, new.details);
+        assert_eq!(there.entries[0].recipient, new.signed[0].recipient);
+        assert_eq!(
+            there.news[0].entry.as_ref().unwrap().recipient.as_deref(),
+            Some(recipient)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn allowing_files_never_rebinds_an_unseen_override() -> Result<()> {
+    let desk = Desk::open().await?;
+    let files = BTreeMap::new();
+    done(
+        desk.set_override(tap("home"), "letter", Some("{}"), "before", 0, 1)
+            .await?,
+    );
+    for shown in [None, Some(2)] {
+        assert_eq!(
+            desk.agree_to_kind(tap("home"), "letter", "after", &files, shown)
+                .await?,
+            Tapped::Refused(Refusal::Outdated)
+        );
+        assert!(desk.kind_yeses("home").await?.is_empty());
+        assert_eq!(desk.overrides("home").await?[0].files, "before");
+    }
+    done(
+        desk.agree_to_kind(tap("home"), "letter", "after", &files, Some(1))
+            .await?,
+    );
+    assert_eq!(desk.overrides("home").await?[0].files, "after");
     Ok(())
 }

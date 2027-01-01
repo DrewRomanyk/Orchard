@@ -4083,6 +4083,7 @@ mod tests {
             fields: BTreeMap::new(),
             more: false,
             data: String::new(),
+            details: None,
             digest: String::new(),
             changed_at: 0,
             read_at: None,

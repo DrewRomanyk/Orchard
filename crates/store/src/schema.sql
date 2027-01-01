@@ -672,6 +672,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     more INTEGER NOT NULL DEFAULT 0 CHECK (more IN (0, 1)),
     none_of_more INTEGER NOT NULL DEFAULT 0 CHECK (none_of_more IN (0, 1)),
     data TEXT NOT NULL DEFAULT 'null',
+    details TEXT CHECK (json_valid(details)),
     digest TEXT NOT NULL DEFAULT '',
     changed_at INTEGER NOT NULL,
     read_at INTEGER,
@@ -780,6 +781,7 @@ CREATE TABLE IF NOT EXISTS artifact_entries (
     link TEXT,
     place TEXT,
     reply_to TEXT,
+    recipient TEXT CHECK (json_valid(recipient)),
     edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
     here INTEGER NOT NULL DEFAULT 1 CHECK (here IN (0, 1)),
     UNIQUE (space, artifact, id),
@@ -813,6 +815,7 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     link TEXT,
     place TEXT,
     reply_to TEXT,
+    recipient TEXT CHECK (json_valid(recipient)),
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
     -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
