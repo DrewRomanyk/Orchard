@@ -438,6 +438,15 @@ function reviewProof() {
 reviewProof();
 
 async function reviewComparison() {
+  for (const hidden of [true, false]) {
+    const [step] = read("test-merge.json").steps;
+    const { body } = step.outside[0];
+    if (hidden) body.errors = [{ path: ["node", "baseRefOid"] }];
+    else delete body.data.node.baseRefOid;
+    const { checks } = (await play(step))[0].reading.details.parts;
+    assert.equal(checks.status, "partial");
+    assert(checks.items.some((one) => one.result === "failed" && !one.testMerge));
+  }
   const [step] = read("skipped.json").steps;
   const { node, viewer } = step.outside[0].body.data;
   const { headRefOid, baseRefOid, url } = node;

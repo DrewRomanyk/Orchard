@@ -1727,6 +1727,20 @@ mod tests {
             assert_eq!(checks_passed(counts.as_ref(), overall.as_ref()), i == 1);
             assert!(!checks_passed(counts.as_ref(), None));
         }
+        let read = &case["steps"][0]["answers"][0]["reading"];
+        let mut details = read["details"].clone();
+        let checks = &mut details["parts"]["checks"];
+        checks["status"] = json!("partial");
+        checks["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("testMerge");
+        let counts = review_counts(&details.to_string(), read["version"].as_str().unwrap());
+        assert!(counts.is_none());
+        assert!(!checks_passed(
+            counts.as_ref(),
+            Some(&Value::Text("passed".into()))
+        ));
         assert!(!checks_passed(None, Some(&Value::Text("none".into()))));
     }
 

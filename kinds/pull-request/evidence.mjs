@@ -42,10 +42,12 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
     vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[review.state] ?? "unknown",
     version: review.commit?.oid,
   }));
+  const trial = pr.potentialMergeCommit?.oid && pr.baseRefOid && !hidden.has("baseRefOid") && !hidden.has("potentialMergeCommit");
+  const uncertain = !trial && checks.some((check) => check.on === "test_merge");
   const runs = checks.filter((check) => line(check.name)).map((check) => ({
     title: check.name,
     version: check.on === "head" ? pr.headRefOid : pr.potentialMergeCommit?.oid,
-    ...(check.on === "test_merge" && pr.potentialMergeCommit?.oid && pr.baseRefOid && !hidden.has("baseRefOid") && { testMerge: true }),
+    ...(check.on === "test_merge" && trial && { testMerge: true }),
     result: check.state === "missing" ? "waiting" : check.state,
     required: answer(check.required),
   }));
@@ -53,7 +55,7 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
   return {
     reviewers: !pending || hidden.has("reviewRequests") ? { status: "unknown" } : section(reviewers, reviewers.length !== pending.totalCount),
     votes: section(votes, pr.reviews.pageInfo.hasPreviousPage || hidden.has("reviews") || hidden.has("opinions"), true),
-    checks: section(runs, runs.length !== checks.length || !complete || hidden.has("statusCheckRollup") || hidden.has("potentialMergeCommit")),
+    checks: section(runs, uncertain || runs.length !== checks.length || !complete || hidden.has("statusCheckRollup") || hidden.has("potentialMergeCommit")),
     discussion: section(discussion, reading.more || hidden.has("threads") || hidden.has("comments") || hidden.has("reviews"), true),
   };
 }
