@@ -4098,6 +4098,7 @@ mod tests {
             fields: BTreeMap::new(),
             more: false,
             data: String::new(),
+            source_at: None,
             details: None,
             digest: String::new(),
             changed_at: 0,

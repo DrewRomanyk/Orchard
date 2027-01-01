@@ -385,7 +385,9 @@ pub struct Proposed {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KindFile {
+    #[serde(default, deserialize_with = "crate::not_null")]
     service: Option<String>,
+    #[serde(default, deserialize_with = "crate::an_object")]
     supports: Option<Supports>,
     format: u32,
     name: String,
@@ -515,6 +517,7 @@ struct EntryFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EventFile {
+    #[serde(default, deserialize_with = "crate::not_null")]
     role: Option<String>,
     name: String,
     says: String,
@@ -592,6 +595,7 @@ struct ShareFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetFile {
+    #[serde(default, deserialize_with = "crate::not_null")]
     stage: Option<String>,
     action: String,
     input: String,
@@ -1510,7 +1514,13 @@ impl Kind {
                 {
                     continue;
                 }
-                fields.insert(name.clone(), field_value(known, value)?);
+                let exact = self.supports.as_ref().and_then(|s| s.basis.as_ref()) == Some(name);
+                let field = if exact {
+                    Value::Text(line_of(Some(value), name, SAYS)?)
+                } else {
+                    field_value(known, value)?
+                };
+                fields.insert(name.clone(), field);
             }
         }
         let listed = body

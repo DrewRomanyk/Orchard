@@ -7,8 +7,11 @@ use orchard_core::artifact::{check_review, check_state};
 #[serde(deny_unknown_fields)]
 pub struct Supports {
     pub family: String,
+    #[serde(default, deserialize_with = "crate::not_null")]
     pub form: Option<String>,
+    #[serde(default, deserialize_with = "crate::an_object")]
     pub state: Option<State>,
+    #[serde(default, deserialize_with = "crate::not_null")]
     pub basis: Option<String>,
     #[serde(default, deserialize_with = "parts")]
     pub parts: Vec<String>,
@@ -28,6 +31,7 @@ pub struct State {
     pub field: String,
     #[serde(default, rename = "final")]
     pub terminal: Vec<String>,
+    #[serde(default, deserialize_with = "crate::not_null")]
     pub again: Option<String>,
 }
 
@@ -306,6 +310,8 @@ mod tests {
         let case = sample("github");
         let manifest = &case["manifest"];
         for (pointer, bad) in [
+            ("/supports", Json::Null),
+            ("/supports/state", Json::Null),
             ("/supports/family", json!("work_item")),
             ("/supports/form", json!("incident")),
             ("/supports/state/final", json!(["other"])),
@@ -315,6 +321,7 @@ mod tests {
             ("/supports/parts", json!(["checks", "checks"])),
             ("/supports/parts", json!([])),
             ("/supports/parts", json!(["bogus"])),
+            ("/events/0/role", Json::Null),
             ("/events/0/role", json!("approve")),
             ("/events/0/when", json!({"field":"state","changes":true})),
         ] {
@@ -354,6 +361,9 @@ mod tests {
             *reading.pointer_mut(pointer).unwrap() = bad;
             assert!(kind.reading(&ask, &reading).is_err(), "{pointer}");
         }
+        let mut large = body.clone();
+        large["data"] = json!("x".repeat(256 * 1024));
+        assert!(kind.reading(&ask, &large).is_err());
         let mut reading = body.clone();
         reading.as_object_mut().unwrap().remove("details");
         reading["fields"] = json!({"state":"unfamiliar"});
