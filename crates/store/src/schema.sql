@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
     choice INTEGER NOT NULL DEFAULT 0,
+    sign_outs INTEGER NOT NULL DEFAULT 0,
+    signed_out INTEGER CHECK (signed_out IN (0, 1)),
+    observed_person TEXT,
+    checked_name TEXT,
     keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
@@ -97,6 +101,9 @@ CREATE TABLE IF NOT EXISTS projects (
     base TEXT NOT NULL,
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     lead_account TEXT,
+    lead_person TEXT,
+    lead_sign_outs INTEGER,
+    lead_known_as TEXT,
     lead_starts_itself INTEGER NOT NULL DEFAULT 0 CHECK (lead_starts_itself IN (0, 1)),
     lead_questions INTEGER NOT NULL DEFAULT 0,
     lead_model TEXT,
@@ -952,6 +959,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- The artifacts of its numbers, in the order of the schedule.
     numbers TEXT NOT NULL CHECK (json_valid(numbers)),
     schedule TEXT NOT NULL,
+    -- NULL keeps the whole task, including every approval from before a flag could name changes.
+    required_lines TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL),
     says TEXT NOT NULL,
     digest TEXT NOT NULL,
     set_by TEXT NOT NULL,
@@ -1141,6 +1150,9 @@ CREATE TABLE IF NOT EXISTS log_readers (
     account TEXT NOT NULL,
     model TEXT,
     effort TEXT,
+    person TEXT,
+    sign_outs INTEGER,
+    known_as TEXT,
     waits_since INTEGER,
     -- A step given to the owner stays there after they lift the setting.
     kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0,1)),
@@ -1645,6 +1657,10 @@ CREATE TABLE IF NOT EXISTS runs (
     asked_model TEXT,
     asked_effort TEXT,
     approved_by INTEGER,
+    -- Missing on older runs. Only a matching identity can confirm those.
+    sign_outs INTEGER,
+    -- A name given separately by the tool. It follows a wait even across a run without a name.
+    allowed_as TEXT,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
     -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's
@@ -3749,6 +3765,7 @@ CREATE TABLE IF NOT EXISTS limit_choices (
     -- A time of the one clock.
     at INTEGER NOT NULL,
     by TEXT NOT NULL,
+    sign_in_end TEXT,
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'person', 'budget', 'asks_first', 'model')),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, onto) REFERENCES accounts (space, id),

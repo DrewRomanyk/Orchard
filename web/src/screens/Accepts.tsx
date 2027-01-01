@@ -55,7 +55,7 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-2">
         <Title name={TITLE} className="font-sans text-xl font-bold tracking-normal">{TITLE}</Title>
-        {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={project.id} accounts={accounts} on={lead.accountId} />}
+        {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={project.id} accounts={accounts} on={lead.accountId} notice={lead.signInNotice} />}
         {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={toSettings(project.id, "lead")}>Choose a Lead</a> first.</p>}
         <p>
           You accept the result of every step, unless you let the Lead of this project do it. The Lead first reads the change and what the checks said.
@@ -81,7 +81,7 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
 }
 
 /** Why the Lead gets no result, whatever is chosen below. The Host says it by the rule that starts a Lead. */
-function NoneByItself({ why, project, accounts: all, on }: { why: OnlyByTap; project: string; accounts: Account[]; on: string }) {
+function NoneByItself({ why, project, accounts: all, on, notice }: { why: OnlyByTap; project: string; accounts: Account[]; on: string; notice: string | undefined }) {
   const name = <Inert text={accountName(all, on)} />;
   const lead = <a className={LINK} href={toSettings(project, "lead")}>Change the Lead</a>;
   const accounts = <a className={LINK} href={href(["accounts"])}>Go to Agents and plans</a>;
@@ -89,6 +89,7 @@ function NoneByItself({ why, project, accounts: all, on }: { why: OnlyByTap; pro
   // Nothing can be allowed there any more, so why it does not start now does not matter.
   const [says, then]: [ReactNode, ReactNode] = isGone ? [<>This Lead is on {name}, which ran through a plugin, and Orchard starts nothing there any more.</>, lead] : {
     plan: [<>This Lead is on a Claude plan, so Orchard never starts it by itself.</>, lead] as const,
+    check_sign_in: [<>{notice} Check who is signed in before you let questions start the Lead again.</>, <a className={LINK} href={toSettings(project, "lead")}>Allow automatic starts again</a>] as const,
     lead_asks: [<>You did not allow that this Lead starts by itself.</>, lead] as const,
     account_asks: [<>You did not allow that work on {name} starts by itself, and the Lead is on it.</>, accounts] as const,
     no_budget: [<>You chose no budget for {name} yet, so the Lead on it does not start by itself.</>, accounts] as const,
@@ -124,7 +125,7 @@ function InPanel({ project: id, workflow }: { project: string; workflow: string 
           const isOpen = lead !== undefined && (chosen ?? stateOf(setting, lead) !== "changed");
           return <>
             <p>In <ProjectName of={project} />. You accept the result of every step, unless you let its Lead do it.</p>
-            {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={id} accounts={accounts} on={lead.accountId} />}
+            {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={id} accounts={accounts} on={lead.accountId} notice={lead.signInNotice} />}
             {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={toSettings(id, "lead")}>Choose a Lead</a> first.</p>}
             <Flow {...{ project, accepts, accounts, pack, setting, isOpen }} flow={pack.workflows.find((one) => one.id === workflow)!} open={choose} />
             <Always />

@@ -548,7 +548,7 @@ impl Store {
         let added = lines::approve(&mut tx, space, (task, number), changes).await?;
         let approved = (number, shown.revision);
         let flags = match is_another {
-            true => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+            true => begin(&mut tx, tap, task, approved, shown.rollouts, false).await?,
             false => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
         };
         if let Err(refusal) = flags {

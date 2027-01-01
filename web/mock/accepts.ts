@@ -8,6 +8,7 @@ export function onlyByTap({ lead }: Project, accounts: Account[]): WhoAccepts["o
   if (account.budget === "spent") return "spent";
   if (account.budget === "not_set") return "no_budget";
   if (account.starts === "ask") return "account_asks";
+  if (lead.signInNotice) return "check_sign_in";
   return lead.startsItself ? undefined : "lead_asks";
 }
 

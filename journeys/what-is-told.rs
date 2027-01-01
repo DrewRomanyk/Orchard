@@ -5371,11 +5371,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = place.data().join("private/orchard.db");
     let store = runtime.block_on(Store::open(&database)).unwrap();
-    let tap = |request| Tap {
-        space: "home",
-        owner: "Drew",
-        request,
-    };
+    let tap = |request| Tap::new("home", "Drew", request);
     let aim = Aim {
         name: "Move to the new version",
         goal: "Nobody loses data.",

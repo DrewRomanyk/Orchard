@@ -2288,6 +2288,7 @@ pub fn project(
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
+            sign_in_notice: lead.sign_in_notice.map(str::to_owned),
             asks: asks::shown(&lead.asks),
             status: match lead.status {
                 store::LeadStatus::Idle => LeadStatus::Idle,

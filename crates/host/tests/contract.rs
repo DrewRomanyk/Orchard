@@ -277,6 +277,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
     let quiet = Rollout {
+        place_warning: None,
+        place_read_at: None,
         share: None,
         was: None,
         since: None,
@@ -361,6 +363,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("LogAgent", vec![json(&log_agent()), json(&can)]);
     let as_usual = RolloutLogs {
+        sign_in_notice: Some("The sign-in changed.".into()),
         asks: None,
         ..rollout_logs()
     };

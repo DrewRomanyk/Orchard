@@ -20,7 +20,7 @@ clean up: 14 days after everyone has it
 |---|---|
 | `flag` | The flag, by the text with which it is [linked](../artifact/README.md#the-program) to the task. Its kind has [`share`](../artifact/README.md#a-share-of-the-people). |
 | `with` | Optional, once for each thing that the kind has to know besides the share, by the name of the input: `variant = new` |
-| `needs` | The changes that have to run first. A task has one change so far, so this is always `this change`. |
+| `needs` | Use `this change` for a single change. Otherwise name changes of this design, separated by commas, such as `alarms-in-the-data, alarms-on-the-page`. Each change they stand on must run too. The approval lists them all. |
 | `runs in` | Where they have to run: the text of an artifact whose kind [can tell what it contains](../artifact/README.md#whether-it-contains-a-change). Or `ask me`, then the owner is asked once. |
 | `steps` | 1 to 10, from 0.01% to 100%, each with a higher share than the one before, and how long it lasts at least: 1 hour to 60 days. The last one lasts too, and after it the rollout is done. |
 | `watch` | Once for each number, 5 at most: the text of an artifact whose kind [measures](../artifact/README.md#a-number-over-a-time), what is good, what turns the flag off, and how much has to be measured in each step. Or once `ask me`, then the owner is asked after each step. |
