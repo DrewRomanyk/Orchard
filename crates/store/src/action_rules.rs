@@ -126,6 +126,13 @@ pub enum MergeWhen {
 }
 
 impl RuleHere {
+    pub fn without_owner(&self) -> bool {
+        self.came_back.is_none()
+            && self.needs.is_none()
+            && !(self.asked_owner && !self.asks_anew)
+            && self.access == RuleAccess::Allowed
+    }
+
     pub fn owner_next(
         rules: &[Self],
         kind: &OfKind,
@@ -177,11 +184,8 @@ impl RuleHere {
 
     /// A preview does not change the standing that permits the act.
     pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
-        if self.access != RuleAccess::Allowed
+        if !self.without_owner()
             || self.rule.action != "merge"
-            || self.needs.is_some()
-            || self.came_back.is_some()
-            || self.asked_owner && !self.asks_anew
             || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;
@@ -809,23 +813,9 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
-        Self::rules_here_when(tx, space, artifact, kind, now, None).await
-    }
-
-    pub(crate) async fn rules_here_when(
-        tx: &mut SqliteConnection,
-        space: &str,
-        artifact: &str,
-        kind: &OfKind,
-        now: i64,
-        returning: Option<&str>,
-    ) -> Result<Vec<RuleHere>> {
         let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
-        // For a request linked to a step by hand there is no sending whose place says Out.
-        // The rule still cannot act until this approval restores the step's change.
-        let was_out = returning.is_some() && is_of_what_is_out(tx, space, artifact, None).await?;
         let tasks: Vec<(String, String)> = sqlx::query_as(
             "SELECT DISTINCT l.task, t.project FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
@@ -849,12 +839,12 @@ impl Store {
                 let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
                     continue;
                 };
-                if over_when(tx, space, (task, artifact), rule.choice.who, returning).await? {
+                if is_over(tx, space, (task, artifact), rule.choice.who).await? {
                     continue;
                 }
                 let says = rule.choice.says_already();
                 let of = (&rule, &says);
-                let mut standing = standing(tx, place, of, &there, kind, now).await?;
+                let standing = standing(tx, place, of, &there, kind, now).await?;
                 let next_try = match standing.last.and_then(|last| last.next_in) {
                     Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
                     _ => None,
@@ -885,9 +875,6 @@ impl Store {
                         .allows(Asker::Orchard, &Values::new(), fields, at, part)
                 };
                 let merges = crate::holds::merges((&there.kind, kind), action, &says);
-                if was_out && merges {
-                    standing.merging = Merging::Out;
-                }
                 let needs_answer = !asked.is_empty()
                     || merges && took_it_back(tx, here, &there.reading.version).await?;
                 // A rest or an unanswered push can end without another tap. The
@@ -2459,21 +2446,11 @@ async fn is_over(
     (task, artifact): (&str, &str),
     who: Who,
 ) -> Result<bool> {
-    over_when(tx, space, (task, artifact), who, None).await
-}
-
-async fn over_when(
-    tx: &mut SqliteConnection,
-    space: &str,
-    (task, artifact): (&str, &str),
-    who: Who,
-    returning: Option<&str>,
-) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
         .is_some()
-        || is_of_what_is_out(tx, space, artifact, returning).await?
+        || is_of_what_is_out(tx, space, artifact).await?
     {
         return Ok(true);
     }
@@ -2482,20 +2459,14 @@ async fn over_when(
 
 /// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
 /// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
-async fn is_of_what_is_out(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    returning: Option<&str>,
-) -> Result<bool> {
+async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
     sqlx::query_scalar(
         "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
             UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
-        SELECT count(*)>0 AND count(*)=count(l.out_by) FILTER (WHERE l.id IS NOT ?3) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
+        SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
     )
     .bind(space)
     .bind(artifact)
-    .bind(returning)
     .fetch_one(tx)
     .await
 }

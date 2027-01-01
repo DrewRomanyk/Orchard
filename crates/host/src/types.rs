@@ -325,7 +325,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Finish, Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
+    enum AcceptanceKind { Action, Start, Finish, Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -1513,6 +1513,7 @@ sent! {
         ;
         /// Removed changes that this approval brings back with no more steps.
         returning: Vec<Id>,
+        effects: Vec<AcceptanceEffect>,
     }
 
     struct ApprovalCopy {

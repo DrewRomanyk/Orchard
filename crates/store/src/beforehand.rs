@@ -946,7 +946,10 @@ pub(crate) async fn set_rested(
 }
 
 /// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
-async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+pub(crate) async fn ready_or_paused(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<Vec<ToStart>> {
     let mut all = ready(tx, space, None, None).await?;
     let paused: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")

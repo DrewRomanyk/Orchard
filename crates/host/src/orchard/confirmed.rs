@@ -389,7 +389,7 @@ impl Orchard {
             acceptance.push_str(" Withdrawing this confirmation does not stop that rule.");
         }
         if basis.accepted
-            && let Some(merge) = self.merging(known, &there, None, None).await?
+            && let Some(merge) = self.merging(known, &there, None).await?
             && merge.rule.is_some()
         {
             acceptance.push(' ');

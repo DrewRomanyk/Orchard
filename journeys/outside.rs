@@ -342,6 +342,8 @@ pub async fn grant_at_the_end(
         .unwrap();
     assert_eq!(access.change, Some(false));
     let links = orchard_store::ApprovalLinks {
+        now: 0,
+        places: Default::default(),
         behind: None,
         kinds: [(ids.artifact.clone(), kind.clone())].into(),
         choices: vec![orchard_store::LinkChoice {

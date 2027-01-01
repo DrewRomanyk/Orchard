@@ -56,6 +56,28 @@ pub(super) enum Acceptance {
     Send { draft: bool },
 }
 
+#[derive(Default)]
+struct ApprovalCard {
+    endings: Vec<(String, Option<String>, AfterAcceptance)>,
+    other: Vec<AcceptanceEffect>,
+}
+
+impl ApprovalCard {
+    fn list(self) -> Vec<AcceptanceEffect> {
+        let mut list = vec![];
+        for (_, title, after) in self.endings {
+            for mut effect in after.accept {
+                if let Some(name) = &title {
+                    effect.says.insert_str(0, &format!("“{name}” · "));
+                }
+                list.push(effect);
+            }
+        }
+        list.extend(self.other);
+        list
+    }
+}
+
 impl AfterAcceptance {
     /// A leave-out tap already names its result in Rest. An approval can finish
     /// several changes, including one with no flag or action to identify it.
@@ -816,10 +838,13 @@ impl Orchard {
                 change: one.change,
             })
             .collect();
+        let linked = self.linked().await?;
         Ok(store::ApprovalLinks {
+            now: now(),
+            places: linked.for_confirmations(),
             behind: None,
             choices,
-            kinds: self.linked().await?.for_access(),
+            kinds: linked.for_access(),
         })
     }
 
@@ -861,6 +886,55 @@ impl Orchard {
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
         let mut shown = self.with_artifacts(shown).await?;
+        let mut card = ApprovalCard::default();
+        let revision = view
+            .summary
+            .designing
+            .as_ref()
+            .map_or(Some(view.summary.revision), |d| {
+                d.versions.last().map(|v| v.revision)
+            });
+        if let Some(revision) = revision
+            && view
+                .summary
+                .publication
+                .as_ref()
+                .is_some_and(|p| p.revision != revision)
+            && view.lines.iter().any(|line| line.ending.is_some())
+        {
+            let optional = view
+                .optional
+                .iter()
+                .map(|one| store::Choice {
+                    part: one.part,
+                    name: one.name.clone(),
+                    on: one.on.unwrap_or(false),
+                })
+                .collect::<Vec<_>>();
+            let access = shown
+                .artifacts
+                .iter()
+                .filter_map(|one| {
+                    let proposal = one.proposal.as_ref()?;
+                    Some(LinkChoice {
+                        link_id: one.link_id.clone(),
+                        shown: proposal.shown.clone(),
+                        change: proposal.change,
+                        comment: proposal.comment,
+                    })
+                })
+                .collect();
+            let links = self.approval_links(Some(access)).await?;
+            if let Some(effects) = Box::pin(
+                self.store
+                    .preview_approval(SPACE, task, revision, &optional, &links),
+            )
+            .await?
+                && let Ok(preview) = Box::pin(self.approval_card(&view, revision, effects)).await
+            {
+                card = preview;
+            }
+        }
         let mut facts: Vec<_> = match &mut shown.changes {
             Some(changes) => changes.iter_mut().map(|one| &mut one.facts).collect(),
             None => vec![&mut shown.change],
@@ -868,6 +942,9 @@ impl Orchard {
         for (line, facts) in view.lines.iter().zip(&mut facts) {
             if let Some(one) = view.change(Some(&line.id)) {
                 self.finish_facts(&one, &project, facts).await?;
+                if let Some(i) = card.endings.iter().position(|(id, _, _)| id == &line.id) {
+                    facts.after_approval = Some(Box::new(card.endings.remove(i).2));
+                }
             }
         }
         Ok(shown)
@@ -894,31 +971,12 @@ impl Orchard {
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
         let task = &view.summary.id;
-        if (view.line.is_out || view.line.rest.is_some() || !view.optional.is_empty())
+        if !view.line.is_out
+            && (view.line.rest.is_some() || !view.optional.is_empty())
             && let Some(result) = earlier_result(view)
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
-            let revision = view
-                .summary
-                .designing
-                .as_ref()
-                .map_or(Some(view.summary.revision), |d| {
-                    d.versions.last().map(|v| v.revision)
-                });
-            if let Some(revision) = revision
-                && view
-                    .summary
-                    .publication
-                    .as_ref()
-                    .is_some_and(|p| p.revision != revision)
-            {
-                let taking = self.consequences(view, &result, Some(revision)).await?;
-                facts.after_approval = Some(Box::new(
-                    after_acceptance(view, &result, project, openings.clone(), taking)
-                        .for_approval(&result),
-                ));
-            }
             if !view.line.is_out {
                 let merges = self.consequences(view, &result, None).await?;
                 let after = after_acceptance(view, &result, project, openings, merges);
@@ -1056,6 +1114,159 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    async fn approval_card(
+        &self,
+        view: &TaskView,
+        revision: i64,
+        effects: store::ApprovalEffects,
+    ) -> Reply<ApprovalCard> {
+        let task = &view.summary.id;
+        let mut card = ApprovalCard::default();
+        let mut rows = BTreeMap::<String, Vec<AcceptanceEffect>>::new();
+        for (id, _) in &effects.endings {
+            let Some(line) = view
+                .lines
+                .iter()
+                .find(|l| l.ending.as_ref().is_some_and(|r| r.id == *id))
+            else {
+                return Err(refused(No::EffectsChanged));
+            };
+            rows.insert(line.id.clone(), vec![]);
+        }
+        if !effects.after.is_empty() {
+            let kinds = self.all_kinds().await?;
+            for at in &effects.after {
+                let previous = effects
+                    .before
+                    .iter()
+                    .find(|old| old.artifact.id == at.artifact.id);
+                let before = previous
+                    .map(|old| kinds.at_approval(task, old))
+                    .unwrap_or_default();
+                let line = rows.keys().find(|line| at.lines.contains(*line)).cloned();
+                for effect in kinds.at_approval(task, at) {
+                    // An existing queue entry matters to someone bringing a change back, too.
+                    if before.iter().any(|old| old.fact == effect.fact)
+                        && !(line.is_some()
+                            && effect.fact.kind == AcceptanceKind::Merge
+                            && effect.fact.then.is_empty())
+                    {
+                        continue;
+                    }
+                    let dest = line
+                        .as_ref()
+                        .and_then(|id| rows.get_mut(id))
+                        .unwrap_or(&mut card.other);
+                    dest.push(effect);
+                }
+            }
+        }
+        for (start, title, step) in effects.starts {
+            let when = if start.paused {
+                " when the project goes on"
+            } else {
+                ""
+            };
+            card.other.push(AcceptanceEffect {
+                says: format!("“{title}” may start {step}{when}."),
+                fact: AcceptanceFact {
+                    kind: AcceptanceKind::Start,
+                    target: format!("{}@{}@{}", start.phase, start.approval, start.account),
+                    later: start.paused,
+                    then: vec![],
+                },
+                rules: None,
+            });
+        }
+        let project = self.project_view(&view.summary.project).await?;
+        for one in effects.resumes {
+            let what = &one.what;
+            let (kind, name) = match what.onto {
+                Some(n) => (AcceptanceKind::Add, format!("add the work to #{n}")),
+                None if what.draft => (AcceptanceKind::Draft, "open a draft".into()),
+                None => (AcceptanceKind::Open, "open a pull request".into()),
+            };
+            let mut says = format!(
+                "Orchard may resume sending to {} and {name}",
+                what.repository
+            );
+            let mut then = vec![];
+            if kind == AcceptanceKind::Open {
+                for step in self.openings(task, &project, None).await?.1 {
+                    says.push_str(" and ");
+                    says.push_str(&step.title);
+                    then.push(step.fact);
+                }
+            }
+            says.push('.');
+            rows.get_mut(&one.line)
+                .unwrap_or(&mut card.other)
+                .push(AcceptanceEffect {
+                    says,
+                    rules: one.allowed.map(|right| vec![right.says]),
+                    fact: AcceptanceFact {
+                        kind,
+                        target: format!("{}@{}@{}", one.id, one.tries, what.commit),
+                        later: project.pause.now.is_some(),
+                        then,
+                    },
+                });
+        }
+        for due in effects.openings {
+            let (Some(kind), follows) = self.openings(task, &project, Some(&due)).await? else {
+                continue;
+            };
+            let one = view
+                .change(Some(&due.line))
+                .ok_or_else(|| refused(No::EffectsChanged))?;
+            let result = one
+                .line
+                .ending
+                .as_ref()
+                .filter(|r| r.id == due.result)
+                .ok_or_else(|| refused(No::EffectsChanged))?;
+            let after = after_acceptance(&one, result, &project, (Some(kind), follows), vec![]);
+            card.other.extend(after.accept);
+        }
+        for (id, due) in effects.endings {
+            let line = view
+                .lines
+                .iter()
+                .find(|l| l.ending.as_ref().is_some_and(|r| r.id == id))
+                .ok_or_else(|| refused(No::EffectsChanged))?;
+            let one = view
+                .change(Some(&line.id))
+                .ok_or_else(|| refused(No::EffectsChanged))?;
+            let result = earlier_result(&one)
+                .filter(|r| r.id == id)
+                .ok_or_else(|| refused(No::EffectsChanged))?;
+            let openings = self.openings(task, &project, due.as_ref()).await?;
+            let mut linked = rows.remove(&line.id).unwrap_or_default();
+            linked.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
+            let mut audience = self.audience(&one, &result, Some(revision)).await?;
+            if linked
+                .iter()
+                .chain(&card.other)
+                .any(|one| one.fact.kind == AcceptanceKind::Action)
+            {
+                for exposure in &mut audience {
+                    exposure.says = exposure.says.replace(
+                        "Off for everyone.",
+                        "Off now. A rule may change who gets it.",
+                    );
+                }
+            }
+            linked.extend(audience);
+            let mut after =
+                after_acceptance(&one, &result, &project, openings, linked).for_approval(&result);
+            after.only_accept.clear();
+            card.endings
+                .push((line.id.clone(), line.title.clone(), after));
+        }
+        card.other.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
+        Ok(card)
     }
 
     /// Everything that a tap on a result does here. Whatever it sends comes after this.
@@ -1920,10 +2131,44 @@ impl OwnerDesk for Orchard {
         Ok(self.summaries(&tasks))
     }
 
-    async fn approval_plan(&self, task: &str, off: &str) -> Reply<ApprovalPlan> {
+    async fn approval_plan(
+        &self,
+        task: &str,
+        off: &str,
+        choices: Option<&str>,
+    ) -> Reply<ApprovalPlan> {
         let view = self.task_view(task).await?;
         let named = self.changes_for_approval(&view).await?.and_then(Result::ok);
-        Ok(super::lines::approval_plan(&view, named, off))
+        let mut plan = super::lines::approval_plan(&view, named, off);
+        if let Some(choices) = choices {
+            #[derive(serde::Deserialize)]
+            struct Choices {
+                revision: i64,
+                optional: Vec<ChosenOptional>,
+                access: Vec<LinkChoice>,
+            }
+            let choices: Choices =
+                serde_json::from_str(choices).map_err(|_| outdated("the choices"))?;
+            let revision = choices.revision;
+            if !view.revisions.iter().any(|r| r.number == revision) {
+                return Err(outdated("the revision"));
+            }
+            let links = self.approval_links(Some(choices.access)).await?;
+            let optional = optional::chosen(choices.optional);
+            if let Some(effects) = Box::pin(
+                self.store
+                    .preview_approval(SPACE, task, revision, &optional, &links),
+            )
+            .await?
+            {
+                plan.effects = Some(
+                    Box::pin(self.approval_card(&view, revision, effects))
+                        .await?
+                        .list(),
+                );
+            }
+        }
+        Ok(plan)
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
@@ -3535,7 +3780,16 @@ impl OwnerDesk for Orchard {
         let done = did(self
             .store
             .approve_after(tap, task, shown, &links, &list, |ending| {
-                Box::pin(self.ending_agrees(task, ending, choice, &seen))
+                Box::pin(async {
+                    self.approval_card(&view, approval.revision, ending)
+                        .await
+                        .is_ok_and(|card| {
+                            card.list()
+                                .into_iter()
+                                .map(|e| e.fact)
+                                .eq(seen.iter().cloned())
+                        })
+                })
             })
             .await?)?;
         // Switching off the last steps can make earlier work ready for a project rule.

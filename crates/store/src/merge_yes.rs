@@ -313,7 +313,7 @@ impl ReviewAt<'_> {
             row.try_get::<i64, _>("drafted_again")?,
         )));
         let (here, below) =
-            crate::holds::in_orchard(tx, (space, self.artifact), &t.head, None, None).await?;
+            crate::holds::in_orchard(tx, (space, self.artifact), &t.head, None).await?;
         let paused = crate::pauses::pace(
             tx,
             space,

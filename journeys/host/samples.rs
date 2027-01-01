@@ -1725,6 +1725,7 @@ pub fn left_run() -> LeftRun {
 
 pub fn approval_plan() -> ApprovalPlan {
     ApprovalPlan {
+        effects: None,
         available: vec!["p".into()],
         open: vec!["p".into()],
         returning: None,

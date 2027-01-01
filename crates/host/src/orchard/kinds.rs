@@ -457,6 +457,17 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn for_confirmations(&self) -> BTreeMap<String, Vec<OfKind>> {
+        self.artifacts
+            .iter()
+            .filter_map(|one| {
+                let known = self.kinds.as_ref()?.named(&one.kind)?;
+                known.kind.merge.as_ref()?;
+                Some((one.id.clone(), known.draft_places(one)))
+            })
+            .collect()
+    }
+
     pub fn for_access(&self) -> BTreeMap<String, OfKind> {
         self.artifacts
             .iter()

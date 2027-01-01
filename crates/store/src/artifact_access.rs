@@ -662,6 +662,8 @@ pub struct LinkChoice {
 
 #[derive(Default)]
 pub struct ApprovalLinks {
+    pub now: i64,
+    pub places: BTreeMap<String, Vec<OfKind>>,
     pub behind: Option<String>,
     pub choices: Vec<LinkChoice>,
     pub kinds: BTreeMap<String, OfKind>,

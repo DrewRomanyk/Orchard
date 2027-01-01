@@ -1,4 +1,6 @@
 mod action_rules;
+mod approval;
+pub use approval::{ApprovalEffects, ApprovalState, AtApproval};
 mod archives;
 mod artifact_access;
 mod artifact_actions;

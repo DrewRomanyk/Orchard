@@ -2782,7 +2782,7 @@ fn an_approval_cannot_clear_findings_from_the_review_in_orchard() {
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let (task, path, _) = last_of(&orchard, &project);
-    let there = linked_request(&desk, &orchard, &task, false, 0, 0);
+    let there = linked_request(&desk, &orchard, &task, None, false, 0, 0);
     let result = phase(&orchard.task(&task), "Review")["result"]["id"].clone();
     // This is the reviewed result already on the open request.
     desk.place.in_database(async |db| {

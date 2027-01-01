@@ -112,11 +112,7 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
 
 export const endingFacts = (after: AfterAcceptance | undefined) => after?.accept.map(({ fact }) => fact) ?? [];
 
-export function Effects({ after, tap, title = "After you accept" }: { title?: string; after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
-  const exposure = after[tap].find(({ fact }) => fact.kind === "exposure");
-  const anyway = after.onlyAccept.filter(({ fact }) => fact.kind !== "exposure" && !fact.then.length);
-  const chosen = after[tap].filter(({ fact }, index) => index >= after.onlyAccept.length || fact.then.length > 0);
-  const list = (title: string, items: AfterAcceptance["accept"]) => (
+export const EffectList = ({ title, items }: { title: string; items: AfterAcceptance["accept"] }) => (
     <div>
       <div className="font-medium text-foreground">{title}</div>
       <ul aria-label={title} className="list-disc space-y-1 pl-4">
@@ -129,11 +125,16 @@ export function Effects({ after, tap, title = "After you accept" }: { title?: st
       </ul>
     </div>
   );
+
+export function Effects({ after, tap, title = "After you accept" }: { title?: string; after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
+  const exposure = after[tap].find(({ fact }) => fact.kind === "exposure");
+  const anyway = after.onlyAccept.filter(({ fact }) => fact.kind !== "exposure" && !fact.then.length);
+  const chosen = after[tap].filter(({ fact }, index) => index >= after.onlyAccept.length || fact.then.length > 0);
   return (
     <div className="space-y-2 text-left">
       {exposure && <p className="wrap-anywhere font-medium text-foreground"><Inert text={exposure.says} /></p>}
-      {chosen.length ? list(title, chosen) : !anyway.length && after.nothing}
-      {anyway.length > 0 && list("Happens anyway", anyway)}
+      {chosen.length ? <EffectList title={title} items={chosen} /> : !anyway.length && after.nothing}
+      {anyway.length > 0 && <EffectList title="Happens anyway" items={anyway} />}
     </div>
   );
 }

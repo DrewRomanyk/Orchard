@@ -454,7 +454,7 @@ fn merge_by_rule(
     } else if before != after {
         if before == Merging::TakenBack {
             says.insert_str(0, "You are accepting the same files again. ");
-        } else if after == Merging::Free && !matches!(before, Merging::Out | Merging::OnOpen) {
+        } else if after == Merging::Free {
             says.insert_str(0, "Your acceptance counts as the review. ");
         }
     }
@@ -464,6 +464,19 @@ fn merge_by_rule(
         rule: Some(rule),
         says,
     })
+}
+
+fn ongoing(there: &ArtifactView) -> Option<Merge> {
+    if there.why.is_some() {
+        // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
+        None
+    } else if there.fields.get("in_queue") == Some(&Value::YesNo(true)) {
+        Some(Merge::new("It is in the merge queue."))
+    } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
+        Some(Merge::new("GitHub can merge it automatically."))
+    } else {
+        None
+    }
 }
 
 fn merge_progress(
@@ -489,19 +502,11 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         accepting: Option<&str>,
-        restoring: Option<(&str, i64)>,
     ) -> Reply<Option<Merge>> {
-        let automatic = if there.why.is_some() {
-            // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
-            None
-        } else if there.fields.get("in_queue") == Some(&Value::YesNo(true)) {
-            Some(Merge::new("It is in the merge queue."))
-        } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
-            Some(Merge::new("GitHub can merge it automatically."))
-        } else {
-            self.merge_rule_for(known, there, accepting, restoring)
-                .await?
-        };
+        let mut automatic = ongoing(there);
+        if automatic.is_none() && there.why.is_none() {
+            automatic = self.merge_rule_for(known, there, accepting).await?;
+        }
         // Look last. A tap or a rule can have started since the rules were read.
         let pending = self.store.action_progress(SPACE, there, "merge").await?;
         Ok(merge_progress(automatic, pending))
@@ -512,7 +517,6 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         accepting: Option<&str>,
-        restoring: Option<(&str, i64)>,
     ) -> Reply<Option<Merge>> {
         let mut automatic = None;
         if known.may_run()
@@ -520,28 +524,14 @@ impl Orchard {
             && action.rests.is_none()
         {
             let kind = known.of_kind(there);
-            let (here, on_return) = if let (Some(result), Some(design)) = (accepting, restoring) {
-                let Some((rules, after, below)) = self
-                    .store
-                    .merge_rules_on_return(SPACE, there, &kind, result, design, now())
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                (rules, Some((after, below)))
-            } else {
-                (
-                    self.store
-                        .rules_here(SPACE, &there.id, &kind, now())
-                        .await?,
-                    None,
-                )
-            };
+            let here = self
+                .store
+                .rules_here(SPACE, &there.id, &kind, now())
+                .await?;
             for one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
-                    let (after, below) = match (one.standing.merging, accepting, &on_return) {
-                        (_, _, Some(preview)) => preview.clone(),
-                        (Merging::OnOpen, _, _) => {
+                    let (after, below) = match (one.standing.merging, accepting) {
+                        (Merging::OnOpen, _) => {
                             let Some((after, title)) = self
                                 .store
                                 .merge_after_lower(SPACE, there, &kind, accepting)
@@ -551,13 +541,13 @@ impl Orchard {
                             };
                             (after, Some(title))
                         }
-                        (_, Some(result), _) => (
+                        (_, Some(result)) => (
                             self.store
                                 .merge_after_acceptance(SPACE, there, &kind, result)
                                 .await?,
                             None,
                         ),
-                        (now, None, _) => (now, None),
+                        (now, None) => (now, None),
                     };
                     automatic = merge_by_rule(
                         &one,
@@ -1250,11 +1240,7 @@ impl Orchard {
             {
                 wanted.push(of);
             }
-            if one.came_back.is_some()
-                || one.needs.is_some()
-                || has_answer
-                || one.access != store::RuleAccess::Allowed
-            {
+            if !one.without_owner() {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()
@@ -1696,6 +1682,112 @@ fn limits(given: &[InputLimit]) -> Reply<BTreeMap<String, Limit>> {
         }
     }
     Ok(all)
+}
+
+impl AllKinds {
+    pub(super) fn at_approval(&self, task: &str, at: &store::AtApproval) -> Vec<AcceptanceEffect> {
+        use orchard_core::merging::confirmed::Step;
+        let there = &at.artifact;
+        let Some(known) = self.named(&there.kind).filter(|k| k.may_run()) else {
+            return vec![];
+        };
+        let mut list = vec![];
+        let target = format!("{}@{}", there.id, there.version);
+        let progress = merge_progress(ongoing(there), at.progress);
+        if let Some(merge) = &progress
+            && super::show::is_open_for(task, there)
+        {
+            list.push(AcceptanceEffect {
+                says: super::artifacts::merge_words(there, &merge.says),
+                fact: AcceptanceFact {
+                    kind: AcceptanceKind::Merge,
+                    target: target.clone(),
+                    later: false,
+                    then: vec![],
+                },
+                rules: None,
+            });
+        }
+        if let Some((number, step)) = at.confirmed {
+            let what = match step {
+                Step::MakeReady => "make the draft ready and merge it",
+                Step::Merge => "merge it",
+            };
+            list.push(AcceptanceEffect {
+                says: super::artifacts::merge_words(
+                    there,
+                    &format!("Your earlier confirmation may now {what}."),
+                ),
+                fact: AcceptanceFact {
+                    kind: AcceptanceKind::Merge,
+                    target: format!("{target}@yes{number}@{step:?}"),
+                    later: false,
+                    then: vec![],
+                },
+                rules: None,
+            });
+        }
+        let fields = known.fields_at(there);
+        let kind = known.of_kind(there);
+        for one in &at.rules {
+            let rule = &one.rule;
+            let Some(action) = known.action_at(there, &rule.action) else {
+                continue;
+            };
+            if action.rests.is_some() || action.impossible(&one.fields).is_some() {
+                continue;
+            }
+            let (what, says, follows) = if rule.action == "merge" && kind.merge.is_some() {
+                if progress.is_some() {
+                    continue;
+                }
+                let (after, below) = if one.standing.merging == Merging::OnOpen {
+                    let Some((after, title)) = &at.lower else {
+                        continue;
+                    };
+                    (*after, Some(title.as_str()))
+                } else {
+                    (one.standing.merging, None)
+                };
+                let Some(merge) = merge_by_rule(one, &kind, &fields, after, below) else {
+                    continue;
+                };
+                let Some(follows) = merge.rule else { continue };
+                (
+                    AcceptanceKind::Merge,
+                    super::artifacts::merge_words(there, &merge.says),
+                    follows,
+                )
+            } else {
+                if !one.without_owner()
+                    || !matches!(
+                        one.may,
+                        Ok(_) | Err(No::Paused | No::Pause | No::TooSoon | No::Condition(_))
+                    )
+                {
+                    continue;
+                }
+                let follows = follows_rule(rule, &action.title, &fields);
+                let says = format!("“{}” · Orchard may {}.", there.title, follows.title);
+                (AcceptanceKind::Action, says, follows)
+            };
+            let target = format!(
+                "{target}@{}@{}@{}@{}",
+                one.task, rule.number, rule.action, says
+            );
+            list.push(AcceptanceEffect {
+                fact: AcceptanceFact {
+                    kind: what,
+                    target,
+                    later: one.standing.paused,
+                    then: vec![follows.fact],
+                },
+                rules: Some(vec![rule.says.clone()]),
+                says,
+            });
+        }
+        list
+    }
 }
 
 impl store::ListRules for AllKinds {

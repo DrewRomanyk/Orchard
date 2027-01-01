@@ -158,7 +158,7 @@ export type AcceptanceFact = {
   then: Array<AcceptanceAction>,
 };
 
-export type AcceptanceKind = "finish" | "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
+export type AcceptanceKind = "action" | "start" | "finish" | "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
 
 export type AccessResult = {
   skipped: Array<string>,
@@ -609,6 +609,7 @@ export type ApprovalPlan = {
   changes: number,
   /** Removed changes that this approval brings back with no more steps. */
   returning?: Array<string>,
+  effects?: Array<AcceptanceEffect>,
 };
 
 export type ArchiveBlocked = {
@@ -7371,7 +7372,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptanceAction: { conditions: "Condition" },
   AcceptanceEffect: { fact: "AcceptanceFact" },
   AcceptanceFact: { kind: "AcceptanceKind", then: "AcceptanceAction" },
-  AcceptanceKind: ["finish", "exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
+  AcceptanceKind: ["action", "start", "finish", "exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -7394,7 +7395,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
-  ApprovalPlan: { copies: "ApprovalCopy" },
+  ApprovalPlan: { copies: "ApprovalCopy", effects: "AcceptanceEffect" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
