@@ -740,6 +740,53 @@ async fn nothing_is_done_outside_for_an_archived_project() -> Result<()> {
     Ok(())
 }
 
+// Guards rights, tap: a standing rule may ask, and racing answers can send only that request.
+#[tokio::test]
+async fn a_task_limit_keeps_a_write_for_one_owner_tap() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["change:Implement"]')"#)
+        .bind(&post.task).execute(&post.desk.raw).await?;
+    let Allowed::No(NotNow::NeedsPerson(by)) = post.by_rule(None, 1).await? else {
+        panic!("a task limit must stop the automatic write")
+    };
+    assert_eq!((by.level, by.action), (Level::Task, Action::Change));
+    let drafts = post.drafts().await?;
+    let [(id, state, _)] = &drafts[..] else {
+        panic!("{drafts:?}")
+    };
+    assert_eq!(state, "asks");
+    let stale = post.reading().await?;
+    sqlx::query("UPDATE task_limits SET changed='The workflow changed.' WHERE task=?")
+        .bind(&post.task)
+        .execute(&post.desk.raw)
+        .await?;
+    assert_eq!(
+        post.taps(stale, Some(id)).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let screen = post.reading().await?;
+    let (one, two) = tokio::join!(post.taps(screen, Some(id)), post.taps(screen, Some(id)));
+    match (one?, two?) {
+        (Tapped::Done(sent), Tapped::Refused(_)) | (Tapped::Refused(_), Tapped::Done(sent)) => {
+            assert_eq!(&sent, id)
+        }
+        other => panic!("{other:?}"),
+    }
+    post.ends(id, ActionState::Did).await?;
+    post.see(&Letter {
+        signed: false,
+        ..signed(2)
+    })
+    .await?;
+    post.see(&signed(3)).await?;
+    assert!(matches!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    Ok(())
+}
+
 #[tokio::test]
 async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     let post = Post::open().await?;

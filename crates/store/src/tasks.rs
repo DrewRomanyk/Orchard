@@ -519,7 +519,7 @@ impl Store {
             }
             return Ok(Refusal::Outdated.into());
         };
-        if !crate::task_limits::confirm(&mut tx,space,task,links.limits.as_deref()).await? {
+        if !crate::task_limits::confirm(&mut tx, space, task, links.limits.as_deref()).await? {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
@@ -722,10 +722,14 @@ pub(crate) async fn insert(
     .bind(number)
     .execute(&mut *tx)
     .await?;
-    let limits=crate::task_limits::defaults(new.snapshot)?;
+    let limits = crate::task_limits::workflow_limits(tx, space, new.snapshot).await?;
     if !limits.is_empty() {
         sqlx::query("INSERT INTO task_limits(space,task,workflow) VALUES(?,?,?)")
-            .bind(space).bind(&id).bind(crate::values::json(&limits)).execute(&mut *tx).await?;
+            .bind(space)
+            .bind(&id)
+            .bind(crate::values::json(&limits))
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
         .bind(space)

@@ -190,7 +190,7 @@ struct Allowed {
 const ALLOWED: [Allowed; 25] = [
     Allowed {
         table: "task_limits",
-        columns: &["changed","revision"],
+        columns: &["changed", "revision"],
         ends: "UPDATE task_limits SET changed='An older copy was restored.', revision=lower(hex(randomblob(16)))",
     },
     // Before the accounts, which would end it for another reason.
@@ -537,7 +537,11 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 23] = [
+    const COUNTS: [(&str, &str); 24] = [
+        (
+            "INSERT INTO task_limits(space,task,workflow) VALUES ('s','t','[]')",
+            "SELECT count(*) FROM task_limits WHERE changed IS NULL",
+        ),
         (
             "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
             "SELECT count(*) FROM link_access",

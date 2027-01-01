@@ -250,15 +250,11 @@ impl Orchard {
                     })
                     .collect::<Vec<_>>();
                 let mut snapshot = original.edited(&origins, &edits).map_err(invalid)?;
-                for (step,edit) in snapshot.workflow.steps.iter_mut().zip(&steps) {
-                    if let Some(asks)=&edit.ask_me {
-                        orchard_core::needs_person::check_actions(&step.name,asks).map_err(invalid)?;
+                for (step, edit) in snapshot.workflow.steps.iter_mut().zip(&steps) {
+                    if let Some(asks) = &edit.ask_me {
+                        orchard_core::needs_person::check_actions(&step.name, asks)
+                            .map_err(invalid)?;
                         step.ask_me.clone_from(asks);
-                    }
-                }
-                for original in &supplied.workflow.steps {
-                    if original.ask_me.iter().any(|a| !snapshot.workflow.steps.iter().any(|s|s.name==original.name && s.ask_me.contains(a))) {
-                        return Err(invalid(format!("Keep the limits on {}.",original.name)));
                     }
                 }
                 origins.step_ids = steps
@@ -307,6 +303,26 @@ impl Orchard {
                 ));
             }
         };
+        let shared = project
+            .and_then(|_| flows.selected(""))
+            .map(|c| read(&c.snapshot))
+            .transpose()?;
+        for original in supplied
+            .workflow
+            .steps
+            .iter()
+            .chain(shared.iter().flat_map(|s| &s.workflow.steps))
+        {
+            if original.ask_me.iter().any(|a| {
+                !snapshot
+                    .workflow
+                    .steps
+                    .iter()
+                    .any(|s| s.name == original.name && s.ask_me.contains(a))
+            }) {
+                return Err(invalid(format!("Keep the limits on {}.", original.name)));
+            }
+        }
         let mut text = json!(snapshot);
         text["workflowCopy"] = json!(Identity {
             scope: scope.into(),

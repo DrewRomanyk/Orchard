@@ -207,7 +207,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
             agent={whoDoes(line, starters[i], takes[i], Boolean(open ? plans[i]!.agents.length : line.starts?.agents?.length))} left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
             starts={<>
-              <TaskActions limits={line.limits} />
+              <TaskActions limits={line.limits} choices={open && line.approves ? optionalOf(list.tasks[i]!, switchedAt(line.key)) : line.optional} />
               {open && line.approves && line.optional && <Switches word="brief" of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
               {list.state === "accepted" && line.starts?.accountId !== undefined && !line.starts.agents && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
               {list.state === "accepted" && line.starts?.agents && line.starts.phases.map((step) => {
@@ -477,11 +477,14 @@ function writers(mine: { line: ProposalLine; phases: string[] }[]): string {
 function WhenItStarts({ line, phases, account }: { line: ProposalLine; phases: string[]; account: Account }) {
   const { title, waits, isBrief } = line;
   const free = waits.every(({ reached }) => reached);
-  const now = phases.filter((name) => name === reached(line)[0]?.name);
-  const later = phases.filter((name) => !now.includes(name));
+  const held = phases.filter((name) => line.limits?.rows.some((row) => row.step === name && row.action === "start" && row.source));
+  const freeSteps = phases.filter((name) => !held.includes(name));
+  const now = freeSteps.filter((name) => name === reached(line)[0]?.name);
+  const later = freeSteps.filter((name) => !now.includes(name));
   return (
     <li>
       “<Inert text={title} />”:{" "}
+      {held.length > 0 && <><Inert text={both(held)} /> · Ask me. </>}
       {now.length > 0 && <><Inert text={both(now)} /> {account.limit
         // Orchard starts nothing by itself at a limit. It tries again, also while the owner is away.
         ? <>starts once {!free && "no wait holds it back and "}<Inert text={account.name} /> is past its limit.</>

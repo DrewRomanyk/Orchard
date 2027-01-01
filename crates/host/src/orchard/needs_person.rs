@@ -283,37 +283,143 @@ impl Orchard {
     }
 }
 
-fn row(step:&str, effect:Action, rules:&store::TaskLimits) -> ActionRow {
-    let at=rules.at(step,effect);
-    let workflow=orchard_core::needs_person::restriction(effect,Some(step),&rules.workflow,&[],false,None);
-    let title=match effect {
-        Action::Open=>"Open a draft",
-        Action::Answer=>"Reply",
-        Action::Merge=>"Merge",
-        _=>effect.title(),
+fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
+    let at = rules.at(step, effect).or_else(|| match effect {
+        Action::Open => rules.at(step, Action::Push),
+        _ => None,
+    });
+    let workflow = orchard_core::needs_person::restriction(
+        effect,
+        Some(step),
+        &rules.workflow,
+        &[],
+        false,
+        None,
+    );
+    let title = match effect {
+        Action::Open => "Open a draft",
+        Action::Answer => "Reply",
+        Action::Merge => "Merge",
+        _ => effect.title(),
     };
     ActionRow {
-        step: step.into(),action:effect.name().into(),title:title.into(),
-        workflow:if workflow.is_some() {"Ask me"} else {"By itself"}.into(),
-        task:if at.is_some() {"Ask me"} else {"If allowed"}.into(),
-        source:at.map(|level|match level {
-            Level::Space=>"Space", Level::Project=>"Project", Level::Initiative=>"Initiative",
-            Level::Task=>"This task",Level::Workflow=>"Workflow", Level::Changed=>"Review what changed",
-        }.into()),
+        step: step.into(),
+        action: effect.name().into(),
+        title: title.into(),
+        workflow: if workflow.is_some() {
+            "Ask me"
+        } else {
+            "By itself"
+        }
+        .into(),
+        task: match (at, effect) {
+            (Some(_), _) => "Ask me",
+            (_, Action::Start | Action::Open | Action::Push | Action::Flag) => "If approved",
+            _ => "By rule",
+        }
+        .into(),
+        source: at.map(|level| {
+            match level {
+                Level::Space => "Space",
+                Level::Project => "Project",
+                Level::Initiative => "Initiative",
+                Level::Task => "This task",
+                Level::Workflow => "Workflow",
+                Level::Changed => "Review what changed",
+            }
+            .into()
+        }),
     }
 }
 
-pub(super) fn workflow_actions(step:&orchard_packs::Step)->Vec<ActionRow>{
-    let mut rules=store::TaskLimits::default();
-    rules.workflow=step.ask_me.iter().map(|a|format!("{a}:{}",step.name)).collect();
-    Action::TASK.into_iter().map(|a| row(&step.name,a,&rules)).collect()
+pub(super) fn workflow_actions(step: &orchard_packs::Step) -> Vec<ActionRow> {
+    let mut rules = store::TaskLimits::default();
+    rules.workflow = step
+        .ask_me
+        .iter()
+        .map(|a| format!("{a}:{}", step.name))
+        .collect();
+    Action::TASK
+        .into_iter()
+        .map(|a| row(&step.name, a, &rules))
+        .collect()
 }
 
-pub(super) fn comparison<'a>(rules:&store::TaskLimits,steps:impl Iterator<Item=&'a str>)->ActionComparison{
-    let mut rows=vec![];
+pub(super) fn comparison<'a>(
+    rules: &store::TaskLimits,
+    steps: impl Iterator<Item = &'a str>,
+) -> ActionComparison {
+    let mut rows = vec![];
     for step in steps {
-        for action in [Action::Start,Action::Accept] { rows.push(row(step,action,rules)); }
+        for action in [Action::Start, Action::Accept] {
+            rows.push(row(step, action, rules));
+        }
     }
-    for action in Action::TASK.into_iter().skip(2) {rows.push(row("This task",action,rules));}
-    ActionComparison {rows,shown:rules.shown.clone(),changed:rules.changed.clone()}
+    for action in Action::TASK.into_iter().skip(2) {
+        rows.push(row("This task", action, rules));
+    }
+    ActionComparison {
+        rows,
+        shown: rules.shown.clone(),
+        changed: rules.changed.clone(),
+    }
+}
+
+/// Keep only grants already in force on the task. The link card names the
+/// individual actions and checks their conditions against the current artifact.
+pub(super) fn on_task(
+    rules: &store::TaskLimits,
+    flow: &orchard_packs::Workflow,
+    task: &Task,
+) -> ActionComparison {
+    let mut limits = comparison(rules, flow.steps.iter().map(|s| s.name.as_str()));
+    if task.design.publication.is_none() {
+        return limits;
+    }
+    let links = || {
+        task.artifacts
+            .iter()
+            .flat_map(|a| a.artifact.links.iter().filter(|l| l.id == a.link_id))
+    };
+    for row in &mut limits.rows {
+        if row.source.is_some() {
+            continue;
+        }
+        let phases = || task.phase_details.iter().filter(|p| p.name == row.step);
+        let may = match Action::TASK.into_iter().find(|a| a.name() == row.action) {
+            Some(Action::Start) => task
+                .starts_itself
+                .as_ref()
+                .is_some_and(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id))),
+            Some(Action::Accept) => phases().any(|p| {
+                [task.lead_by_hand.as_ref(), task.checks_under.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|names| names.contains(&p.name) || names.contains(&p.id))
+            }),
+            Some(Action::Open | Action::Push) => task.drafts.is_some(),
+            Some(Action::Flag) => task
+                .rollouts
+                .iter()
+                .any(|r| r.next_at.is_some() && !r.paused && r.kept.is_none()),
+            Some(Action::Comment | Action::Change) => {
+                let allowed = links().any(|l| {
+                    l.access.as_ref().is_some_and(|a| {
+                        if row.action == "comment" {
+                            a.comment == Some(true)
+                        } else {
+                            a.change == Some(true)
+                        }
+                    })
+                });
+                if allowed {
+                    continue;
+                }
+                false
+            }
+            _ => continue,
+        };
+        row.task = if may { "By itself" } else { "Ask me" }.into();
+    }
+    limits
 }

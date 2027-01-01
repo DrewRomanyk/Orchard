@@ -1394,7 +1394,12 @@ told! {
         phases: Vec<String>,
     }
 
-    struct OfferedPhase { name: String, purpose: String, }
+    struct OfferedPhase {
+        name: String,
+        purpose: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        ask_me: Vec<String>,
+    }
 
     /// One on which a phase may start by itself once the owner approved that.
     struct OfferedAccount { id: Id, name: String, }
@@ -1637,12 +1642,12 @@ taken! {
         starts: Option<ProposedStarts>,
     }
 
-    /// It has either `on` or `on_new`.
     struct ProposedLimit {
         step: String,
         actions: Vec<String>,
     }
 
+    /// It has either `on` or `on_new`.
     struct ProposedWait {
         on: Option<Id>,
         on_new: Option<String>,

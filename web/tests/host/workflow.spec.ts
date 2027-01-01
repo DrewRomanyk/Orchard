@@ -298,6 +298,8 @@ test("a copy asks for replies independently of the other actions", async ({ page
   await edit();
   const reply = page.getByRole("checkbox", { name: "Reply", exact: true });
   await reply.click();
+  await page.getByText("Compare with the original", { exact: true }).click();
+  await expect(page.locator("details").getByText("Implement · Reply")).toBeVisible();
   await button("Save new version").click();
   await expect(page.getByText(/All projects · Version 1/)).toBeVisible();
   await page.reload();

@@ -4534,19 +4534,44 @@ CREATE TABLE IF NOT EXISTS task_limits (
     task TEXT NOT NULL,
     workflow TEXT NOT NULL CHECK(json_valid(workflow)),
     asks TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(asks)),
+    current_limits TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(current_limits)),
+    changed_at INTEGER NOT NULL DEFAULT 0,
     changed TEXT,
     revision TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
     PRIMARY KEY (space,task),
     FOREIGN KEY (space,task) REFERENCES tasks(space,id) ON DELETE CASCADE
 ) STRICT;
 
+-- A restored rule cannot reactivate a link grant. A fresh approval starts unticked.
+CREATE TRIGGER IF NOT EXISTS limits_revoke AFTER UPDATE OF changed ON task_limits
+WHEN new.changed IS NOT NULL BEGIN
+    INSERT INTO clock(only,last) VALUES (1,1) ON CONFLICT(only) DO UPDATE SET last=last+1;
+    UPDATE task_limits SET changed_at=(SELECT last FROM clock)
+        WHERE space=new.space AND task=new.task;
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND task=new.task AND ended IS NULL;
+    UPDATE artifacts SET reading=reading+1 WHERE space=new.space AND id IN
+        (SELECT artifact FROM artifact_links WHERE space=new.space AND task=new.task AND ended IS NULL);
+    UPDATE artifact_actions SET kept=1, why=new.changed,
+        reading=(SELECT reading FROM artifacts WHERE space=new.space AND id=artifact_actions.artifact)
+        WHERE space=new.space AND state='asks' AND artifact IN
+        (SELECT artifact FROM artifact_links WHERE space=new.space AND task=new.task AND ended IS NULL);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
 CREATE TRIGGER IF NOT EXISTS limits_workflow AFTER INSERT ON workflow_versions BEGIN
-    UPDATE task_limits SET changed='The workflow changed.', revision=lower(hex(randomblob(16)))
+    UPDATE task_limits SET changed='The workflow changed.', revision=lower(hex(randomblob(16))),
+        current_limits=(
+            SELECT json_group_array(DISTINCT a.value||':'||json_extract(p.value,'$.name'))
+            FROM workflow_versions v, json_each(v.snapshot,'$.workflow.phases') p, json_each(p.value,'$.askMe') a
+            WHERE v.space=new.space AND v.workflow=new.workflow
+                AND v.scope IN ('',(SELECT project FROM tasks WHERE space=new.space AND id=task_limits.task))
+                AND v.revision=(SELECT max(revision) FROM workflow_versions
+                    WHERE space=v.space AND workflow=v.workflow AND scope=v.scope)
+        )
     WHERE space=new.space AND task IN (SELECT id FROM tasks t WHERE t.space=new.space
         AND json_extract(t.snapshot,'$.workflow.id')=new.workflow
-        AND (t.project=new.scope OR (new.scope='' AND NOT EXISTS
-            (SELECT 1 FROM workflow_versions w WHERE w.space=new.space
-            AND w.workflow=new.workflow AND w.scope=t.project))));
+        AND (t.project=new.scope OR new.scope=''));
 END;
 
 CREATE TRIGGER IF NOT EXISTS limits_person AFTER INSERT ON needs_person

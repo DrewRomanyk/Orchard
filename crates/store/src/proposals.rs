@@ -45,7 +45,7 @@ pub struct List {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
-    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask_me: Vec<String>,
     /// Its name inside the list.
     pub key: String,
@@ -338,7 +338,7 @@ pub struct OpenList {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
-    pub limits: BTreeMap<String,crate::TaskLimits>,
+    pub limits: BTreeMap<String, crate::TaskLimits>,
     pub lead_may_accept: BTreeMap<String, Vec<String>>,
     pub number: i64,
     pub project: String,
@@ -588,7 +588,9 @@ impl Store {
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
         let mut what = json(&(what, asks, from));
-        if !limits.is_empty() {what.push_str(&json(limits));}
+        if !limits.is_empty() {
+            what.push_str(&json(limits));
+        }
         if !agents.is_empty() {
             let named: Vec<_> = agents
                 .iter()
@@ -657,7 +659,13 @@ impl Store {
         if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
-        if shown.list.tasks.iter().filter_map(|l|shown.limits.get(&l.key)?.shown.as_ref()).ne(limits.iter()) {
+        if shown
+            .list
+            .tasks
+            .iter()
+            .filter_map(|l| shown.limits.get(&l.key)?.shown.as_ref())
+            .ne(limits.iter())
+        {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let list = &match shown.list.without(leaves) {
@@ -790,9 +798,15 @@ impl Store {
         for line in &list.tasks {
             let (id, its) = create(&mut tx, space, &shown, line).await?;
             if !line.ask_me.is_empty() {
-                sqlx::query("INSERT INTO task_limits(space,task,workflow,asks) VALUES(?,?,'[]',?)
-                    ON CONFLICT(space,task) DO UPDATE SET asks=excluded.asks")
-                    .bind(space).bind(&id).bind(json(&line.ask_me)).execute(&mut *tx).await?;
+                sqlx::query(
+                    "INSERT INTO task_limits(space,task,workflow,asks) VALUES(?,?,'[]',?)
+                    ON CONFLICT(space,task) DO UPDATE SET asks=excluded.asks",
+                )
+                .bind(space)
+                .bind(&id)
+                .bind(json(&line.ask_me))
+                .execute(&mut *tx)
+                .await?;
             }
             tasks.insert(line.key.clone(), id);
             phases.insert(&line.key, its);
@@ -1159,12 +1173,29 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             lead_may_accept.insert(id.clone(), names);
         }
     }
-    let mut limits=BTreeMap::new();
+    let mut limits = BTreeMap::new();
     for line in &list.tasks {
-        let Some(flow)=workflows.get(&line.workflow) else {continue};
-        let identity=json(&(number,line,&flow.snapshot));
-        let rules=crate::TaskLimits{workflow:crate::task_limits::defaults(&flow.snapshot)?,asks:line.ask_me.clone(),..Default::default()};
-        limits.insert(line.key.clone(),crate::task_limits::comparison(tx,space,&project,line.initiative.as_deref(),&identity,rules).await?);
+        let Some(flow) = workflows.get(&line.workflow) else {
+            continue;
+        };
+        let identity = json(&(number, line, &flow.snapshot));
+        let rules = crate::TaskLimits {
+            workflow: crate::task_limits::workflow_limits(tx, space, &flow.snapshot).await?,
+            asks: line.ask_me.clone(),
+            ..Default::default()
+        };
+        limits.insert(
+            line.key.clone(),
+            crate::task_limits::comparison(
+                tx,
+                space,
+                &project,
+                line.initiative.as_deref(),
+                &identity,
+                rules,
+            )
+            .await?,
+        );
     }
     let space = space.to_owned();
     Ok(Some(ProposalView {
@@ -1366,10 +1397,16 @@ async fn fits(
         let Some(workflow) = workflow.filter(|workflow| !workflow.phases.is_empty()) else {
             return Ok(line.unfit(Unfit::NoSuchWorkflow));
         };
-        for (i,rule) in line.ask_me.iter().enumerate() {
-            let Some((action,step))=rule.split_once(':') else { return Ok(line.unfit(Unfit::NoSuchPhase(rule.clone()))); };
-            if !workflow.phases.iter().any(|p|p.name==step) || line.ask_me[..i].contains(rule)
-                || !orchard_core::needs_person::Action::TASK.iter().any(|a|a.name()==action) {
+        for (i, rule) in line.ask_me.iter().enumerate() {
+            let Some((action, step)) = rule.split_once(':') else {
+                return Ok(line.unfit(Unfit::NoSuchPhase(rule.clone())));
+            };
+            if !workflow.phases.iter().any(|p| p.name == step)
+                || line.ask_me[..i].contains(rule)
+                || !orchard_core::needs_person::Action::TASK
+                    .iter()
+                    .any(|a| a.name() == action)
+            {
                 return Ok(line.unfit(Unfit::NoSuchPhase(rule.clone())));
             }
         }

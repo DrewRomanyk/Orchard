@@ -130,10 +130,10 @@ export function comparedWith(draft: Draft, flow: Workflow, copy?: WorkflowCopy):
         continue;
       }
       const source = now.steps.find(({ key }) => key === one.key)?.step;
-      if (!source || role(source) !== role(one.step)) {
+      if (!source || role(source) !== role(one.source)) {
         return `${one.step.name} changed or was removed. Start again to use the latest version.`;
       }
-      steps.push({ key: one.key, source, step: { ...source, purpose: one.step.purpose, proof: one.step.proof } });
+      steps.push({ key: one.key, source, step: { ...source, purpose: one.step.purpose, proof: one.step.proof, ...(one.step.actions && { actions: one.step.actions }) } });
     }
     for (const { key, step } of now.steps) {
       if (!steps.some((one) => one.key === key) && !copy?.removable.includes(key)) {

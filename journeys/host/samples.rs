@@ -2674,9 +2674,18 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
 }
 
 pub fn action_comparison() -> ActionComparison {
-    ActionComparison {shown:Some(s("shown")),changed:None,rows:vec![ActionRow{
-        step:s("Build"), action:s("answer"), title:s("Reply"), workflow:s("By itself"), task:s("Ask me"), source:Some(s("This task")),
-    }]}
+    ActionComparison {
+        shown: Some(s("shown")),
+        changed: None,
+        rows: vec![ActionRow {
+            step: s("Build"),
+            action: s("answer"),
+            title: s("Reply"),
+            workflow: s("By itself"),
+            task: s("Ask me"),
+            source: Some(s("This task")),
+        }],
+    }
 }
 
 pub fn proposal_line(full: bool) -> ProposalLine {

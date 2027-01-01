@@ -246,7 +246,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   );
   return (
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      <TaskActions limits={task.limits} />
+      <TaskActions limits={task.limits} choices={optional} />
       {task.workflowVersion && <p><Inert text={task.workflowVersion} /></p>}
       {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
       {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer send it after this.</p>}

@@ -81,7 +81,10 @@ impl Store {
             ("brief", task, shown.revision, shown.newest),
             (shown.accepted, shown.plan),
             (&closes, &stops, &undoes),
-        )) + &shown.limits.map_or_else(String::new,|mark| json(&("limits",mark))) + &told(shown.starts)
+        )) + &shown
+            .limits
+            .map_or_else(String::new, |mark| json(&("limits", mark)))
+            + &told(shown.starts)
             + &shown
                 .text
                 .map_or_else(String::new, |text| json(&("text", text)));
@@ -92,7 +95,7 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !crate::task_limits::confirm(&mut tx,space,task,shown.limits).await? {
+        if !crate::task_limits::confirm(&mut tx, space, task, shown.limits).await? {
             return Ok(Refusal::Outdated.into());
         }
         let Some(now) = Now::read(&mut tx, space, task).await? else {

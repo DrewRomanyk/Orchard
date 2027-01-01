@@ -52,7 +52,7 @@ export function NeedsPersonGroup({ at, named = false }: { at: At; named?: boolea
   );
 }
 
-const WIDER = { space: "On for the whole space.", project: "On for the whole project.", initiative: "On for the initiative." };
+const WIDER = { task: "On for this task.", workflow: "On for this workflow.", space: "On for the whole space.", project: "On for the whole project.", initiative: "On for the initiative." };
 const SWITCH = { off: "Off", on: "On" };
 
 function OneAction({ at, of: { action, title, here, above } }: { at: At; of: NeedsPerson }) {
@@ -68,7 +68,7 @@ function OneAction({ at, of: { action, title, here, above } }: { at: At; of: Nee
   };
   return (
     <Setting id={id} name={<>{title}
-      {above ? <> · {WIDER[above.level]} <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(above)}>Change it there</a>{here && " It is on here too."}</>
+      {above ? <> · {WIDER[above.level]} {above.level !== "workflow" && above.level !== "task" && <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(above)}>Change it there</a>}{here && " It is on here too."}</>
         : here && <> · You turned this on <When at={here.at} />.</>}
     </>} end={(!above || here) && (
       <Segmented aria-label={`${title}: ${NEEDS_PERSON.toLowerCase()}`} options={SWITCH} value={here ? "on" : "off"} onValueChange={(to) => {

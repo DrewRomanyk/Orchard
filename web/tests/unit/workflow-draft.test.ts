@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Workflow } from "../../src/api/types.ts";
-import { changesIn, copyOf, edit } from "../../src/screens/workflowDraft.ts";
+import { changesIn, comparedWith, copyOf, edit } from "../../src/screens/workflowDraft.ts";
 
 const step = (name: string, partOf: string) => ({ name, partOf, purpose: "Read it", proof: "Show it", readOnly: true, skills: [] });
 const flow = {
@@ -115,5 +115,6 @@ test("asking for a reply changes just that choice and leaves the source alone", 
   const next = edit(draft, { key, action: "answer", ask: true });
   assert.deepEqual(changesIn(next), [{ name: "Implement · Reply", was: "By itself", now: "Ask me" }]);
   assert.deepEqual(changesIn(draft), []);
+  assert.deepEqual(comparedWith(next, { ...flow, phases: flow.phases.map((one) => one.name === "Implement" ? { ...one, actions } : one) }), next);
   assert.deepEqual(edit(next, { key, action: "answer", ask: false }), draft);
 });

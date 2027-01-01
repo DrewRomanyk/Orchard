@@ -221,7 +221,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
           <TaskBar task={task} view={own} phase={named ?? phase} edits={(reading === "brief" ? brief : draft) !== undefined} design={{ word: textAt(task, reading).word, written: textAt(task, reading).newest !== undefined, exact, turn: () => view.design({ at: reading, ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
           <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-5 px-(--gutter) pt-4 pb-10 @2xl:pt-7">
             <Head task={whole} accounts={accounts} />
-            {task.design.publication && <TaskActions limits={task.limits} />}
+            {task.design.publication && !switches && <TaskActions limits={task.limits} choices={task.optional} />}
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
             <Covered value={covers}>
               <Place id="task" />

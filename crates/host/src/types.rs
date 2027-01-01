@@ -5086,7 +5086,7 @@ received! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EditedStep {
-    #[cfg_attr(test, ts(optional, rename="askMe"))]
+    #[cfg_attr(test, ts(optional, rename = "askMe"))]
     pub ask_me: Option<Vec<String>>,
     #[cfg_attr(test, ts(optional))]
     pub id: Option<String>,
@@ -5101,7 +5101,7 @@ impl<'de> Deserialize<'de> for EditedStep {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Fields {
-            #[serde(rename="askMe")]
+            #[serde(rename = "askMe")]
             ask_me: Option<Vec<String>>,
             id: Option<String>,
             name: String,

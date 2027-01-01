@@ -2126,10 +2126,17 @@ fn effects(
     if act.is_some_and(|one| one.effect == Effect::Merge) && !all.contains(&Action::Merge) {
         all.push(Action::Merge);
     }
-    if !all.is_empty() && let Some(act)=act {
-        if kind.ends_draft(&act.runs) { all.push(Action::Ready); }
-        else if act.effect != Effect::Merge && !all.contains(&Action::Flag) {
-            all.push(if crate::artifact_access::plain_words(kind,action,says) {Action::Comment} else {Action::Change});
+    if !all.is_empty()
+        && let Some(act) = act
+    {
+        if kind.ends_draft(&act.runs) {
+            all.push(Action::Ready);
+        } else if act.effect != Effect::Merge && !all.contains(&Action::Flag) {
+            all.push(if crate::artifact_access::plain_words(kind, action, says) {
+                Action::Comment
+            } else {
+                Action::Change
+            });
         }
     }
     all

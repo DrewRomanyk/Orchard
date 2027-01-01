@@ -149,8 +149,19 @@ async fn holders(
         .fetch_all(&mut *tx)
         .await?;
     let mut all: Vec<_> = rows.into_iter().map(|row| read(action, row)).collect();
-    if !matches!(about,About::Project(_)) {
-        all.extend(crate::task_limits::holders(tx,space,action,tasks,id,also,matches!(about,About::Phase(_))).await?);
+    if !matches!(about, About::Project(_)) {
+        all.extend(
+            crate::task_limits::holders(
+                tx,
+                space,
+                action,
+                tasks,
+                id,
+                also,
+                matches!(about, About::Phase(_)),
+            )
+            .await?,
+        );
     }
     all.sort_by_key(|one| one.level);
     Ok(all)
@@ -590,6 +601,7 @@ async fn held_drafts(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Strin
         // An older one does not say what it is.
         let its = Action::ALL
             .into_iter()
+            .chain([Action::Ready, Action::Comment, Action::Change])
             .filter(|one| does.is_none() || is(one));
         for action in its {
             let about = About::Artifact { artifact, task };
@@ -756,7 +768,10 @@ async fn goes_on_then(
         | Action::Open
         | Action::Answer
         | Action::Merge
-        | Action::Outside | Action::Ready | Action::Change | Action::Comment => {}
+        | Action::Outside
+        | Action::Ready
+        | Action::Change
+        | Action::Comment => {}
     }
     Ok(then)
 }

@@ -46,8 +46,16 @@ impl Action {
 
     /// Candidate effects, never a grant. Ready always requires a direct tap.
     pub const TASK: [Self; 10] = [
-        Self::Start, Self::Accept, Self::Push, Self::Open, Self::Ready,
-        Self::Answer, Self::Merge, Self::Flag, Self::Comment, Self::Change,
+        Self::Start,
+        Self::Accept,
+        Self::Push,
+        Self::Open,
+        Self::Ready,
+        Self::Answer,
+        Self::Merge,
+        Self::Flag,
+        Self::Comment,
+        Self::Change,
     ];
 
     pub fn name(self) -> &'static str {
@@ -305,21 +313,36 @@ pub enum Level {
 
 /// Starts and results belong to one step. Outside effects belong to the task,
 /// even after the step that produced the change has finished.
-pub fn restriction(action: Action, step: Option<&str>, workflow: &[String], task: &[String], changed: bool, above: Option<Level>) -> Option<Level> {
-    let asks = |rules: &[String]| rules.iter().any(|rule| {
-        rule.split_once(':').is_some_and(|(key, name)| {
-            key == action.name() && (!matches!(action,Action::Start|Action::Accept) || step.is_none_or(|s| s == name))
+pub fn restriction(
+    action: Action,
+    step: Option<&str>,
+    workflow: &[String],
+    task: &[String],
+    changed: bool,
+    above: Option<Level>,
+) -> Option<Level> {
+    let asks = |rules: &[String]| {
+        rules.iter().any(|rule| {
+            rule.split_once(':').is_some_and(|(key, name)| {
+                key == action.name()
+                    && (!matches!(action, Action::Start | Action::Accept) || step == Some(name))
+            })
         })
-    });
+    };
     above.or_else(|| {
-        if action == Action::Ready || asks(workflow) { Some(Level::Workflow) }
-        else if asks(task) { Some(Level::Task) }
-        else if changed { Some(Level::Changed) }
-        else { None }
+        if action == Action::Ready || asks(workflow) {
+            Some(Level::Workflow)
+        } else if asks(task) {
+            Some(Level::Task)
+        } else if changed {
+            Some(Level::Changed)
+        } else {
+            None
+        }
     })
 }
 
-pub fn check_actions(step: &str, actions: &[String]) -> Result<(),String> {
+pub fn check_actions(step: &str, actions: &[String]) -> Result<(), String> {
     for (i, name) in actions.iter().enumerate() {
         if !Action::TASK.iter().any(|one| one.name() == name) || actions[..i].contains(name) {
             return Err(format!("Unknown or repeated action “{name}” for {step}."));
@@ -327,7 +350,6 @@ pub fn check_actions(step: &str, actions: &[String]) -> Result<(),String> {
     }
     Ok(())
 }
-
 
 /// **The one rule.** Any level is enough, so the strictest of them wins, and no other level gives it
 /// back. If there are more, this is the widest, because without that one the others would not matter.
@@ -602,32 +624,44 @@ mod tests {
         let of_initiative = format!("{begins}the initiative “Ridgeline”.");
         assert_eq!(says(Level::Initiative), of_initiative);
     }
-}
 
-// Guards rights: every task limit wins in isolation and under a wider limit.
-#[test]
-fn task_action_limits() {
-    for action in Action::TASK {
-        let ask = [format!("{}:Build",action.name())];
-        let decide = |workflow: &[String],task: &[String],changed,above| restriction(action,Some("Build"),workflow,task,changed,above);
-        if action == Action::Ready {
-            assert_eq!(decide(&[],&[],false,None),Some(Level::Workflow));
-            continue;
-        }
-        assert_eq!(decide(&[],&[],false,None),None);
-        assert_eq!(decide(&ask,&ask,false,None),Some(Level::Workflow));
-        assert_eq!(decide(&[],&ask,false,None),Some(Level::Task));
-        assert_eq!(decide(&[],&[],true,None),Some(Level::Changed));
-        for level in [Level::Space,Level::Project,Level::Initiative] {
-            assert_eq!(decide(&ask,&ask,true,Some(level)),Some(level));
-        }
-        for other in Action::TASK {
-            if other != action && other != Action::Ready {
-                assert_eq!(restriction(other,None,&ask,&[],false,None),None);
+    // Guards rights: every task limit wins in isolation and under a wider limit.
+    #[test]
+    fn task_action_limits() {
+        for action in Action::TASK {
+            let ask = [format!("{}:Build", action.name())];
+            let decide = |workflow: &[String], task: &[String], changed, above| {
+                restriction(action, Some("Build"), workflow, task, changed, above)
+            };
+            if action == Action::Ready {
+                assert_eq!(decide(&[], &[], false, None), Some(Level::Workflow));
+                continue;
+            }
+            assert_eq!(decide(&[], &[], false, None), None);
+            assert_eq!(decide(&ask, &ask, false, None), Some(Level::Workflow));
+            assert_eq!(decide(&[], &ask, false, None), Some(Level::Task));
+            assert_eq!(decide(&[], &[], true, None), Some(Level::Changed));
+            for level in [Level::Space, Level::Project, Level::Initiative] {
+                assert_eq!(decide(&ask, &ask, true, Some(level)), Some(level));
+            }
+            for other in Action::TASK {
+                if other != action && other != Action::Ready {
+                    assert_eq!(restriction(other, None, &ask, &[], false, None), None);
+                }
             }
         }
+        assert_eq!(
+            restriction(
+                Action::Start,
+                Some("Review"),
+                &[],
+                &["start:Build".into()],
+                false,
+                None
+            ),
+            None
+        );
+        assert!(check_actions("Build", &["publish".into()]).is_err());
+        assert!(check_actions("Build", &["merge".into(), "merge".into()]).is_err());
     }
-    assert_eq!(restriction(Action::Start,Some("Review"),&[],&["start:Build".into()],false,None),None);
-    assert!(check_actions("Build",&["publish".into()]).is_err());
-    assert!(check_actions("Build",&["merge".into(),"merge".into()]).is_err());
 }
