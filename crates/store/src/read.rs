@@ -591,6 +591,7 @@ pub struct PhaseSummary {
     pub confirming_request_checks: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
+    pub repair_stop: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2898,6 +2899,7 @@ async fn phase_summaries(
             WHERE d.space=?1 AND d.state IN ('pending','leased')
             AND e.kind IN ('decision','interpretation','note','design'))
         SELECT f.*, p.name, p.designs,
+        (SELECT x.seq FROM review_repairs x WHERE x.space=f.space AND x.phase=f.phase AND x.generation=f.generation AND NOT x.taken_over) AS repair,
         (SELECT min(at) FROM waits_for m WHERE m.phase=f.phase) AS told_at,
         (SELECT max(at) FROM waits_for m WHERE m.phase=f.phase) AS told_last
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
@@ -2919,7 +2921,29 @@ async fn phase_summaries(
             Some(yes) => Some(request_checks::of_step(&mut *tx, space, yes, &id).await?),
             None => None,
         };
+        let after_limit = view(status, after.remove(&id));
+        let repair_stop = if let Some(limit) = &after_limit {
+            match limit.next {
+                crate::NextAfterLimit::Asks(crate::WhyAsks::Review(why)) => Some(why),
+                _ => None,
+            }
+        } else if matches!(
+            status,
+            Status::Stopped | Status::Continue | Status::Waits | Status::Asks
+        ) {
+            Box::pin(crate::review_requests::repair_stop(
+                tx,
+                space,
+                row.try_get("task")?,
+                row.try_get("repair")?,
+                None,
+            ))
+            .await?
+        } else {
+            None
+        };
         let phase = PhaseSummary {
+            repair_stop,
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
@@ -2932,7 +2956,7 @@ async fn phase_summaries(
             told_at: row.try_get("told_at")?,
             told_last: row.try_get("told_last")?,
             run: runs.remove(&id),
-            after_limit: view(status, after.remove(&id)),
+            after_limit,
             result: results.remove(&id),
             id,
         };

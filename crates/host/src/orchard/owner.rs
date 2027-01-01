@@ -900,15 +900,53 @@ impl Orchard {
         shown.review_repairs = (!repairs.is_empty()).then(|| {
             repairs
                 .into_iter()
-                .map(|one| ReviewRepair {
-                    accepted_at: one.accepted_at,
-                    owner: one.owner,
-                    head: one.head,
-                    attempt: one.attempt,
-                    writer: one.writer,
-                    request: one.request,
-                    state: one.state,
-                    draft: one.draft,
+                .map(|one| {
+                    let step = view.summary.phases.iter().find(|p| {
+                        p.id == one.phase
+                            && p.run
+                                .as_ref()
+                                .is_some_and(|r| r.generation == one.generation)
+                    });
+                    let waiting = step
+                        .and_then(|p| p.after_limit.as_ref())
+                        .is_some_and(|limit| {
+                            matches!(limit.next, store::NextAfterLimit::GoesOn(_))
+                        });
+                    let earlier = step
+                        .filter(|p| {
+                            !one.taken_over
+                                && matches!(
+                                    p.status,
+                                    orchard_core::phase::Status::Stopped
+                                        | orchard_core::phase::Status::Continue
+                                )
+                        })
+                        .and_then(|_| {
+                            view.phases
+                                .iter()
+                                .find(|p| p.id == one.phase && p.blocked.is_none())
+                        })
+                        .map(|p| EarlierRepairResult {
+                            result_id: one.previous,
+                            generation: one.generation,
+                            save: p.save.as_ref().map_or(0, |s| s.number),
+                        });
+                    ReviewRepair {
+                        why: step.and_then(|p| p.repair_stop).map(str::to_owned),
+                        earlier,
+                        accepted_at: one.accepted_at,
+                        owner: one.owner,
+                        head: one.head,
+                        attempt: one.attempt,
+                        writer: one.writer,
+                        request: one.request,
+                        state: if waiting && one.state == "Repair stopped" {
+                            "Waiting for the limit to reset".into()
+                        } else {
+                            one.state
+                        },
+                        draft: one.draft,
+                    }
                 })
                 .collect()
         });
@@ -4064,6 +4102,17 @@ impl OwnerDesk for Orchard {
             plan: new.plan,
         };
         did(self.store.start_by_itself(tap, task, shown).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn leave_repair(&self, owner: &str, task: &str, leave: LeaveRepair) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &leave.request_id);
+        did(self
+            .store
+            .leave_repair(tap, task, &leave.result_id, leave.generation, leave.save)
+            .await?)?;
         self.changed();
         self.full_task(task).await
     }

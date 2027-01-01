@@ -1768,10 +1768,16 @@
         "acceptedAt": "2026-12-21T22:20:00Z",
         "attempt": 1,
         "draft": "71cc3117",
+        "earlier": {
+          "generation": 2,
+          "resultId": "r1",
+          "save": 1
+        },
         "head": "71cc3117",
         "owner": true,
         "request": "Keep the alarm on.",
-        "state": "Changing the work",
+        "state": "Repair stopped",
+        "why": "The conversation was resolved.",
         "writer": "Aster"
       }
     ],

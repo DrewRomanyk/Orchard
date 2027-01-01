@@ -1740,6 +1740,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("end_review_reads", said == Tapped::Refused(NO)).await?;
     let said = store.end_drafts(tap(), &undecided, 1).await?;
     check("end_drafts", said == Tapped::Refused(NO)).await?;
+    let said = store.leave_repair(tap(), &undecided, "r1", 2, 1).await?;
+    check("leave_repair", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

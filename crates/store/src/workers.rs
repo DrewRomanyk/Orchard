@@ -1008,12 +1008,15 @@ pub(crate) async fn hand_over(
         return Ok(Next::Refused(Refusal::Outdated));
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
-    let repair = crate::review_requests::carry_repair(tx, old, order).await?;
-    if repair == Some(false) {
-        return Ok(Next::Refused(Refusal::Outdated));
-    }
+    use crate::review_requests::Carry;
+    let repair = match crate::review_requests::carry_repair(tx, old, order).await? {
+        Carry::Blocked if automatic => return Ok(Next::Refused(Refusal::Outdated)),
+        Carry::Blocked => Carry::Owner,
+        Carry::Repair if asker == Asker::Answer => Carry::Owner,
+        other => other,
+    };
     let handed = follow(tx, old, facts, order, automatic).await?;
-    if repair == Some(true) {
+    if matches!(repair, Carry::Repair) {
         sqlx::query(
             "UPDATE runs SET (approved_by,allowed_as)=(
             SELECT a.starts_with,a.known_as FROM review_repairs f
@@ -1028,8 +1031,12 @@ pub(crate) async fn hand_over(
         .bind(old.generation)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE review_repairs SET generation=generation+1 WHERE space=? AND phase=? AND generation=?")
-            .bind(&old.space).bind(&old.phase).bind(old.generation).execute(&mut *tx).await?;
+    }
+    // A tap may take the work over. Keep the need for fresh acceptance, never
+    // the request, its permission to run or the right to answer the reviewer.
+    if !matches!(repair, Carry::Unrelated) {
+        sqlx::query("UPDATE review_repairs SET generation=generation+1,taken_over=? WHERE space=? AND phase=? AND generation=?")
+            .bind(matches!(repair,Carry::Owner)).bind(&old.space).bind(&old.phase).bind(old.generation).execute(&mut *tx).await?;
     }
     // These continue the same work. An approval can start new work even with news ready.
     if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {

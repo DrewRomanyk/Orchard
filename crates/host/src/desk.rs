@@ -304,6 +304,7 @@ desk! {
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
         /// Nothing more goes to its place without a tap. What is there stays.
         end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
+        leave_repair(owner: &str, task: &str, leave: LeaveRepair) -> Task;
         /// What the owner chose for the limit of an account does not count for this run.
         ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;

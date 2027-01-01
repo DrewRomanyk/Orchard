@@ -4204,8 +4204,11 @@ finish
     tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
-    // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
-    let others = |tap: &&taps::Tap| !tap.route.ends_with("/interrupt");
+    // The repair needs a real review service in review-loop's
+    // leaving_a_repair_offers_the_earlier_result_for_an_owner_decision.
+    // Interrupts are in an_interrupt_is_for_the_screen_it_was_made_on.
+    let others =
+        |tap: &&taps::Tap| !tap.route.ends_with("/interrupt") && tap.route != taps::LEAVE_REPAIR;
     let left: Vec<_> = taps
         .left
         .iter()

@@ -2165,6 +2165,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "number": 1, "reviewsOnly":true}),
         ),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
+        (
+            "LeaveRepair",
+            json!({"requestId":"1", "resultId":"r1","generation":2,"save":1}),
+        ),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
             "LetRuleCount",
@@ -3256,13 +3260,19 @@ pub fn full_task() -> Task {
         names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
         review_repairs: Some(vec![ReviewRepair {
+            why: Some(s("The conversation was resolved.")),
+            earlier: Some(EarlierRepairResult {
+                result_id: s("r1"),
+                generation: 2,
+                save: 1,
+            }),
             accepted_at: s(AT),
             owner: true,
             head: s("71cc3117"),
             attempt: 1,
             writer: s("Aster"),
             request: s("Keep the alarm on."),
-            state: s("Changing the work"),
+            state: s("Repair stopped"),
             draft: Some(s("71cc3117")),
         }]),
         drafts: Some(AllowsDrafts {

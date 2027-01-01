@@ -79,6 +79,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` `choices` `agents` `checksShown` | `accountId` `asks` `tries` `checksAccept` `requestChecks` `keep` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/end-drafts` | `number` | `reviewsOnly` |
+| `POST /api/tasks/:id/leave-repair` | `resultId`, `generation`, `save` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` `acceptUnder` | |
 | `POST /api/phases/:id/start` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |

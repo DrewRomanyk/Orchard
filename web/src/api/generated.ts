@@ -2051,6 +2051,12 @@ export type EarlierPublication = {
   shown: string,
 };
 
+export type EarlierRepairResult = {
+  resultId: string,
+  generation: number,
+  save: number,
+};
+
 export type EarlierReview = {
   taskId: string,
   title: string,
@@ -3254,6 +3260,14 @@ export type LeavePullRequest = {
   shown: SendingShown,
   /** How far it came, as it was on screen. */
   problem: string,
+};
+
+/** Put the earlier result back on the task for a fresh decision. */
+export type LeaveRepair = {
+  requestId: string,
+  resultId: string,
+  generation: number,
+  save: number,
 };
 
 export type LeftBranch = {
@@ -5134,6 +5148,8 @@ export type ReviewRepair = {
   writer: string,
   request: string,
   state: string,
+  why?: string,
+  earlier?: EarlierRepairResult,
   draft?: string,
 };
 
@@ -7705,6 +7721,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewConversation: { comments: "ArtifactEntry" },
+  ReviewRepair: { earlier: "EarlierRepairResult" },
   ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },

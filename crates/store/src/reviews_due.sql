@@ -53,6 +53,7 @@ LEFT JOIN workers w ON w.space=b.space AND w.phase=b.phase AND w.generation=b.ge
 LEFT JOIN review_repairs repaired ON repaired.space=q.space AND repaired.seq=q.seq
 LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=coalesce(q.action,repaired.action)
 WHERE a.space=?1 AND a.ended IS NULL AND (?2 IS NULL OR a.task=?2)
+AND coalesce(repaired.taken_over,0)=0
 AND (q.seq IS NULL OR (b.allowed_by=a.number AND q.thread=c.value->>'id'))
 AND (
     -- A repair worker may still be waiting for room. Only the exact retired result and

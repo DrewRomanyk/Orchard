@@ -204,7 +204,7 @@ pub(crate) async fn recheck(
         JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
         JOIN review_batches b ON b.space=q.space AND b.id=q.batch
         JOIN review_rights a ON a.number=b.allowed_by JOIN sendings old ON old.space=b.space AND old.id=b.sending
-        WHERE c.space=? AND a.starts_with=? AND c.phase=? AND c.follows=? ORDER BY f.generation DESC LIMIT 1")
+        WHERE NOT f.taken_over AND c.space=? AND a.starts_with=? AND c.phase=? AND c.follows=? ORDER BY f.generation DESC LIMIT 1")
         .bind(space).bind(number).bind(phase).bind(follows).fetch_optional(tx).await
 }
 
@@ -254,6 +254,8 @@ pub(super) async fn checked(
 }
 
 pub struct RepairHistory {
+    pub previous: String,
+    pub taken_over: bool,
     pub phase: String,
     pub generation: i64,
     pub accepted_at: String,
@@ -266,15 +268,22 @@ pub struct RepairHistory {
     pub draft: Option<String>,
 }
 
+pub(crate) enum Carry {
+    Unrelated,
+    Repair,
+    Owner,
+    Blocked,
+}
+
 // The reservation follows a continuation, never an independent start after
 // acceptance or a new publication. The last check before launch also reads the source.
 pub(crate) async fn carry_repair(
     tx: &mut SqliteConnection,
     old: &Worker,
     order: &Order<'_>,
-) -> Result<Option<bool>> {
-    let seq: Option<i64> = sqlx::query_scalar(
-        "SELECT f.seq FROM review_repairs f JOIN runs r USING(space,phase,generation)
+) -> Result<Carry> {
+    let found: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT f.seq,f.taken_over FROM review_repairs f JOIN runs r USING(space,phase,generation)
          WHERE f.space=? AND f.phase=? AND f.generation=? AND r.publication=?
          AND NOT EXISTS(SELECT 1 FROM results x WHERE x.space=f.space AND x.phase=f.phase
             AND x.generation=f.generation AND x.decision='accepted')",
@@ -285,10 +294,76 @@ pub(crate) async fn carry_repair(
     .bind(order.publication)
     .fetch_optional(&mut *tx)
     .await?;
+    let Some((seq, taken)) = found else {
+        return Ok(Carry::Unrelated);
+    };
+    if taken {
+        return Ok(Carry::Owner);
+    }
+    Ok(
+        if Box::pin(authorized(tx, old, seq, order.policy, Some(order.account))).await? {
+            Carry::Repair
+        } else {
+            Carry::Blocked
+        },
+    )
+}
+
+/// Use the launch decision for a waiting repair too. The reason explains a refusal,
+/// never grants permission. A reset can be in the future, so it is not itself a stop.
+pub(crate) async fn repair_stop(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    seq: Option<i64>,
+    account: Option<&str>,
+) -> Result<Option<&'static str>> {
     let Some(seq) = seq else { return Ok(None) };
-    Ok(Some(
-        Box::pin(authorized(tx, old, seq, order.policy, Some(order.account))).await?,
-    ))
+    let row=sqlx::query("SELECT a.ended IS NOT NULL AS ended, d.gone OR d.fields->>'state' IS NOT 'open' OR d.fields->>'draft' IS NOT 1 AS closed,
+        EXISTS (SELECT 1 FROM pauses z JOIN tasks t ON t.project=z.project AND t.space=z.space
+          WHERE t.space=a.space AND t.id=a.task AND z.number>a.pause) AS paused,
+        EXISTS (SELECT 1 FROM json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c WHERE c.value->>'id'=q.thread AND c.value->>'resolved'=1) AS resolved,
+        NOT EXISTS (SELECT 1 FROM json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c WHERE c.value->>'id'=q.thread
+          AND c.value->>'$.request.updated'=q.updated AND c.value->>'outdated'=0) AS edited,
+        payer.budget,payer.signed_out IS 1 OR (a.sign_outs IS NOT NULL AND payer.sign_outs<>a.sign_outs) AS signed_out
+        FROM review_questions q JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+        JOIN review_rights a ON a.number=b.allowed_by
+        JOIN sendings s ON s.space=q.space AND s.id=b.sending
+        JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
+        JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
+        JOIN runs r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+        JOIN accounts payer ON payer.space=r.space AND payer.id=r.account
+        WHERE q.space=? AND q.seq=?").bind(space).bind(seq).fetch_one(&mut *tx).await?;
+    let one = current(tx, space, Some(task), 0, Looking::Launch(seq))
+        .await?
+        .pop();
+    Ok(Some(if row.try_get("closed")? {
+        "The draft is no longer open for repairs."
+    } else if row.try_get("paused")? {
+        "Pausing the project ended the repair permission."
+    } else if row.try_get("resolved")? {
+        "The conversation was resolved."
+    } else if row.try_get("edited")? {
+        "The review request changed."
+    } else if row.try_get("signed_out")? {
+        "The sign-in changed."
+    } else if row.try_get("ended")? {
+        "Review permission ended."
+    } else if row.try_get::<&str, _>("budget")? == "spent" {
+        "The budget is spent."
+    } else if row.try_get::<&str, _>("budget")? == "not_set" {
+        "No budget is set."
+    } else if let Some(one) = one {
+        if account.is_some_and(|a| a != one.account) {
+            "The repair was approved for another account."
+        } else if merging(tx, space, &one.artifact).await? {
+            "A merge is already under way."
+        } else {
+            return Ok(None);
+        }
+    } else {
+        "The review request or its permission changed."
+    }))
 }
 
 async fn authorized(
@@ -323,24 +398,13 @@ async fn authorized(
 
 impl Store {
     pub async fn repair_history(&self, space: &str, task: &str) -> Result<Vec<RepairHistory>> {
-        let rows=sqlx::query("SELECT f.phase,f.generation,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
+        let rows=sqlx::query("SELECT f.phase,f.generation,b.result AS previous,f.taken_over,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
-          CASE WHEN w.state='active' THEN 'Changing the work'
+          CASE WHEN f.taken_over THEN 'Repair set aside'
+               WHEN w.state='active' THEN 'Changing the work'
                WHEN made.id IS NULL AND EXISTS (SELECT 1 FROM requests req WHERE req.space=f.space
                     AND req.phase=f.phase AND req.generation=f.generation AND req.state='open' AND req.blocking)
                     THEN 'Waiting for an answer'
-               WHEN made.id IS NULL AND EXISTS (
-                    SELECT 1 FROM after_limits l JOIN limit_choices y ON y.number=l.choice
-                    JOIN artifacts live ON live.space=l.space AND live.id=s.artifact AND NOT live.gone
-                        AND live.fields->>'state'='open' AND live.fields->>'draft'=1
-                    JOIN review_rights a ON a.number=b.allowed_by AND a.ended IS NULL
-                    WHERE l.space=f.space AND l.phase=f.phase AND l.generation=f.generation
-                    AND l.next IS NULL AND l.asked_by IS NULL AND l.asks IS NULL AND y.ended IS NULL
-                    AND a.builder=f.phase AND a.space=f.space AND a.task=s.task AND a.draft=s.by_design
-                    AND NOT EXISTS (SELECT 1 FROM pauses stop JOIN tasks t ON t.space=stop.space AND t.project=stop.project
-                        WHERE t.space=a.space AND t.id=a.task AND stop.number>a.pause)
-                    AND q.ended IS NULL AND b.head=live.version)
-                    THEN 'Waiting for the limit to reset'
                WHEN made.id IS NULL THEN 'Repair stopped'
                WHEN made.files=old.files THEN 'No change'
                WHEN made.superseded OR made.decision='sent_back' THEN 'Set aside'
@@ -360,6 +424,8 @@ impl Store {
         rows.into_iter()
             .map(|r| {
                 Ok(RepairHistory {
+                    previous: r.try_get("previous")?,
+                    taken_over: r.try_get("taken_over")?,
                     phase: r.try_get("phase")?,
                     generation: r.try_get("generation")?,
                     accepted_at: r.try_get("decided_at")?,
@@ -373,6 +439,102 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// Put the earlier files up for a new decision. The old decision stays in history,
+    /// with its original checks and evidence. Nothing here accepts, publishes or starts.
+    pub async fn leave_repair(
+        &self,
+        tap: crate::Tap<'_>,
+        task: &str,
+        previous: &str,
+        generation: i64,
+        save: i64,
+    ) -> Result<crate::Tapped<()>> {
+        use crate::{
+            Refusal,
+            commands::Touches,
+            values::{json, new_id},
+        };
+        use orchard_core::phase::Status;
+        let space = tap.space;
+        let what = json(&("leave repair", task, previous, generation, save));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(old) = Proposal::read(&mut tx, space, previous).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let phase = &old.phase;
+        let facts = &old.facts;
+        if old.task() != task
+            || facts.generation != generation
+            || facts.save != save
+            || old.publication != facts.publication
+            || !matches!(facts.status, Status::Stopped | Status::Continue)
+            || !initiatives::open_for(&mut tx, space, task, None).await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        let worker = Worker {
+            space: space.into(),
+            phase: phase.clone(),
+            generation,
+        };
+        let Some(old_worker) = workers::fenced(&mut tx, &worker).await? else {
+            return Ok(Refusal::Outdated.into());
+        };
+        if let Err(why) = orchard_core::handoff::may_replace(
+            old_worker,
+            orchard_core::Disposition::EligibleForDispatch,
+            Asker::Owner,
+        ) {
+            return Ok(Refusal::Handoff(why).into());
+        }
+        let changed=sqlx::query("UPDATE review_repairs AS f SET taken_over=1
+            WHERE f.space=?1 AND f.phase=?2 AND f.generation=?3 AND NOT f.taken_over
+            AND EXISTS(SELECT 1 FROM review_questions q JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+                JOIN results old ON old.space=b.space AND old.id=b.result AND old.decision='accepted' AND old.superseded
+                JOIN phases p ON p.space=old.space AND p.id=old.phase AND old.generation>p.redo_after
+                WHERE q.space=f.space AND q.seq=f.seq AND b.result=?4)
+            AND NOT EXISTS(SELECT 1 FROM results r WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation)")
+            .bind(space).bind(phase).bind(generation).bind(previous).execute(&mut *tx).await?;
+        if changed.rows_affected() != 1 {
+            return Ok(Refusal::Outdated.into());
+        }
+        // Sending the restored work back must not revive the repair's scheduled start.
+        sqlx::query(
+            "UPDATE after_limits SET asked_by=? WHERE space=? AND phase=? AND generation=?
+            AND next IS NULL AND asked_by IS NULL AND asks IS NULL",
+        )
+        .bind(tap.owner)
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .execute(&mut *tx)
+        .await?;
+        let id = new_id(&mut tx, "r").await?;
+        sqlx::query(
+            "INSERT INTO saves(space,phase,number,generation,files,handled,note)
+            VALUES(?,?,?,?,?,'[]','The owner chose the earlier result for review.')",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(save + 1)
+        .bind(generation)
+        .bind(&old.files)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review,outside,findings,how_to_try)
+            SELECT space,?,phase,?,?,files,publication,summary,gaps,review,outside,findings,how_to_try
+            FROM results WHERE space=? AND id=?")
+            .bind(&id).bind(generation).bind(save+1).bind(space).bind(previous).execute(&mut *tx).await?;
+        crate::checks::expect_checks(&mut tx, space, phase, &old.files).await?;
+        tap.record(&mut tx, &what, task, facts.is_for.project())
+            .await?;
+        tx.commit().await?;
+        Ok(crate::Tapped::Done(()))
     }
 
     pub async fn begin_review_repair(
@@ -509,7 +671,7 @@ impl Store {
     pub async fn repair_request(&self, worker: &Worker) -> Result<Option<crate::ReviewToAssess>> {
         let found: Option<(String,String)> = sqlx::query_as("SELECT coalesce(n.place,''),q.conversation FROM review_repairs f
           JOIN review_questions q ON q.space=f.space AND q.seq=f.seq JOIN artifact_news n ON n.space=f.space AND n.seq=f.seq
-          WHERE f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await?;
+          WHERE NOT f.taken_over AND f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await?;
         found
             .map(|(place, comments)| {
                 Ok(crate::ReviewToAssess {
@@ -524,12 +686,12 @@ impl Store {
     pub async fn repair_artifact(&self, worker: &Worker) -> Result<Option<String>> {
         sqlx::query_scalar("SELECT s.artifact FROM review_repairs f JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
-            WHERE f.space=?1 AND f.phase=?2 AND f.generation=?3
-            UNION ALL SELECT s.artifact FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+            WHERE NOT f.taken_over AND f.space=?1 AND f.phase=?2 AND f.generation=?3
+            UNION ALL SELECT s.artifact FROM repair_rechecks c JOIN review_repairs f ON f.space=c.space AND f.seq=c.seq JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
             JOIN review_rights a ON a.number=b.allowed_by
             JOIN runs r ON r.space=c.space AND r.phase=c.phase AND r.generation=c.follows+1 AND r.approved_by=a.starts_with
-            WHERE c.space=?1 AND c.phase=?2 AND r.generation=?3").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await
+            WHERE NOT f.taken_over AND c.space=?1 AND c.phase=?2 AND r.generation=?3").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await
     }
 
     /// A worker may have waited for disk space after taking back the result.

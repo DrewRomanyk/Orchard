@@ -3497,6 +3497,7 @@ CREATE TABLE IF NOT EXISTS review_questions (
 -- and acceptance remain history. An answer here is about a different, newly accepted commit.
 CREATE TABLE IF NOT EXISTS review_repairs (
     space TEXT NOT NULL,
+    taken_over INTEGER NOT NULL DEFAULT 0 CHECK (taken_over IN (0,1)),
     seq INTEGER NOT NULL,
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,

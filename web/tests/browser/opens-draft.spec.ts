@@ -432,3 +432,34 @@ test("a small repair has its own choice and keeps the earlier acceptance visible
   await orchard.open("tasks/t-guide");
   await expect(repair).toContainText("You accepted");
 });
+
+test("leaving a stopped repair brings back the work for a fresh decision", async ({ page, orchard }) => {
+  places(orchard);
+  const { mock } = orchard;
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
+  await orchard.open("tasks/t-guide?show=design");
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  const task = mock.task("t-guide");
+  await expect.poll(() => task.phaseDetails.some((one) => one.run)).toBe(true);
+  const phase = task.phaseDetails.find((one) => one.run)!;
+  phase.status = "stopped";
+  Object.assign(phase.run!, { ending: "stopped", endedAt: "2026-02-02T12:00:00Z" });
+  const earlier = { resultId: "r1", generation: phase.run!.generation, save: phase.save?.number ?? 0 };
+  const head = "d550f842a53bf58f";
+  task.reviewRepairs = [{
+    acceptedAt: "2026-02-01T12:00:00Z", head, writer: "Aster", request: "Keep the alarm on.",
+    attempt: 2, owner: true, state: "Repair stopped", why: "The conversation was resolved.", earlier,
+  }];
+  await page.reload();
+  const repair = page.getByRole("region", { name: "Review repair" });
+  await expect(repair).toContainText("The conversation was resolved.");
+  const leave = repair.getByRole("button", { name: "Set aside repair and review earlier result" });
+  await leave.click();
+  await expect(repair).toContainText("Repair set aside");
+  await expect(leave).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/leave-repair", body: earlier });
+  expect(phase.status).toBe("result");
+  expect(phase.result?.commit).toBe(head);
+  expect(phase.result?.decision).toBeUndefined();
+  await audit(page);
+});

@@ -1119,6 +1119,12 @@ sent! {
         review_repairs: Vec<ReviewRepair>,
     }
 
+    struct EarlierRepairResult {
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
+
     struct ReviewRepair {
         accepted_at: String,
         owner: bool,
@@ -1128,6 +1134,8 @@ sent! {
         request: String,
         state: String,
         ;
+        why: String,
+        earlier: EarlierRepairResult,
         draft: String,
     }
 
@@ -4224,6 +4232,14 @@ received! {
 
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }
+
+    /// Put the earlier result back on the task for a fresh decision.
+    struct LeaveRepair {
+        request_id: RequestId,
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
 
     /// Nothing more of the task goes to its place without a tap.
     struct EndDrafts {

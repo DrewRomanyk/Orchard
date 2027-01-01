@@ -3721,6 +3721,16 @@ fn phase_item(
         phase_id: Some(phase.id.clone()),
         ..item_of(task, phase.line.as_ref())
     };
+    if let Some(reason) = phase.repair_stop
+        && phase.status != Status::Asks
+    {
+        return Some(InboxItem {
+            kind: InboxKind::Stopped,
+            detail: reason.into(),
+            at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let not_gone_on = run.and_then(|run| match run.interrupt.as_ref()? {
         store::InterruptView::Over(over, says) => Some(format!(

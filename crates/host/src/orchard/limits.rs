@@ -187,6 +187,7 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
 pub fn why_asks(why: WhyAsks) -> String {
     asks_because(match why {
         WhyAsks::Over(why) => return ended_because(why),
+        WhyAsks::Review(why) => return why.into(),
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Rule(why) => why.words(),
         WhyAsks::Changed => {
@@ -478,7 +479,6 @@ impl Orchard {
             // Somebody else was faster, the owner took it back, or another person is signed in. The page
             // says what holds now.
             Err(store::Refusal::Outdated | store::Refusal::Handoff(Blocked::AskOwner)) => {
-                fault::point("continuation declined after a limit");
                 self.changed();
                 return Ok(());
             }
