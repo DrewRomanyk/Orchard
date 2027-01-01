@@ -165,17 +165,9 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   const diff = useRead(support?.parts.includes("diff") && here && artifact.state === "known"
     ? paths.read.artifactDiff(artifact.id, here.id, artifact.reading) : undefined);
   const denied = decoded<ReviewPart>(diff.value?.part)?.source === true;
-  const refreshed = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!denied) {
-      if (diff.value) refreshed.current = undefined;
-      return;
-    }
-    host.withholdReview(artifact);
-    if (refreshed.current === artifact.reading) return;
-    refreshed.current = artifact.reading;
-    lookAgain();
-  }, [denied, diff.value, host, artifact, lookAgain]);
+    if (denied) host.withholdReview(artifact);
+  }, [denied, host, artifact]);
   const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
   const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;

@@ -2278,6 +2278,53 @@ async fn review_evidence_changes_the_reading_but_never_rewrites_news() -> Result
 }
 
 #[tokio::test]
+async fn only_a_current_comparison_can_withhold_the_saved_reading() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (_, ids) = desk.working("write").await?;
+    let id = &ids.artifact;
+    let shown = desk.artifact("home", id).await?.unwrap().artifact;
+    done(
+        desk.agree_to_kind(
+            tap("home"),
+            &shown.kind,
+            &shown.digest,
+            &BTreeMap::new(),
+            None,
+        )
+        .await?,
+    );
+    let agreed = desk.kind_yeses("home").await?[0].at;
+    let link = &shown.links[0];
+    for (number, at, over) in [
+        (link.number + 1, agreed, None),
+        (link.number, agreed + 1, None),
+        (link.number, agreed, Some(1)),
+    ] {
+        assert!(
+            !desk
+                .withhold_comparison("home", &shown, (&link.id, number), at, over)
+                .await?
+        );
+    }
+    desk.see(&ids, 2, &first()).await?;
+    let current = desk.artifact("home", id).await?.unwrap().artifact;
+    assert_eq!(current.reading, shown.reading);
+    for (view, expected) in [(&shown, false), (&current, true)] {
+        assert_eq!(
+            desk.withhold_comparison("home", view, (&link.id, link.number), agreed, None)
+                .await?,
+            expected
+        );
+    }
+    let hidden = desk.artifact("home", id).await?.unwrap().artifact;
+    assert!(hidden.access_denied);
+    assert_eq!(hidden.asked_at, current.asked_at);
+    assert_eq!(hidden.read_at, current.read_at);
+    assert_eq!(hidden.reading, current.reading);
+    Ok(())
+}
+
+#[tokio::test]
 async fn allowing_files_never_rebinds_an_unseen_override() -> Result<()> {
     let desk = Desk::open().await?;
     let files = BTreeMap::new();

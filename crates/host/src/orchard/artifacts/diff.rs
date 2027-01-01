@@ -40,6 +40,7 @@ impl Comparison {
             || view.digest != known.digest
             || (known.kind.token.is_some()
                 && view.acts_as.as_ref().is_none_or(|id| id.trim().is_empty()))
+            || view.access_denied
             || view.gone
             || view.why.is_some()
             || view.version.is_empty()
@@ -130,15 +131,6 @@ impl Orchard {
             })
             .await
             .map_err(|_| stale())?;
-        if matches!(answer, Some(Seen::Denied(..))) {
-            return Ok(serde_json::json!({"status":"denied", "source":true}).to_string());
-        }
-        let Some(Seen::Reading(look)) = answer else {
-            return Err(stale());
-        };
-        if look.reading.source_at < there.source_at || !comparison.matches(&known.kind, &look) {
-            return Err(stale());
-        }
         let after = self.read_kinds().await?;
         let current = after.usable(&there.kind)?;
         let saved = self
@@ -148,6 +140,29 @@ impl Orchard {
             .ok_or_else(stale)?
             .artifact;
         if comparison != Comparison::shown(current, &saved, link, reading)? {
+            return Err(stale());
+        }
+        if matches!(answer, Some(Seen::Denied(..))) {
+            if !self
+                .store
+                .withhold_comparison(
+                    SPACE,
+                    &there,
+                    (link, comparison.number),
+                    comparison.agreed,
+                    comparison.over,
+                )
+                .await?
+            {
+                return Err(stale());
+            }
+            self.changed();
+            return Ok(serde_json::json!({"status":"denied", "source":true}).to_string());
+        }
+        let Some(Seen::Reading(look)) = answer else {
+            return Err(stale());
+        };
+        if look.reading.source_at < there.source_at || !comparison.matches(&known.kind, &look) {
             return Err(stale());
         }
         let details: Json = serde_json::from_str(look.details.as_deref().ok_or_else(stale)?)

@@ -947,7 +947,9 @@ impl Orchard {
         let there = &whole.artifact;
         let mut summary = summary(all, there);
         let mut by_itself = None;
-        if let (Some(known), Some(place)) = (known, there.place.waits_at()) {
+        if !there.access_denied
+            && let (Some(known), Some(place)) = (known, there.place.waits_at())
+        {
             let then = self.acts_once_there(known, there, place).await?;
             by_itself = Some(then).filter(|then| !then.is_empty());
         }
@@ -1007,7 +1009,7 @@ impl Orchard {
             },
             rules,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
-            place_before: there.place.before.clone(),
+            place_before: there.place.before.clone().filter(|_| !there.access_denied),
             contains: self.contained(known, there).await?,
             by_itself,
             data: whole.artifact.data.clone(),

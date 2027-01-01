@@ -452,6 +452,44 @@ impl Store {
         Ok(look)
     }
 
+    /// A comparison can disprove access, but cannot replace an ordinary reading.
+    pub async fn withhold_comparison(
+        &self,
+        space: &str,
+        shown: &ArtifactView,
+        link: (&str, i64),
+        agreed: i64,
+        over: Option<i64>,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let changed = sqlx::query(
+            "UPDATE artifacts SET access_denied=1
+            WHERE space=?1 AND id=?2 AND reading=?3 AND digest=?4
+            AND asked_at IS ?5 AND read_at IS ?6 AND why IS NULL AND NOT gone
+            AND place_before IS NULL AND NOT access_denied
+            AND EXISTS(SELECT 1 FROM artifact_links
+                WHERE space=?1 AND artifact=?2 AND id=?7 AND number=?8 AND ended IS NULL)
+            AND EXISTS(SELECT 1 FROM kind_yes
+                WHERE space=?1 AND kind=artifacts.kind AND digest=?4 AND at=?9 AND ended_at IS NULL)
+            AND (SELECT number FROM kind_overrides
+                WHERE space=?1 AND kind=artifacts.kind AND ended_at IS NULL) IS ?10",
+        )
+        .bind(space)
+        .bind(&shown.id)
+        .bind(shown.reading)
+        .bind(&shown.digest)
+        .bind(shown.asked_at)
+        .bind(shown.read_at)
+        .bind(link.0)
+        .bind(link.1)
+        .bind(agreed)
+        .bind(over)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(changed.rows_affected() == 1)
+    }
+
     /// Keep what a look said, compare it with the reading before, and hand on what is new, all in
     /// one step. After a crash the next look finds the same difference.
     pub async fn keep_look(
@@ -1126,6 +1164,7 @@ async fn views(
         };
         if view.access_denied {
             view.title = "Access denied".into();
+            view.why.get_or_insert_with(|| "Access denied.".into());
             view.link = None;
             view.acts_as = None;
             view.version.clear();
