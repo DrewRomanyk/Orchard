@@ -576,13 +576,18 @@ fn decisions(done: store::ListDecision) -> ChangeDecisions {
 }
 
 impl Orchard {
-    async fn list_read(&self, all: &AllKinds, id: &str) -> Reply<(Read, String)> {
+    async fn list_read(&self, all: &AllKinds, pick: &store::Pick) -> Reply<Option<(Read, String)>> {
         let there = self
             .store
-            .artifact(SPACE, id)
+            .artifact(SPACE, &pick.artifact)
             .await?
             .ok_or_else(|| nothing_here("artifact"))?
             .artifact;
+        // A new head need not have a reviewable result. Keep what the look
+        // established even when a comparison on the old result is impossible.
+        if there.why.is_none() && there.version != pick.head {
+            return Ok(None);
+        }
         let read = self.read_merge(all.usable(&there.kind)?, &there).await?;
         let basis = self
             .store
@@ -594,7 +599,7 @@ impl Orchard {
         } else {
             effects(&self.acceptance_merges(&read).await?)
         };
-        Ok((read, facts))
+        Ok(Some((read, facts)))
     }
 
     pub(super) async fn decide_list(
@@ -653,20 +658,21 @@ impl Orchard {
             if list.shown.is_some() && self.look_with(turn, &all, id).await.is_err() {
                 continue;
             }
-            if let Ok(row) = self.list_read(&all, id).await {
+            if let Ok(row) = self.list_read(&all, pick).await {
                 prepared.insert(pick.line.clone(), row);
             }
         }
         let readings = prepared
             .iter()
-            .map(|(line, (read, facts))| {
-                (
-                    line.clone(),
-                    store::ListRow {
+            .map(|(line, row)| {
+                let reading = match row {
+                    Some((read, facts)) => store::ListRow::Reviewed {
                         at: read.at(),
                         effects: facts,
                     },
-                )
+                    None => store::ListRow::Moved,
+                };
+                (line.clone(), reading)
             })
             .collect();
         let owner_turn = self.owner_turn.lock().await;
@@ -688,7 +694,7 @@ impl Orchard {
         if list.shown.is_some() {
             self.changed();
             for row in done.rows.iter().filter(|r| r.refused.is_none()) {
-                if let Some((read, _)) = prepared.get(&row.line) {
+                if let Some(Some((read, _))) = prepared.get(&row.line) {
                     self.rules_soon(&read.artifact);
                 }
             }

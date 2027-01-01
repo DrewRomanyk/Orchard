@@ -54,9 +54,9 @@ pub trait ListRules: Sync {
     ) -> Option<String>;
 }
 
-pub struct ListRow<'a> {
-    pub at: ReviewAt<'a>,
-    pub effects: &'a str,
+pub enum ListRow<'a> {
+    Moved,
+    Reviewed { at: ReviewAt<'a>, effects: &'a str },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -114,7 +114,7 @@ async fn next_steps(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
 async fn rules(
     tx: &mut SqliteConnection,
     space: &str,
-    row: &ListRow<'_>,
+    at: ReviewAt<'_>,
     line: &str,
     kinds: &impl ListRules,
     now: i64,
@@ -123,7 +123,7 @@ async fn rules(
     let there = crate::artifacts::views(tx, space, None).await?;
     let ids: Vec<_> = there
         .iter()
-        .filter(|a| a.links.iter().any(|l| l.confirmed && l.task == row.at.task))
+        .filter(|a| a.links.iter().any(|l| l.confirmed && l.task == at.task))
         .map(|a| a.id.as_str())
         .collect();
     let links = Store::linked_changes_in(tx, space, &ids).await?;
@@ -139,14 +139,14 @@ async fn rules(
             }
             let (after, below) = if rule.standing.merging == Merging::OnOpen {
                 let Some((after, title)) =
-                    Store::merge_after_lower_in(tx, space, a, &kind, Some(row.at.result)).await?
+                    Store::merge_after_lower_in(tx, space, a, &kind, Some(at.result)).await?
                 else {
                     continue;
                 };
                 (after, Some(title))
             } else {
                 (
-                    Store::merge_after_acceptance_in(tx, space, a, &kind, row.at.result).await?,
+                    Store::merge_after_acceptance_in(tx, space, a, &kind, at.result).await?,
                     None,
                 )
             };
@@ -269,7 +269,9 @@ impl Store {
                 let Some(row) = readings.get(&line) else {
                     return Ok(Err("The pull request could not be read again."));
                 };
-                let at = row.at;
+                let ListRow::Reviewed { at, effects } = *row else {
+                    return Ok(Err("The change or its commit moved."));
+                };
                 if at.task != list.task
                     || at.artifact != pick.artifact
                     || at.target.head != pick.head
@@ -283,7 +285,7 @@ impl Store {
                 let Some(basis) = at.read(&mut save, space).await? else {
                     return Ok(Err("The review is no longer current."));
                 };
-                if !basis.can_confirm() || basis.shown_with(&at, row.effects) != pick.review {
+                if !basis.can_confirm() || basis.shown_with(&at, effects) != pick.review {
                     return Ok(Err("The review, checks or terms changed."));
                 }
                 if basis.accepted && !pick.merge {
@@ -297,7 +299,7 @@ impl Store {
                 } else {
                     (
                         Some(next_steps(&mut save, space, list.task).await?),
-                        rules(&mut save, space, row, &line, kinds, now).await?,
+                        rules(&mut save, space, at, &line, kinds, now).await?,
                     )
                 };
                 let (confirmation, of) = match Self::accept_reviewed(

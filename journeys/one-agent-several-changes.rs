@@ -1771,6 +1771,86 @@ fn another_head_below_needs_an_explicit_yes_even_when_the_difference_stays_the_s
 }
 
 #[test]
+fn a_changed_row_says_what_moved_and_keeps_the_other_confirmation() {
+    for changed in ["commit", "terms", "effects"] {
+        let (desk, orchard, _, id) = stack_with(2, true);
+        let page = || of(&orchard.task(&id), 1);
+        let task = page();
+        let review = phase(&task, "Review");
+        orchard.tap(
+            &format!("/api/phases/{}/reopen", text(&review["id"])),
+            &json!({"resultId":review["result"]["id"], "publication":1, "undoes":[], "closes":[], "saves":[], "note":"Check again."}),
+        );
+        until("the worker can continue", || {
+            phase(&page(), "Review").get("handoffBlocked").is_none()
+        });
+        let (path, body) = resume(&page(), "Review");
+        orchard.tap(&path, &body);
+        until("it has a result", || {
+            phase(&page(), "Review")["status"] == "result"
+        });
+        let pick = |i: usize| {
+            let change = &task["changes"][i];
+            let artifact = text(&change["pullRequest"]["artifactId"]);
+            let at = format!("/api/artifacts/{artifact}");
+            orchard.tap(&format!("{at}/look"), &json!({}));
+            if i == 0 {
+                orchard.tap(&format!("{at}/hold"), &json!({}));
+            }
+            let now = orchard.get(&format!("{at}/review-merge"));
+            assert_eq!(now["accepted"], i == 0, "{now}");
+            json!({"line":change["id"],"artifact":artifact,"head":now["head"],"review":now["shown"],
+                "merge":i==0,"withoutChecks":i==0 && now["withoutChecks"]==true})
+        };
+        let picks = json!([pick(0), pick(1)]);
+        let path = format!("/api/tasks/{id}/decide-changes");
+        let preview = orchard.tap(&path, &json!({"shown":"preview","picks":picks}));
+        assert!(preview["shown"].is_string(), "{preview}");
+        assert!(
+            preview["rows"][1]["effects"]
+                .to_string()
+                .contains("Words for quiet hours")
+        );
+        let expected = match changed {
+            "commit" | "terms" => {
+                let file = desk.github.join("all");
+                let mut all: Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert_eq!(all[1]["head"]["sha"], picks[1]["head"]);
+                let reason = if changed == "commit" {
+                    all[1]["head"]["sha"] = picks[0]["head"].clone();
+                    "The change or its commit moved."
+                } else {
+                    // It is the same commit and the same next step, now on a draft.
+                    all[1]["draft"] = true.into();
+                    "The review, checks or terms changed."
+                };
+                std::fs::write(file, all.to_string()).unwrap();
+                reason
+            }
+            _ => {
+                let next = of(&orchard.task(&id), 2);
+                let (permit, start) = by_itself(&orchard, &next, STAND_IN, &["Implement"]);
+                orchard.tap(&permit, &start);
+                "What would happen after acceptance changed."
+            }
+        };
+        let tap = json!({"requestId":new_id(), "shown":preview["shown"], "picks":picks});
+        let receipt = orchard.tap(&path, &tap);
+        assert_eq!(
+            receipt["rows"][1]["refused"], expected,
+            "{changed}: {receipt}"
+        );
+        assert!(receipt["rows"][1]["confirmation"].is_null());
+        assert!(receipt["rows"][0]["confirmation"].is_number(), "{receipt}");
+        assert_eq!(orchard.tap(&path, &tap), receipt);
+        assert_eq!(phase(&page(), "Review")["status"], "result");
+        assert_eq!(desk.merges(), 0);
+        orchard.stop();
+    }
+}
+
+#[test]
 fn yes_to_all_only_confirms_the_selected_commits_from_the_bottom() {
     let (desk, orchard, _, id) = stack_with(3, true);
     let task = orchard.task(&id);
