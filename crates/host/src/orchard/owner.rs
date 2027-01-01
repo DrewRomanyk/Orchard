@@ -238,9 +238,9 @@ fn after_acceptance(
             } else {
                 vec![]
             };
-            for action in &then {
+            if !then.is_empty() {
                 says.push_str(" and ");
-                says.push_str(&action.title);
+                says.push_str(&super::who_may::following_words(&then));
             }
             says.push('.');
             let rules: Vec<_> = then
@@ -1235,14 +1235,12 @@ impl Orchard {
                 "{when}Orchard may resume sending to {} and {name}",
                 what.repository
             );
-            let mut then = vec![];
-            if kind == AcceptanceKind::Open {
-                for step in self.following_resume(task, &project, what).await? {
-                    says.push_str(" and ");
-                    says.push_str(&step.title);
-                    then.push(step.fact);
-                }
+            let steps = self.following_resume(task, &project, what).await?;
+            if !steps.is_empty() {
+                says.push_str(" and ");
+                says.push_str(&super::who_may::following_words(&steps));
             }
+            let then = steps.into_iter().map(|one| one.fact).collect();
             says.push('.');
             rows.get_mut(&one.line)
                 .unwrap_or(&mut card.other)
@@ -1283,23 +1281,8 @@ impl Orchard {
                 effect
             } else {
                 // An unavailable type can return while the right still stands.
-                let mut says =
-                    "Your rule for opening a pull request can't be checked now. It may act later."
-                        .to_owned();
-                if !opening.1.is_empty() {
-                    says.push_str(" Orchard may then ");
-                    says.push_str(
-                        &opening
-                            .1
-                            .iter()
-                            .map(|one| one.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" and "),
-                    );
-                    says.push('.');
-                }
                 AcceptanceEffect {
-                    says,
+                    says: super::who_may::unchecked_opening(&opening.1),
                     rules: None,
                     fact: AcceptanceFact {
                         kind: AcceptanceKind::Open,

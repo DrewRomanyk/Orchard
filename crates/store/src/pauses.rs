@@ -1,7 +1,7 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
 use orchard_core::{
-    artifact::{No, Who},
+    artifact::Who,
     merging::{
         Merging,
         confirmed::{Next, Step, Waiting},
@@ -33,7 +33,15 @@ pub struct AfterPause {
     pub flags: Vec<crate::FlagAfterPause>,
     pub openings: Vec<crate::ToCreate>,
     pub rules: Vec<(String, crate::RuleHere, Forecast)>,
+    pub unchecked: Vec<UncheckedRule>,
     pub confirmed: Vec<(String, String, Step, Forecast)>,
+}
+
+pub struct UncheckedRule {
+    pub artifact: String,
+    pub title: String,
+    pub task: String,
+    pub action: String,
 }
 
 /// A source hold can disappear at the next reading. The owner's hold
@@ -60,36 +68,6 @@ async fn in_project(
         false
     };
     Ok(InProject { held, opposed })
-}
-
-fn rule_forecast(one: &crate::RuleHere, here: InProject) -> Forecast {
-    use crate::RuleAccess;
-    use Forecast::{NotAutomatic, Now, When};
-    if one.rule.choice.who != Who::ByItself || one.came_back.is_some() || one.needs.is_some() {
-        return NotAutomatic;
-    }
-    match one.access {
-        RuleAccess::Allowed => {}
-        RuleAccess::Owner if one.standing.unplaced => {}
-        RuleAccess::Owner
-        | RuleAccess::Needs(_)
-        | RuleAccess::ApproveFirst(_)
-        | RuleAccess::Ended(_)
-        | RuleAccess::PossibleMerge { .. }
-        | RuleAccess::EndsDraft => return NotAutomatic,
-    }
-    match &one.may {
-        Ok(_) if one.asked_owner && !one.asks_anew => When("there is a new version"),
-        Ok(_) => Now,
-        Err(why) => {
-            let input = if let No::Input(name) = why {
-                one.rule.choice.input.get(name)
-            } else {
-                None
-            };
-            here.rule(why, one.standing.unplaced, input)
-        }
-    }
 }
 
 /// Where an action can run, including the draft and ready forms of a pull request.
@@ -289,27 +267,66 @@ impl Store {
             }
             all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
             all.openings.retain(|one| one.project == project);
-            for artifact in artifacts {
-                let PauseArtifact {
-                    id,
-                    kind,
-                    places,
-                    flags,
-                } = artifact;
-                for flag in flags {
-                    all.flags.extend(
-                        crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
-                            .await?,
-                    );
+            let tasks: BTreeSet<String> =
+                sqlx::query_scalar("SELECT id FROM tasks WHERE space=? AND project=?")
+                    .bind(space)
+                    .bind(project)
+                    .fetch_all(&mut *tx)
+                    .await?
+                    .into_iter()
+                    .collect();
+            for there in crate::artifacts::views(&mut tx, space, None).await? {
+                if !there.links.iter().any(|link| tasks.contains(&link.task)) {
+                    continue;
+                }
+                let id = &there.id;
+                let known = artifacts.iter().find(|one| one.id == *id);
+                if let Some(artifact) = known {
+                    for flag in &artifact.flags {
+                        all.flags.extend(
+                            crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
+                                .await?,
+                        );
+                    }
                 }
                 // A schedule owns the flag. The rule dispatcher refuses it with HasSchedule.
                 if crate::rollouts::is_moved(&mut tx, space, id).await? {
                     continue;
                 }
-                let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
-                for one in here.into_iter().filter(|one| one.rule.project == project) {
-                    let facts = in_project(&mut tx, space, id, one.standing.merging).await?;
-                    let when = rule_forecast(&one, facts);
+                let rules = crate::ApprovalRules::read(
+                    &mut tx,
+                    space,
+                    &there,
+                    known.map(|one| &one.kind),
+                    now,
+                )
+                .await?;
+                let mut unchecked = BTreeSet::new();
+                for row in &rules.stored {
+                    if tasks.contains(&row.task)
+                        && matches!(rules.resolve(row, &there), crate::RuleOutcome::OnCard(None))
+                    {
+                        unchecked.insert((row.task.clone(), row.action.clone()));
+                    }
+                }
+                all.unchecked
+                    .extend(unchecked.iter().map(|(task, action)| UncheckedRule {
+                        artifact: id.clone(),
+                        title: there.title.clone(),
+                        task: task.clone(),
+                        action: action.clone(),
+                    }));
+                let Some(PauseArtifact { kind, places, .. }) = known else {
+                    continue;
+                };
+                for one in rules.effective {
+                    if one.rule.project != project
+                        || one.rule.choice.who != Who::ByItself
+                        || unchecked.contains(&(one.task.clone(), one.rule.action.clone()))
+                    {
+                        continue;
+                    }
+                    let when = Forecast::rule(&one.automatic_decision(kind));
                     if when != Forecast::NotAutomatic {
                         all.rules.push((id.clone(), one, when));
                     }

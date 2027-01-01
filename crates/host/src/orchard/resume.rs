@@ -29,7 +29,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let in_project = |task: &str| tasks.iter().any(|one| one.id == task);
-        // A missing or changed kind needs the owner's agreement before it can run.
+        // The store also checks saved rules while their kind is away.
         let mut places: Vec<_> = artifacts
             .iter()
             .filter(|one| one.links.iter().any(|link| in_project(&link.task)))
@@ -119,6 +119,21 @@ impl Orchard {
                 says,
             });
         };
+        for one in &then.retries {
+            let steps = self.following_resume(&one.task, project, &one.what).await?;
+            if !steps.is_empty() {
+                add(
+                    one.id.clone(),
+                    one.what.commit.clone(),
+                    one.task.clone(),
+                    format!(
+                        "After opening the pull request in {}, Orchard may {}.",
+                        one.what.repository,
+                        super::who_may::following_words(&steps)
+                    ),
+                );
+            }
+        }
         for one in then.openings {
             if let Some(says) = self.opening_after_pause(&one, project).await? {
                 add(one.line, one.result, one.task, says);
@@ -130,13 +145,29 @@ impl Orchard {
                 .find(|one| one.id == id)
                 .expect("the store only considers the supplied artifacts")
         };
+        for one in then.unchecked {
+            let words = super::who_may::unchecked_rules(std::iter::once(one.action.as_str()));
+            add(
+                one.artifact,
+                one.action,
+                one.task,
+                format!("“{}” · {words}", one.title),
+            );
+        }
         for (id, one, forecast) in then.rules {
             let there = find(&id);
             let known = all
                 .named(&there.kind)
                 .expect("only approved kinds supplied");
             let Some(action) = known.action_at(there, &one.rule.action) else {
-                // The approved action no longer exists in this kind.
+                let words =
+                    super::who_may::unchecked_rules(std::iter::once(one.rule.action.as_str()));
+                add(
+                    id,
+                    one.rule.action,
+                    one.task,
+                    format!("“{}” · {words}", there.title),
+                );
                 continue;
             };
             let when = if action.impossible(&one.fields).is_some() {

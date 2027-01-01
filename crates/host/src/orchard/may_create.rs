@@ -681,6 +681,9 @@ impl Orchard {
         project: &ProjectView,
         what: &store::NewSending,
     ) -> Reply<Vec<super::who_may::Following>> {
+        if what.onto.is_some() || what.draft {
+            return Ok(vec![]);
+        }
         let new = self.how_now(project).await.ok().and_then(|(_, new)| new);
         let name = what
             .confirms
@@ -1327,13 +1330,9 @@ impl Orchard {
         project: &ProjectView,
     ) -> Reply<Option<String>> {
         // A send already in the owner's hands is not waiting for Resume.
-        if owner_sends(&lock(&self.accepting), one) {
+        if owner_sends(&lock(&self.accepting), one) || one.needs_owner() {
             return Ok(None);
         }
-        // The approved opening rule and its destination must still match.
-        let Some(how) = self.opening(one, project).await? else {
-            return Ok(None);
-        };
         // A withdrawn change or one that needs a person cannot be sent.
         let Some(view) = self.change_to_send(one).await? else {
             return Ok(None);
@@ -1344,21 +1343,36 @@ impl Orchard {
             Ok(true) => " once the change below is ready",
             Ok(false) => "",
         };
-        let what = match view.line.sending.as_ref().map(|one| &one.state) {
-            Some(SendingState::Opened { number, .. }) => format!("update pull request #{number}"),
+        let branch = show::change_branch(&view.summary, &one.line);
+        let (how, then) = self.openings(&one.task, project, Some(one)).await?;
+        let Some(how) = how else {
+            let says = super::who_may::unchecked_opening(&then);
+            return Ok(Some(match &project.upstream {
+                Some(to) => format!("{branch} in {}{when}. {says}", to.repository),
+                None => says,
+            }));
+        };
+        let (what, follows) = match view.line.sending.as_ref().map(|one| &one.state) {
+            Some(SendingState::Opened { number, .. }) => {
+                (format!("update pull request #{number}"), false)
+            }
             Some(SendingState::Sending | SendingState::Half { .. }) | None => {
                 if matches!(how, AcceptanceKind::Draft) || one.rule.is_design() {
-                    "open a draft pull request".into()
+                    ("open a draft pull request".into(), false)
                 } else {
-                    "open a pull request".into()
+                    ("open a pull request".into(), true)
                 }
             }
         };
-        let branch = show::change_branch(&view.summary, &one.line);
         let repository = &named(project)?.repository;
-        Ok(Some(format!(
-            "Orchard can {what} from {branch} in {repository}{when}."
-        )))
+        let mut says = format!("Orchard can {what} from {branch} in {repository}{when}.");
+        if follows && !then.is_empty() {
+            says.push_str(&format!(
+                " Orchard may then {}.",
+                super::who_may::following_words(&then)
+            ));
+        }
+        Ok(Some(says))
     }
 
     /// Everything that the owner's own form compares, compared by the right that they gave.

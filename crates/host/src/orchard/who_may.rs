@@ -240,6 +240,33 @@ pub(super) struct Following {
     pub rule: Option<String>,
 }
 
+pub(super) fn following_words(then: &[Following]) -> String {
+    then.iter()
+        .map(|one| one.title.as_str())
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+pub(super) fn unchecked_opening(then: &[Following]) -> String {
+    let mut says =
+        "Your rule for opening a pull request can't be checked now. It may act later.".to_owned();
+    if !then.is_empty() {
+        says.push_str(&format!(" Orchard may then {}.", following_words(then)));
+    }
+    says
+}
+
+pub(super) fn unchecked_rules<'a>(actions: impl Iterator<Item = &'a str>) -> String {
+    let names = actions.collect::<std::collections::BTreeSet<_>>();
+    let single = names.len() == 1;
+    let names = names.into_iter().collect::<Vec<_>>().join(", ");
+    if single {
+        format!("Your rule for {names} can't be checked now. It may act later.")
+    } else {
+        format!("Your rules for {names} can't be checked now. They may act later.")
+    }
+}
+
 pub(super) fn follows_rule(rule: &RuleView, title: &str, fields: &[Titled]) -> Following {
     let mut title = if rule.action == "merge" {
         "merge it".to_owned()
@@ -1865,16 +1892,7 @@ impl AllKinds {
             }
         }
         let unchecked = (!unknown.is_empty()).then(|| {
-            let names = unknown
-                .iter()
-                .map(|r| r.action.as_str())
-                .collect::<std::collections::BTreeSet<_>>();
-            let names = names.into_iter().collect::<Vec<_>>().join(", ");
-            let says = if unknown.len() == 1 {
-                format!("Your rule for {names} can't be checked now. It may act later.")
-            } else {
-                format!("Your rules for {names} can't be checked now. They may act later.")
-            };
+            let says = unchecked_rules(unknown.iter().map(|r| r.action.as_str()));
             let keys: Vec<_> = unknown.iter().map(|r| &r.identity).collect();
             let key = crate::hash(&serde_json::to_string(&keys).expect("rule identities are text"));
             AcceptanceEffect {

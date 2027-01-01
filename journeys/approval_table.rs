@@ -131,7 +131,7 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                     | "store/limits::go_on_after_limit"
                     | "host/orchard/log_readers::begin_to_read"
                     | "store/log_readers::may_ever"
-                    | "store/log_readers::may_begin"
+                    | "store/log_readers::may_dispatch"
                     | "store/log_readers::begin"
                     | "host/orchard/lead::try_wake_lead"
                     | "store/leads::may_take"
@@ -437,6 +437,37 @@ pub(super) fn compare(
     if hold != Hold::Now {
         sleep(Duration::from_millis(800));
         assert_eq!(receipts(place), before, "acted before {hold:?} ended");
+    }
+    if hold == Hold::Paused && !names.is_empty() {
+        let project = host.task(task)["projectId"].clone();
+        let plan = host.get(&format!("/api/projects/{}/pause", text(&project)));
+        for name in &names {
+            let mut actions = plan["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|one| one["taskId"] == task && !text(&one["says"]).is_empty());
+            let listed = match *name {
+                "start" => plan["starts"].as_array().unwrap().iter().any(|start| {
+                    let phase = text(&start["phaseId"]);
+                    lines.iter().any(|line| {
+                        line["fact"]["kind"] == "start"
+                            && text(&line["fact"]["target"])
+                                .starts_with(&format!("{phase}@{}@", start["approval"]))
+                    })
+                }),
+                "open" => {
+                    actions.any(|one| text(&one["says"]).contains("open a pull request"))
+                        || plan["sendings"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|one| one["taskId"] == task && one["onto"].is_null())
+                }
+                action => actions.any(|one| one["about"] == action),
+            };
+            assert!(listed, "missing {name} before Resume: {plan}");
+        }
     }
     wait();
     sleep(Duration::from_millis(1200));
@@ -1293,7 +1324,12 @@ fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
             }
         }
         if let Some(action) = following {
-            assert!(says.contains(action), "{plan}");
+            let title = if !missing && action == "comment" {
+                "Comment"
+            } else {
+                action
+            };
+            assert!(says.contains(title), "{plan}");
         }
     };
     if paused {
