@@ -68,7 +68,7 @@ macro_rules! terms {
                 OR n.initiative IN (SELECT initiative FROM members
                     WHERE space=a.space AND task IN (SELECT id FROM linked)))
         )
-        SELECT json_insert(json_array(
+        SELECT json_insert(json_insert(json_array(
             (SELECT json_group_array(json_array(project,number) ORDER BY project,number)
                 FROM rules WHERE ended_at IS NULL),
             (SELECT count(*) FROM rules),
@@ -78,7 +78,10 @@ macro_rules! terms {
             (SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
             (SELECT max(number) FROM kind_overrides WHERE space=a.space AND kind=a.kind)),
             CASE WHEN EXISTS (SELECT 1 FROM changes) THEN '$[#]' ELSE '$[0]' END,
-            (SELECT json_group_array(line ORDER BY line) FROM changes)))")
+            (SELECT json_group_array(line ORDER BY line) FROM changes)),
+            CASE WHEN EXISTS(SELECT 1 FROM task_limits WHERE space=a.space AND task IN (SELECT id FROM linked)) THEN '$[#]' ELSE '$[0]' END,
+            (SELECT json_group_array(json_array(task,revision) ORDER BY task) FROM task_limits
+                WHERE space=a.space AND task IN (SELECT id FROM linked))))")
     };
 }
 

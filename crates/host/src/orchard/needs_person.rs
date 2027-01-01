@@ -28,6 +28,8 @@ pub(super) fn kept(one: &store::NeedsPerson) -> KeptForPerson {
         action: action(one.action),
         says: one.says(),
         level: match one.level {
+            Level::Workflow => KeptAt::Workflow,
+            Level::Task | Level::Changed => KeptAt::Task,
             Level::Space => KeptAt::Space,
             Level::Project => KeptAt::Project,
             Level::Initiative => KeptAt::Initiative,
@@ -45,7 +47,7 @@ fn action(is: Action) -> KeptAction {
         Action::Answer => KeptAction::Answer,
         Action::Merge => KeptAction::Merge,
         Action::Flag => KeptAction::Flag,
-        Action::Outside => KeptAction::Outside,
+        Action::Outside | Action::Ready | Action::Change | Action::Comment => KeptAction::Outside,
     }
 }
 
@@ -279,4 +281,39 @@ impl Orchard {
         self.maybe_free.notify_one();
         self.create_soon();
     }
+}
+
+fn row(step:&str, effect:Action, rules:&store::TaskLimits) -> ActionRow {
+    let at=rules.at(step,effect);
+    let workflow=orchard_core::needs_person::restriction(effect,Some(step),&rules.workflow,&[],false,None);
+    let title=match effect {
+        Action::Open=>"Open a draft",
+        Action::Answer=>"Reply",
+        Action::Merge=>"Merge",
+        _=>effect.title(),
+    };
+    ActionRow {
+        step: step.into(),action:effect.name().into(),title:title.into(),
+        workflow:if workflow.is_some() {"Ask me"} else {"By itself"}.into(),
+        task:if at.is_some() {"Ask me"} else {"If allowed"}.into(),
+        source:at.map(|level|match level {
+            Level::Space=>"Space", Level::Project=>"Project", Level::Initiative=>"Initiative",
+            Level::Task=>"This task",Level::Workflow=>"Workflow", Level::Changed=>"Review what changed",
+        }.into()),
+    }
+}
+
+pub(super) fn workflow_actions(step:&orchard_packs::Step)->Vec<ActionRow>{
+    let mut rules=store::TaskLimits::default();
+    rules.workflow=step.ask_me.iter().map(|a|format!("{a}:{}",step.name)).collect();
+    Action::TASK.into_iter().map(|a| row(&step.name,a,&rules)).collect()
+}
+
+pub(super) fn comparison<'a>(rules:&store::TaskLimits,steps:impl Iterator<Item=&'a str>)->ActionComparison{
+    let mut rows=vec![];
+    for step in steps {
+        for action in [Action::Start,Action::Accept] { rows.push(row(step,action,rules)); }
+    }
+    for action in Action::TASK.into_iter().skip(2) {rows.push(row("This task",action,rules));}
+    ActionComparison {rows,shown:rules.shown.clone(),changed:rules.changed.clone()}
 }

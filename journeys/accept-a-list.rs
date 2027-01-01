@@ -79,6 +79,7 @@ fn line(key: &str, title: &str) -> Line {
         key: key.into(),
         title: title.into(),
         outcome: "A file".into(),
+        ask_me: vec![],
         workflow: CHANGE.into(),
         initiative: None,
         flag: None,
@@ -197,6 +198,7 @@ impl Screen {
         let accounts = self.starts.values().map(|account| (*account, on));
         let bound = orchard_core::may_create::Bound::default();
         let accept = Accept {
+            limits: &[],
             agents: &BTreeMap::new(),
             tries: 2,
             checks_accept: &self.checks_accept,
@@ -898,6 +900,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     later.insert(CHANGE.into(), r#"{"version":2}"#.into());
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
+        limits: &[],
         agents: &BTreeMap::new(),
         tries: 0,
         checks_accept: &[],

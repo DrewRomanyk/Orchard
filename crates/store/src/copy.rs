@@ -187,7 +187,12 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 24] = [
+const ALLOWED: [Allowed; 25] = [
+    Allowed {
+        table: "task_limits",
+        columns: &["changed","revision"],
+        ends: "UPDATE task_limits SET changed='An older copy was restored.', revision=lower(hex(randomblob(16)))",
+    },
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",

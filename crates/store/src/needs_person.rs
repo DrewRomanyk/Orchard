@@ -146,9 +146,12 @@ async fn holders(
         .bind(action.name())
         .bind(id)
         .bind(also)
-        .fetch_all(tx)
+        .fetch_all(&mut *tx)
         .await?;
     let mut all: Vec<_> = rows.into_iter().map(|row| read(action, row)).collect();
+    if !matches!(about,About::Project(_)) {
+        all.extend(crate::task_limits::holders(tx,space,action,tasks,id,also,matches!(about,About::Phase(_))).await?);
+    }
     all.sort_by_key(|one| one.level);
     Ok(all)
 }
@@ -753,7 +756,7 @@ async fn goes_on_then(
         | Action::Open
         | Action::Answer
         | Action::Merge
-        | Action::Outside => {}
+        | Action::Outside | Action::Ready | Action::Change | Action::Comment => {}
     }
     Ok(then)
 }

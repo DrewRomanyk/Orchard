@@ -36,6 +36,7 @@ export function copyOf(flow: Workflow, copy?: WorkflowCopy): Draft {
 export type Edit =
   | { add: string }
   | { key: string; field: "purpose" | "proof"; text: string }
+  | { key: string; action: string; ask: boolean }
   | { key: string; move: -1 | 1 }
   | { key: string; remove: true };
 
@@ -59,7 +60,10 @@ export function edit(draft: Draft, action: Edit, removable: string[] = []): Draf
       const at = steps.findIndex(({ key }) => key === action.key);
       const one = steps[at];
       if (!one) return lane;
-      if ("field" in action) {
+      if ("action" in action) {
+        const actions = one.step.actions?.map((row) => row.action === action.action ? { ...row, workflow: action.ask ? "Ask me" : "By itself" } : row);
+        if (actions) steps[at] = { ...one, step: { ...one.step, actions } };
+      } else if ("field" in action) {
         steps[at] = { ...one, step: { ...one.step, [action.field]: action.text } };
       } else if ("move" in action) {
         const to = at + action.move;
@@ -84,6 +88,10 @@ export function changesIn({ lanes }: Draft) {
       changes.push({ name: lane.name, was: lane.order.join("\n"), now: order.join("\n") });
     }
     for (const { source, step } of lane.steps) {
+      for (const row of step.actions ?? []) {
+        const was = source?.actions?.find((a) => a.action === row.action)?.workflow;
+        if (was && row.workflow !== was) changes.push({ name: step.name + " · " + row.title, was, now: row.workflow });
+      }
       for (const field of ["purpose", "proof"] as const) {
         if (source?.[field] === step[field]) continue;
         const name = `${step.name} · ${field === "purpose" ? "Instruction" : "Done when"}`;

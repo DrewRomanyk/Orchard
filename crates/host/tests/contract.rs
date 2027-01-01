@@ -148,6 +148,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
     let full = Task {
+        limits: Some(action_comparison()),
         workflow_version: Some("All projects · Version 1".into()),
         summary: summaries().remove(0),
         plan: full_plan(),
@@ -1268,6 +1269,8 @@ const PARTS: &[&str] = &[
     "EditedStep",
     "WorkflowChange",
     "WorkflowPhase",
+    "ActionRow",
+    "ActionComparison",
     "RunOfTask",
     "SignIn",
     "Stop",

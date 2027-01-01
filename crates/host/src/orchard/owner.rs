@@ -779,6 +779,7 @@ impl Orchard {
             })
             .collect();
         Ok(store::ApprovalLinks {
+            limits: None,
             choices,
             kinds: self.linked().await?.for_access(),
         })
@@ -798,6 +799,10 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
+        if let Ok(snapshot)=brief::snapshot(&view) {
+            let rules=self.store.task_limits(SPACE,task).await?;
+            shown.limits=Some(super::needs_person::comparison(&rules,snapshot.workflow.steps.iter().map(|s|s.name.as_str())));
+        }
         if brief::snapshot(&view).is_ok_and(|s| s.workflow.id == BUILD)
             && self
                 .store
@@ -3049,6 +3054,7 @@ impl OwnerDesk for Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let screen = Accept {
+            limits: accept.limits.as_deref().unwrap_or_default(),
             agents: &agents,
             number: accept.proposal,
             leaves: &leaves,
@@ -3233,6 +3239,7 @@ impl OwnerDesk for Orchard {
             starts.and_then(|s| s.checks_shown.clone()),
         )?;
         let shown = store::AcceptBrief {
+            limits: accept.limits.as_deref(),
             revision: accept.revision,
             text: accept.text.as_deref(),
             newest: accept.newest,
@@ -3362,7 +3369,8 @@ impl OwnerDesk for Orchard {
             rollouts: &rights.given(),
             changes: changes.shown(),
         };
-        let links = self.approval_links(approval.access).await?;
+        let mut links = self.approval_links(approval.access).await?;
+        links.limits=approval.limits;
         let seen = approval.effects.unwrap_or_default();
         let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
         let done = did(self

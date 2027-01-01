@@ -1619,6 +1619,8 @@ taken! {
     struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
+        #[serde(default)]
+        ask_me: Vec<ProposedLimit>,
         fingerprint: Option<String>,
         key: String,
         title: String,
@@ -1636,6 +1638,11 @@ taken! {
     }
 
     /// It has either `on` or `on_new`.
+    struct ProposedLimit {
+        step: String,
+        actions: Vec<String>,
+    }
+
     struct ProposedWait {
         on: Option<Id>,
         on_new: Option<String>,

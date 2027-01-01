@@ -136,6 +136,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         </ul>
       )}</More>
       <DialogFooter>
+        {draft && <span>Once</span>}
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
@@ -298,6 +299,7 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
         {(ids) => <Textarea {...ids} rows={3} value={textValue} readOnly={change.busy} onChange={(e) => setText(e.target.value)} />}
       </Field>
       <div className="flex flex-wrap items-start justify-end gap-2">
+        <span>Once</span>
         <Dismiss draft={draft} />
         <Act change={change} shown={shown} off={off} look={primary ? "go" : "plain"} sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {

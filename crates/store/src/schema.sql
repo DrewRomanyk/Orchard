@@ -4526,3 +4526,58 @@ WHEN old.stood='open' AND new.stood IS NOT 'open' BEGIN
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task AND artifact=new.artifact);
 END;
+
+-- Only restrictions. The task keeps its original workflow snapshot, including
+-- review requirements. The comparison belongs to one line of one proposal.
+CREATE TABLE IF NOT EXISTS task_limits (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    workflow TEXT NOT NULL CHECK(json_valid(workflow)),
+    asks TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(asks)),
+    changed TEXT,
+    revision TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    PRIMARY KEY (space,task),
+    FOREIGN KEY (space,task) REFERENCES tasks(space,id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS limits_workflow AFTER INSERT ON workflow_versions BEGIN
+    UPDATE task_limits SET changed='The workflow changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND task IN (SELECT id FROM tasks t WHERE t.space=new.space
+        AND json_extract(t.snapshot,'$.workflow.id')=new.workflow
+        AND (t.project=new.scope OR (new.scope='' AND NOT EXISTS
+            (SELECT 1 FROM workflow_versions w WHERE w.space=new.space
+            AND w.workflow=new.workflow AND w.scope=t.project))));
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_person AFTER INSERT ON needs_person
+WHEN new.artifact IS NULL BEGIN
+    UPDATE task_limits SET changed='A limit changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND (new.project IS NULL OR task IN
+        (SELECT id FROM tasks t WHERE t.space=new.space AND t.project=new.project
+        AND (new.initiative IS NULL OR t.id IN (SELECT task FROM members
+        WHERE space=new.space AND initiative=new.initiative))));
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_person_removed AFTER UPDATE OF ended_at ON needs_person
+WHEN new.artifact IS NULL AND old.ended_at IS NOT new.ended_at BEGIN
+    UPDATE task_limits SET changed='A limit changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND (new.project IS NULL OR task IN
+        (SELECT id FROM tasks t WHERE t.space=new.space AND t.project=new.project
+        AND (new.initiative IS NULL OR t.id IN (SELECT task FROM members
+        WHERE space=new.space AND initiative=new.initiative))));
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_sign_in AFTER UPDATE OF ended ON beforehand
+WHEN old.ended IS NULL AND new.ended IN ('account','signed_in') BEGIN
+    UPDATE task_limits SET changed='An account changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND task=new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_account AFTER UPDATE OF kind,by_use,balanced,budget ON accounts
+WHEN old.kind IS NOT new.kind OR old.by_use IS NOT new.by_use OR old.balanced IS NOT new.balanced
+    OR (old.budget IS NOT new.budget AND new.budget='not_set') BEGIN
+    UPDATE task_limits SET changed='An account changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND task IN (SELECT b.task FROM beforehand b
+        LEFT JOIN beforehand_phases p ON b.number=p.number
+        WHERE b.space=new.space AND (b.account=new.id OR p.agent=new.id));
+END;

@@ -28,7 +28,7 @@ const toKept = ({ level, id, action }: KeptForPerson): string =>
 
 /** Why something rests or waits, in the Host's words. If a setting keeps it for a person, the way there stands with it. */
 export function Why({ text, kept }: { text: string; kept: KeptForPerson[] | undefined }) {
-  const by = kept?.find(({ says }) => text.includes(says));
+  const by = kept?.find(({ says, level }) => level !== "task" && level !== "workflow" && text.includes(says));
   return <><Inert text={text} />{by && <> <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(by)}>Change this setting</a></>}</>;
 }
 
