@@ -772,6 +772,15 @@ impl Store {
         there: &ArtifactView,
         action: &str,
     ) -> Result<Option<ActionProgress>> {
+        Self::action_progress_in(&mut *self.0.acquire().await?, space, there, action).await
+    }
+
+    pub(crate) async fn action_progress_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        there: &ArtifactView,
+        action: &str,
+    ) -> Result<Option<ActionProgress>> {
         let state: Option<String> = sqlx::query_scalar(
             "SELECT CASE WHEN a.state='did' OR r.state='happened' THEN 'done'
                     WHEN a.state='unsure' OR r.state='no_answer' THEN 'unknown'
@@ -791,7 +800,7 @@ impl Store {
         .bind(&there.version)
         .bind(there.reading)
         .bind(there.read_at)
-        .fetch_optional(&self.0)
+        .fetch_optional(tx)
         .await?;
         Ok(state.map(|one| match one.as_str() {
             "done" => ActionProgress::Done,

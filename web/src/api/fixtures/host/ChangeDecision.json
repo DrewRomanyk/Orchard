@@ -1,0 +1,16 @@
+[
+  {
+    "confirmation": 1,
+    "effects": [
+      "Done"
+    ],
+    "head": "h",
+    "line": "l"
+  },
+  {
+    "effects": [],
+    "head": "two",
+    "line": "other",
+    "refused": "Moved"
+  }
+]

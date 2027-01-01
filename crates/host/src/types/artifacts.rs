@@ -584,6 +584,21 @@ sent! {
         reviews: Vec<MergeReviewStep>,
     }
 
+    struct ChangeDecision {
+        line: Id,
+        head: String,
+        effects: Vec<String>,
+        ;
+        confirmation: i64,
+        refused: String,
+    }
+
+    struct ChangeDecisions {
+        rows: Vec<ChangeDecision>,
+        ;
+        shown: String,
+    }
+
     /// Only from opening this change, never from its summary.
     struct MergeReview {
         number: i64,
@@ -600,6 +615,8 @@ sent! {
         changes: Changes,
         evidence: Vec<Evidence>,
         gaps: Vec<String>,
+        accepted: bool,
+        without_checks: bool,
         acceptance: String,
         checks: String,
         reviews: String,
@@ -1087,6 +1104,22 @@ received! {
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    struct ChangePick {
+        line: Id,
+        artifact: Id,
+        head: String,
+        review: String,
+        merge: bool,
+        without_checks: bool,
+    }
+
+    struct DecideChanges {
+        request_id: RequestId,
+        picks: Vec<ChangePick>,
+        /// "preview" asks what this selection would do. Only its returned value can commit it.
+        shown: String,
     }
 
     struct ConfirmMerge { request_id: RequestId, shown: String, }

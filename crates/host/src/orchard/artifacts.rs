@@ -278,6 +278,15 @@ fn is_for(command: &[String], host: &str) -> bool {
     is_of_gh(command) && named.unwrap_or("github.com") == host
 }
 
+pub(super) fn merge_words(artifact: &ArtifactView, says: &str) -> String {
+    let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+    let name = at
+        .strip_prefix("https://github.com/")
+        .unwrap_or(at)
+        .replace("/pull/", "#");
+    format!("{name} — {says}")
+}
+
 #[derive(Default)]
 struct ReviewThreads {
     threads: Option<Vec<ReviewConversation>>,
@@ -1158,11 +1167,6 @@ impl Orchard {
             && super::show::is_open_for(id, artifact)
             && let Some(merge) = self.merging(known, artifact, accepting).await?
         {
-            let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
-            let name = at
-                .strip_prefix("https://github.com/")
-                .unwrap_or(at)
-                .replace("/pull/", "#");
             let effect = AcceptanceEffect {
                 fact: AcceptanceFact {
                     // Progress is independent of the tap. A rule freed by this acceptance
@@ -1178,7 +1182,7 @@ impl Orchard {
                         .collect(),
                 },
                 rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
-                says: format!("{name} — {}", merge.says),
+                says: merge_words(artifact, &merge.says),
             };
             return Ok(Some((merge.says, effect)));
         }

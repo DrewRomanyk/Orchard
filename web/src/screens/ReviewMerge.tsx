@@ -49,6 +49,15 @@ function Review({ artifact, offer, now }: { artifact: Artifact; offer: MergeOffe
   }
   return (
     <>
+      <Comparison now={now} merge />
+      {now.shown !== undefined && <Act change={change} shown={shown} look="go" onAct={(was) => void change.send<Artifact, ConfirmMerge>(`${paths.artifact(artifact.id)}/confirm-merge`, was, { say: "Merge confirmed", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Accept and merge #{now.number}</Act>}
+    </>
+  );
+}
+
+export function Comparison({ now, merge }: { now: MergeReview; merge: boolean }) {
+  return (
+    <>
       <p><b><Inert text={now.repository} /> #{now.number}</b> into <code><Inert text={now.base} /></code></p>
       <p className="break-all">Commit <code>{now.head}</code> · Target <code>{now.tip}</code></p>
       <p>Design v{now.design} · <Inert text={now.summary} /></p>
@@ -56,11 +65,12 @@ function Review({ artifact, offer, now }: { artifact: Artifact; offer: MergeOffe
       <Proof evidence={now.evidence} />
       {now.evidence.map((one, i) => one.claim && <p key={i}><b><Inert text={one.claim} /></b> <Inert text={one.method} /> <Inert text={one.observed} /></p>)}
       <Files changes={now.changes} />
-      <p><Inert text={now.checks} /> <Inert text={now.reviews} /></p>
+      <p>{(merge || !now.withoutChecks) && <Inert text={now.checks} />} <Inert text={now.reviews} /></p>
+      {merge && <>
       <p>Merge as <b><Inert text={now.account} /></b> · <Inert text={now.method} /></p>
       {now.hold && <p className="note bad"><Inert text={now.hold} /></p>}
       <p><Inert text={now.acceptance} /> <Inert text={now.conditions} /></p>
-      {now.shown !== undefined && <Act change={change} shown={shown} look="go" onAct={(was) => void change.send<Artifact, ConfirmMerge>(`${paths.artifact(artifact.id)}/confirm-merge`, was, { say: "Merge confirmed", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Accept and merge #{now.number}</Act>}
+      </>}
     </>
   );
 }

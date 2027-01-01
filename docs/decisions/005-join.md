@@ -119,6 +119,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
 | `POST /api/artifacts/:id/after-draft` | `version` `reading` `again` `byItself` | |
 | `POST /api/artifacts/:id/hold` | | A hold only takes away permission. |
+| `POST /api/tasks/:id/decide-changes` | `picks`, `shown` | The same changes, commits and choices in the preview. Each still has its review and adds no unshown effect after earlier changes. |
 | `POST /api/artifacts/:id/confirm-merge` | `shown` | The accepted design, work, review, checks, comparison and terms still stand for this sending. |
 | `POST /api/artifacts/:id/withdraw-merge` | `taskId` `number` | Only this task's pending confirmation can end, and only before the merge is sent. |
 | `POST /api/artifacts/:id/hold/end` | `number` `afterHold` | A new hold has another number. |

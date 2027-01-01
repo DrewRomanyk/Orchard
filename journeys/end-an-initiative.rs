@@ -1526,6 +1526,33 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         })
         .await?;
     check("confirm_merge", said == Tapped::Refused(NO)).await?;
+    struct NoRules;
+    impl orchard_store::ListRules for NoRules {
+        fn kind(&self, _: &orchard_store::ArtifactView) -> Option<orchard_store::OfKind> {
+            unreachable!()
+        }
+        fn says(
+            &self,
+            _: &orchard_store::ArtifactView,
+            _: &orchard_store::RuleHere,
+            _: orchard_core::merging::Merging,
+            _: Option<&str>,
+            _: Option<orchard_store::ActionProgress>,
+        ) -> Option<String> {
+            unreachable!()
+        }
+    }
+    let list = orchard_store::ChangeList {
+        task: &half,
+        picks: &[],
+        shown: Some("as shown"),
+    };
+    let receipt = store.list_receipt(tap(), &list).await?;
+    check("list_receipt", receipt == Some(Tapped::Refused(NO))).await?;
+    let said = store
+        .decide_changes(tap(), &list, &BTreeMap::new(), &NoRules, 0)
+        .await?;
+    check("decide_changes", said == Tapped::Refused(NO)).await?;
     let said = store
         .withdraw_merge(tap(), &half, &letter.artifact, 1)
         .await?;

@@ -1264,6 +1264,19 @@ export type ChangeAnswer = {
   commit: string,
 };
 
+export type ChangeDecision = {
+  line: string,
+  head: string,
+  effects: Array<string>,
+  confirmation?: number,
+  refused?: string,
+};
+
+export type ChangeDecisions = {
+  rows: Array<ChangeDecision>,
+  shown?: string,
+};
+
 /** What was sent of one change of a task, and what the owner said about its end. */
 export type ChangeFacts = {
   /** The result that finished this change, including the last reviewer accepted. */
@@ -1332,6 +1345,15 @@ export type ChangeOut = {
   pullRequest?: number,
   /** Sending it has not finished, so nobody knows what of it is there. */
   unfinished?: boolean,
+};
+
+export type ChangePick = {
+  line: string,
+  artifact: string,
+  head: string,
+  review: string,
+  merge: boolean,
+  withoutChecks: boolean,
 };
 
 export type ChangeProject = {
@@ -1737,6 +1759,13 @@ export type CreateFolder = {
   requestId: string,
   name: string,
   folder: string,
+};
+
+export type DecideChanges = {
+  requestId: string,
+  picks: Array<ChangePick>,
+  /** "preview" asks what this selection would do. Only its returned value can commit it. */
+  shown: string,
 };
 
 export type Decided = {
@@ -3626,6 +3655,8 @@ export type MergeReview = {
   changes: Changes,
   evidence: Array<Evidence>,
   gaps: Array<string>,
+  accepted: boolean,
+  withoutChecks: boolean,
   acceptance: string,
   checks: string,
   reviews: string,
@@ -7402,6 +7433,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
+  ChangeDecisions: { rows: "ChangeDecision" },
   ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
@@ -7432,6 +7464,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Continues: { asks: "Asks" },
   CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
+  DecideChanges: { picks: "ChangePick" },
   Decided: { kind: "ResultVerdict", byChecks: "ByChecks", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
