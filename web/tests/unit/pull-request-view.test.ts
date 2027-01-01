@@ -356,3 +356,30 @@ test("check and review names stay when the Host offers no link", () => {
   assert.equal(shown?.checks[0]?.link, link);
   assert.equal(shown?.reviews[0]?.link, link);
 });
+
+test("a failed check on the review card never gets a tick, even after merge", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  const taskId = artifact.links[0]!.taskId;
+  const draw = () => renderScreen("OutsideCard", "OutsideCard", {
+    of: { artifact, held: [] }, taskId, to: () => "#", open: () => {},
+  }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  artifact.reviewFiles = "approved";
+  artifact.fields = [
+    { name: "state", title: "State", type: "choice", value: "open" },
+    { name: "drafts_again", title: "Times it became a draft again", type: "number", value: 7 },
+    { name: "checks", title: "Checks", type: "choice", value: "failed" },
+  ];
+  for (const merged of [false, true]) {
+    artifact.fields[0]!.value = merged ? "merged" : "open";
+    artifact.steps = [{ title: "Checks", shows: "checks", reached: merged }];
+    const card = await draw();
+    const bar = card.match(/<ol\b.*?<\/ol>/s)![0];
+    assert.doesNotMatch(card, /Times it became a draft|>State</);
+    assert.match(bar, /text-destructive"><span class="inert"[^>]*>Failed<\/span>/);
+    assert.doesNotMatch(bar, /<svg|bg-done/);
+  }
+  delete artifact.reviewFiles;
+  assert.match(await draw(), /Times it became a draft/);
+});

@@ -3273,6 +3273,24 @@ pub fn passed() -> Condition {
     }
 }
 
+pub fn artifact_diff() -> ArtifactDiff {
+    ArtifactDiff {
+        part: s(r#"{"status":"complete","items":[]}"#),
+    }
+}
+
+pub fn support() -> ArtifactSupport {
+    ArtifactSupport {
+        family: s("change_request"),
+        parts: vec![s("diff")],
+        terminal: vec![s("closed")],
+        form: Some(s("pull_request")),
+        state: Some(s("state")),
+        again: Some(s("reopens")),
+        basis: Some(s("base_revision")),
+    }
+}
+
 pub fn kind() -> Kind {
     let field = |name: &str, title: &str, of, values: &[&str]| KindField {
         name: s(name),
@@ -3286,6 +3304,8 @@ pub fn kind() -> Kind {
             .collect(),
     };
     Kind {
+        service: None,
+        supports: None,
         id: s("example/switch-file"),
         version: s("1.0.0"),
         title: s("Switch in a file"),
@@ -3468,6 +3488,7 @@ pub fn found_artifact() -> FoundArtifact {
 
 pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
+        review_files: None,
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
         theirs: s("/home/kim/shop/new-menu.switch.json"),
@@ -3575,6 +3596,9 @@ pub fn acts_then() -> ActsThen {
 
 pub fn artifact_entry() -> ArtifactEntry {
     ArtifactEntry {
+        review_requested: None,
+        recipient: None,
+        about: None,
         id: s("r1"),
         sort: s("Remark"),
         text: s("Why so slow?"),
@@ -3618,6 +3642,7 @@ pub fn artifact_news() -> ArtifactNews {
 
 pub fn artifact() -> Artifact {
     Artifact {
+        details: None,
         summary: artifact_summary(ArtifactState::Known),
         entries: vec![artifact_entry()],
         more: true,

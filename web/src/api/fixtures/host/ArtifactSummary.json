@@ -374,6 +374,7 @@
       }
     ],
     "reading": 3,
+    "reviewFiles": "files",
     "state": "new",
     "steps": [
       {

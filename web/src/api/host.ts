@@ -118,13 +118,13 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => /\/(pull-request(\/finish|\?(link|result)=.*)?|may-create|may-draft)$/.test(path);
+const asksOutside = (path: string) => path.includes("/diff?") || /\/(pull-request(\/finish|\?(link|result)=.*)?|may-create|may-draft)$/.test(path);
 
 /**
  * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
  * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
  */
-const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/find\?/.test(path);
+const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/(find|[^/]+\/diff)\?/.test(path);
 
 /** What one line of a log holds never changes. */
 const isLine = (path: string) => /\/log\/\d+$/.test(path);
@@ -268,7 +268,9 @@ export class Host {
   watch(path: string): () => void {
     const entry = this.#entry(path);
     if (entry.users++ === 0 || (entry.loaded.value === undefined && !entry.loading)) void this.#load(path, entry);
-    return () => void entry.users--;
+    return () => {
+      if (--entry.users === 0 && path.includes("/diff?")) this.#entries.delete(path);
+    };
   }
 
   /**

@@ -43,6 +43,9 @@ use super::{
 };
 use crate::{by_use::Token, types::*};
 
+mod diff;
+use diff::CachedDiff;
+
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
 /// As in the contract for kinds.
@@ -67,6 +70,7 @@ pub(super) struct Looks {
     busy: Mutex<BTreeSet<String>>,
     /// Why a kind could read nothing the last time.
     why: Mutex<BTreeMap<String, String>>,
+    diffs: Mutex<BTreeMap<String, CachedDiff>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -463,6 +467,7 @@ impl Orchard {
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             let kept = kept.await?;
+            self.artifacts.invalidate(&one.id, &known.kind, said);
             // An older answer says nothing about the time that somebody asked for either.
             if kept != Kept::Older {
                 then = from_look;
@@ -969,6 +974,7 @@ impl Orchard {
         let (rules, auto_merge) = self.rules_at(known, there).await?;
         let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
         Ok(Artifact {
+            details: summary.review_files.as_ref().and(there.details.clone()),
             summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
@@ -1342,6 +1348,11 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     };
     let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     ArtifactSummary {
+        review_files: known
+            .filter(|k| {
+                k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
+            })
+            .map(|k| k.digest.clone()),
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),
@@ -1509,6 +1520,18 @@ pub(super) fn entry(known: Option<&Arc<Known>>, version: &str, view: &EntryView)
         edited: view.edited,
         ours: view.ours,
         by: view.by.clone(),
+        review_requested: known
+            .filter(|k| {
+                k.may_run() && k.kind.events.iter().any(|e| {
+                    e.role.is_some()
+                        && matches!(&e.event.when,artifact::When::Entry(sort) if sort==&view.sort)
+                })
+            })
+            .map(|_| true),
+        recipient: known.filter(|k| k.may_run()).and(view.recipient.clone()),
+        about: known
+            .filter(|k| k.kind.supports.is_some())
+            .and(view.about.clone()),
         by_id: view.by_id.clone(),
         at: view.at.clone(),
         link: view.link.clone(),

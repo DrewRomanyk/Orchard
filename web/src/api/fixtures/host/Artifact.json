@@ -576,6 +576,7 @@
       }
     ],
     "data": "{\"history\":[5,10],\"file\":\"https://shop.test/changes\"}",
+    "details": "{\"parts\":{\"votes\":{\"status\":\"unknown\"}}}",
     "entries": [
       {
         "at": "2026-12-21T22:20:00Z",
@@ -721,6 +722,7 @@
       }
     ],
     "reading": 3,
+    "reviewFiles": "files",
     "rules": [
       {
         "action": "set_percent",

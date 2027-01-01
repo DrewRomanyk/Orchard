@@ -1,5 +1,5 @@
 // Guards tap, leaves, rights: guided pick uses real Host theirs/place, and linking against a real Host carries place overrides and live worker rules
-import { realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
@@ -220,4 +220,48 @@ test("an older decision stays in reach but a retried attempt stands only in hist
   await page.keyboard.press("Escape");
   await question.getByRole("button", { name: "It happened" }).click();
   await expect(question).toHaveCount(0);
+});
+
+test("the same review sections show a proposal outside Git without granting any action", async ({ page, start }) => {
+  const { url, dir, link } = await start();
+  const folder = join(dir, "data/kinds/proposal");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const source = new URL("../../../contracts/artifact/readings/", import.meta.url);
+  const sample = JSON.parse(readFileSync(new URL("outside-git.json", source), "utf8"));
+  const parts = sample.answers[0].reading.details.parts;
+  parts.targets.items[0].application = "applied";
+  parts.targets.items[1].application = "failed";
+  parts.checks.status = "partial";
+  parts.diff.items[0].patch = "<button>Apply</button>";
+  writeFileSync(join(folder, "outside-git.json"), JSON.stringify(sample));
+  writeFileSync(join(folder, "kind.json"), JSON.stringify(sample.manifest));
+  copyFileSync(new URL("proposal.mjs", source), join(folder, "proposal.mjs"));
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  await page.goto(await link());
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${url}#/kinds`);
+  await page.getByRole("link", { name: /Configuration proposal/ }).click();
+  await expect(page.getByText(/diff on request/)).toBeVisible();
+  await page.getByRole("button", { name: "Let Orchard run “Configuration proposal”" }).click();
+  await openTask(page, "Show free places before signing in");
+  await more(page, "Add an artifact…");
+  const box = doing(page);
+  await box.getByLabel("Paste a link or a path").fill("proposal:17");
+  await box.getByRole("button", { name: "Look what it is" }).click();
+  await box.getByRole("button", { name: "Add it to this task" }).click();
+  const section = (name: string) => page.getByRole("region", { name, exact: true });
+  await expect(section("Checks")).toContainText("Only some checks are shown.");
+  await expect(section("Checks")).toContainText(/Valid names · required\s*passed/);
+  await expect(section("Reviews")).toContainText(/reader7\s*waiting/);
+  await expect(section("Reviews")).toContainText(/catalog\s*required, not asked yet/);
+  await expect(section("Votes")).toHaveCount(0);
+  await expect(section("Comments")).toContainText("Labels only.");
+  await expect(section("Targets")).toContainText(/env4\/menu\s*applied.*metadata · cfg4/s);
+  await expect(section("Targets")).toContainText(/env4\/tea\s*failed.*metadata · cfg4/s);
+  await expect(section("Diff")).toContainText("<button>Apply</button>");
+  await expect(section("Diff").getByRole("button")).toHaveCount(0);
+  expect(writes.filter((path) => /\/(act|start|run|merge|publish)$/.test(path))).toEqual([]);
 });

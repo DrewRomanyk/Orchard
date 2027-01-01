@@ -13,9 +13,9 @@
   },
   "answers": [
     {
-      "id": "810548",
+      "id": "412",
       "reading": {
-        "title": "draft-ietf-httpbis-semantics",
+        "title": "draft-cafe-menu-format",
         "version": "19",
         "fields": {"state":"closed_ballot"},
         "details": {
@@ -40,7 +40,7 @@
                 {"voter":"reader-14","vote":"approved","title":"yes","version":"16"}
               ]
             },
-            "targets": {"status":"complete","items":[{"id":"/api/v1/doc/document/draft-ietf-httpbis-semantics/","version":"19"}]}
+            "targets": {"status":"complete","items":[{"id":"/api/v1/doc/document/draft-cafe-menu-format/","version":"19"}]}
           }
         },
         "changedAt": "2021-09-13T16:17:56Z"

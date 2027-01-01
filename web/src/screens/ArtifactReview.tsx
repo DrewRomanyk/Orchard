@@ -1,0 +1,191 @@
+import { useState, type ReactNode } from "react";
+import { read } from "../api/paths.ts";
+import type { Artifact, ArtifactEntry, ArtifactSupport } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { ChangedLine, Inert } from "../text/Text.tsx";
+import { More, When } from "../ui/parts.tsx";
+import { useHost, useRead, useSay } from "../ui/use.ts";
+import { checksOf, decoded, lineCounts, partNotice, reviewsOf, waiting, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
+import { LinkOutside } from "./OpenLink.tsx";
+
+export function Revision({ value }: { value: string }) {
+  const say = useSay();
+  const [failed, fail] = useState(false);
+  if (failed) return <code className="select-all wrap-anywhere"><Inert text={value} /></code>;
+  return <button type="button" className="font-mono text-xs underline decoration-border underline-offset-2 hover:decoration-current" title="Copy revision" onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      say("Revision copied");
+    } catch { fail(true); }
+  }}><Inert text={[...value].slice(0, 7).join("")} /></button>;
+}
+
+function Older({ version, artifact }: { version: string | undefined; artifact: Artifact }) {
+  return version && version !== artifact.version ? <span className="text-xs text-muted-foreground"> for an older version <Revision value={version} /></span> : null;
+}
+
+function Block({ title, children, count }: { title: string; children: ReactNode; count?: ReactNode }) {
+  return (
+    <section aria-label={title} className="grid grid-cols-[minmax(0,1fr)] gap-1 border-b border-border px-4 py-2.5 text-sm wrap-anywhere">
+      <h3 className="flex flex-wrap items-baseline gap-x-3 font-semibold">{title}{count}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Notice({ name, part }: { name: Section; part: Part | undefined }) {
+  const text = partNotice(name, part);
+  return text && <p className="text-muted-foreground">{text}</p>;
+}
+
+function Comment({ entry, artifact }: { entry: ArtifactEntry; artifact: Artifact }) {
+  return (
+    <li className="grid gap-1 py-1.5">
+      <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+        {entry.by && <b className="text-foreground"><Inert text={entry.by} /></b>}
+        {entry.at && <When at={entry.at} />}
+        {entry.replyTo && <span>Reply to <Inert text={entry.replyTo} /></span>}
+        {entry.place && <Inert text={entry.place} />}
+        <Older version={entry.about} artifact={artifact} />
+        {entry.link && <LinkOutside url={entry.link} className="link">Open</LinkOutside>}
+      </p>
+      <p className="whitespace-pre-wrap"><Inert text={entry.text} /></p>
+    </li>
+  );
+}
+
+function Checks({ artifact, part }: { artifact: Artifact; part: Part | undefined }) {
+  const { visible, folded } = checksOf(part?.items ?? []);
+  if (!visible.length && !folded.length && !partNotice("checks", part)) return null;
+  const list = (items: Item[]) => <ul className="grid w-full list-none divide-y divide-border/60">{items.map((item, i) => (
+    <li key={i} className="flex items-baseline justify-between gap-2 py-1.5">
+      <span><Inert text={item.title ?? ""} />{item.required === "yes" && <span className="text-xs text-muted-foreground"> · required</span>}<Older artifact={artifact} version={item.version} /></span>
+      <span className={item.result === "failed" ? "font-semibold text-destructive" : item.result === "passed" ? "text-done" : "text-muted-foreground"}><Inert text={item.result ?? "unknown"} /></span>
+    </li>
+  ))}</ul>;
+  return <Block title="Checks">
+    <Notice name="checks" part={part} />
+    {visible.length > 0 && list(visible)}
+    {folded.length > 0 && <More title={`${folded.length} passed`}>{() => list(folded)}</More>}
+  </Block>;
+}
+
+function voteText(item: Item) {
+  if (item.title) return item.title;
+  if (item.vote === "opposed") return "asks for changes";
+  return item.vote === "unknown" ? "reviewed" : item.vote ?? "";
+}
+
+function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Parts; supported: string[] }) {
+  const names = new Map<string, string>();
+  const approval = new Map<string, boolean>();
+  if (artifact.kindId === "orchard/pull-request") {
+    const data = decoded<{ accounts?: unknown }>(artifact.data);
+    if (Array.isArray(data?.accounts)) {
+      for (const one of data.accounts) {
+        if (typeof one?.id !== "string" || typeof one?.name !== "string" || !one.name) continue;
+        names.set(one.id, one.name);
+        if (typeof one.waiting === "boolean") approval.set(one.id, one.waiting);
+      }
+    }
+  }
+  const rows = reviewsOf(parts, artifact.entries, names, approval);
+  const notices = (["reviewers", "votes"] as const).filter((name) => supported.includes(name) && partNotice(name, parts[name]));
+  if (!rows.length && !notices.length) return null;
+  return <Block title="Reviews">
+    {notices.map((name) => <Notice key={name} name={name} part={parts[name]} />)}
+    {rows.length > 0 && <ul className="grid list-none divide-y divide-border/60">{rows.map(({ name, pending, votes, requests, waiting: owed }, index) => (
+      <li key={index} className="grid gap-1 py-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-medium"><Inert text={name} /></span>
+          <div className="grid gap-1 text-right">
+            {waiting(pending, owed) && <span>{waiting(pending, owed)}</span>}
+            {votes.map((vote, i) => <span key={i}>
+              <Inert text={voteText(vote)} />{vote.counts === "no" && " · doesn’t count"}
+              <Older version={vote.version} artifact={artifact} />
+            </span>)}
+          </div>
+        </div>
+        {requests.map((entry) => <p key={entry.id} className="text-xs text-muted-foreground">
+          Requested{entry.by && <> by <Inert text={entry.by} /></>}{entry.at && <> · <When at={entry.at} /></>}
+          <Older version={entry.about} artifact={artifact} />
+        </p>)}
+      </li>
+    ))}</ul>}
+  </Block>;
+}
+
+function Diff({ artifact, link }: { artifact: Artifact; link: string }) {
+  const host = useHost();
+  const path = read.artifactDiff(artifact.id, link, artifact.reading);
+  const loaded = useRead(path);
+  const part = decoded<Part>(loaded.value?.part);
+  if (!loaded.value && !loaded.refusal) return <p className="px-4 py-2 text-sm">Reading diff…</p>;
+  const items = part?.items ?? [];
+  if (!items.length && part?.status === "complete") return null;
+  const git = artifact.kindId === "orchard/pull-request" && artifact.link?.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/);
+  const { added, removed } = lineCounts(items);
+  const counts = items.length > 0 && <span className="flex gap-2 text-xs font-normal text-muted-foreground">
+    {artifact.kindId === "orchard/pull-request" && <span>{items.length} {items.length === 1 ? "file" : "files"}{part?.status === "partial" && " shown"}</span>}
+    <span className="text-done">+{added}</span><span className="text-destructive">−{removed}</span>
+  </span>;
+  return <Block title="Diff" count={counts}>
+    {part?.status === "partial" && git
+      ? <p className="text-muted-foreground">Part of the diff. The rest is <LinkOutside className="link" url={git[0] + "/files"}>on GitHub</LinkOutside>.</p>
+      : <Notice name="diff" part={part} />}
+    {items.map((item, i) => (
+      <More key={i} open={i < 3} of={artifact.version ?? ""} title={<span className="font-mono text-xs wrap-anywhere"><Inert text={item.path ?? `Change ${i + 1}`} /></span>}>
+        {() => <pre className="w-full overflow-hidden rounded-md border border-border bg-muted font-mono text-xs leading-5 whitespace-pre-wrap">
+          {item.patch?.split("\n").map((line, n) => (
+            <span key={n} className={`block px-2 ${line.startsWith("+") ? "bg-done-soft" : line.startsWith("-") ? "bg-destructive-soft" : ""}`}>
+              <ChangedLine text={line} parts={undefined} />
+            </span>
+          ))}
+        </pre>}
+      </More>
+    ))}
+    {(!part || part.status === "unknown" || part.status === "denied") && <Button className="justify-self-start" variant="outline" onClick={() => void host.again(path)}>Try again</Button>}
+  </Block>;
+}
+
+function Targets({ part }: { part: Part | undefined }) {
+  if (!part?.items?.length && !partNotice("targets", part)) return null;
+  return <Block title="Targets">
+    <Notice name="targets" part={part} />
+    {part?.items && <ul className="grid list-none divide-y divide-border">{part.items.map((item, i) => (
+      <li className="py-1.5" key={i}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-medium"><Inert text={item.id ?? ""} /></span>
+          <span className={item.application === "failed" ? "text-destructive" : "text-muted-foreground"}><Inert text={item.application ?? "Application unknown"} /></span>
+        </div>
+        {item.summary && <p><Inert text={item.summary} /></p>}
+        <p className="text-xs text-muted-foreground"><Inert text={item.effects?.join(", ") ?? "Effect unknown"} />{item.version && <> · <Revision value={item.version} /></>}</p>
+      </li>
+    ))}</ul>}
+  </Block>;
+}
+
+export function ArtifactReview({ artifact, support, link, retry, stateShown }: { artifact: Artifact; support: ArtifactSupport; link: string | undefined; retry: () => void; stateShown: boolean }) {
+  const state = artifact.fields.find((field) => field.name === support.state);
+  const parts = decoded<{ parts: Parts }>(artifact.details)?.parts ?? {};
+  const shows = (name: Section) => support.parts.includes(name);
+  const entries = new Map(artifact.entries.map((entry) => [entry.id, entry]));
+  const comments = parts.discussion?.items?.flatMap(({ entry }) => (entry && entries.get(entry)) || []) ?? [];
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)]">
+      <div className="grid gap-1 border-b border-border px-4 py-2.5 text-sm wrap-anywhere">
+        {support.state && !stateShown && <p>State · <Inert text={state?.valueTitle ?? String(state?.value ?? "Unknown")} /></p>}
+        {artifact.version && <p><span className="text-muted-foreground">Current revision</span> <Revision value={artifact.version} /></p>}
+        {artifact.state === "unknown" && <p>Could not be read · <button type="button" className="link" onClick={retry}>Try again</button></p>}
+      </div>
+      <Reviews artifact={artifact} parts={parts} supported={support.parts} />
+      {shows("checks") && <Checks artifact={artifact} part={parts.checks} />}
+      {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} />}
+      {shows("discussion") && (comments.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
+        <Notice name="discussion" part={parts.discussion} />
+        {comments.length > 0 && <ul className="grid list-none divide-y divide-border">{comments.map((entry, i) => <Comment key={i} entry={entry} artifact={artifact} />)}</ul>}
+      </Block>}
+      {shows("targets") && <Targets part={parts.targets} />}
+    </div>
+  );
+}

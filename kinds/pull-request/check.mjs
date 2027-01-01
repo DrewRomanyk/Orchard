@@ -412,6 +412,34 @@ function panel({ title, link, version, fields, entries, data }, { actions, tappe
   return said.at(-1);
 }
 
+async function reviewComparison() {
+  const [step] = read("skipped.json").steps;
+  const { node, viewer } = step.outside[0].body.data;
+  const { headRefOid, baseRefOid, url } = node;
+  step.ask.artifacts[0].diff = headRefOid;
+  const file = { filename: "menu", patch: "-Tea\n+Coffee", additions: 1, deletions: 1 };
+  const after = { viewer: { ...viewer }, node: { headRefOid, baseRefOid, url } };
+  step.outside.push(
+    { url: "https://api.github.com/repos/cafe/shop/pulls/12/files?per_page=100&page=1", status: 200, body: [file] },
+    { method: "POST", url: "https://api.github.com/graphql", status: 200, body: { data: after } },
+  );
+  const [{ reading }] = await play(step);
+  assert.deepEqual(reading.details.parts.diff, { status: "complete", items: [{ path: file.filename, patch: file.patch }] });
+  for (const field of ["baseRefOid", "headRefOid", "url", "id"]) {
+    const one = field === "id" ? after.viewer : after.node;
+    const saved = one[field];
+    one[field] = "changed";
+    assert.match((await play(step))[0].unknown, /comparison changed/);
+    one[field] = saved;
+  }
+  file.patch = "+" + "x".repeat(16_000);
+  const [cut] = await play(step);
+  assert.equal(cut.reading.details.parts.diff.status, "partial");
+  assert(Buffer.byteLength(JSON.stringify(cut)) < 256 * 1024);
+  delete file.patch;
+  assert.deepEqual((await play(step))[0].reading.details.parts.diff, { status: "partial", items: [] });
+}
+
 async function longLists() {
   const [step] = read("skipped.json").steps;
   const { node } = step.outside[0].body.data;
@@ -421,6 +449,8 @@ async function longLists() {
   node.baseRef.rules.nodes = [];
   const [{ reading }] = await play(step);
   const shown = panel(reading);
+  assert.equal(reading.details.parts.checks.status, "partial");
+  assert(Buffer.byteLength(JSON.stringify(reading)) < 256 * 1024);
   assert.equal(reading.fields.checks, "failed");
   assert.deepEqual(reading.data.cut, ["checks"]);
   assert.equal(reading.data.checks[0].name, "the last one");
@@ -586,6 +616,7 @@ for (const action of ["comment", "answer"]) {
   assert.ok((await play(recover))[0].unsure);
 }
 await fourAtOnce(FAULTS, withFault);
+await reviewComparison();
 await longLists();
 names();
 await strangers();

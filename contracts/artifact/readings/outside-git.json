@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "title": "Configuration proposal",
     "description": "Recorded example for Configuration proposal.",
-    "command": ["./sample"],
+    "command": ["node", "./proposal.mjs"],
     "finds": [{"says":"Enter the stable reference.","example":"proposal:17","starts":["proposal:"]}],
     "fields": [{"name":"state","title":"State","type":"choice","values":["pending","approved","applied","withdrawn"]}],
     "reaches": ["Reads the selected artifact at its source."],

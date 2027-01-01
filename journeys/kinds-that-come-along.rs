@@ -80,6 +80,34 @@ fn a_pull_request_from_its_link_to_the_merge() {
     for folder in [&place.data(), &kinds] {
         fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    let proposal = kinds.join("proposal");
+    fs::create_dir(&proposal).unwrap();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/artifact/readings");
+    for name in ["outside-git.json", "proposal.mjs"] {
+        fs::copy(cases.join(name), proposal.join(name)).unwrap();
+    }
+    let sample: Value =
+        serde_json::from_slice(&fs::read(proposal.join("outside-git.json")).unwrap()).unwrap();
+    fs::write(proposal.join("kind.json"), sample["manifest"].to_string()).unwrap();
+    let counter = place.path("diff-reads");
+    let access = place.path("access");
+    fs::write(&access, "open").unwrap();
+    let program = proposal.join("proposal.mjs");
+    let script = fs::read_to_string(&program).unwrap().replace(
+        "const copy = structuredClone(reading);",
+        &format!(
+            r#"
+        if (item.diff) process.getBuiltinModule("node:fs").appendFileSync({}, "x");
+        const access = readFileSync({}, "utf8");
+        if (access === "denied") {{ say({{ id, unknown: "No access." }}); continue; }}
+        const copy = structuredClone(reading);
+        if (access === "different") copy.actsAs = "another";
+    "#,
+            json!(counter),
+            json!(access)
+        ),
+    );
+    fs::write(program, script).unwrap();
     let told = place.path("where-github-is");
     let rewrite = |file: &str, from: &str, to: &str| {
         let file = kinds.join("pull-request").join(file);
@@ -114,13 +142,20 @@ fn a_pull_request_from_its_link_to_the_merge() {
         answer
     };
 
-    agree(&host, KIND);
+    let pull_type = agree(&host, KIND);
+    let other = agree(&host, "sample/proposal");
+    assert_eq!(pull_type["supports"]["family"], "change_request");
+    assert_eq!(pull_type["supports"]["family"], other["supports"]["family"]);
     let both = [answers("find", 0), answers("life", 0)].concat();
     let url = "https://github.com/cafe/shop/pull/12";
     let artifact = while_github(both, &|| link(&host, KIND, url, &task));
     assert_eq!(artifact["title"], "New menu", "{artifact}");
     assert_eq!(artifact["link"], url);
     assert_eq!(*field(&artifact, "checks"), "waiting");
+    let details =
+        |one: &Value| serde_json::from_str::<Value>(one["details"].as_str().unwrap()).unwrap();
+    assert!(details(&artifact)["parts"]["checks"]["items"].is_array());
+    assert!(details(&artifact)["parts"].get("diff").is_none());
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
 
@@ -230,6 +265,56 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let artifact = host.get(&at(&artifact, ""));
     assert_eq!(artifact["version"], merge["version"]);
     assert_eq!(*field(&artifact, "state"), "merged");
+
+    let second = host.add_task(&project, "Change two labels");
+    let proposal = link(&host, "sample/proposal", "proposal:17", &second);
+    assert_eq!(
+        details(&proposal)["parts"]["targets"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(details(&proposal)["parts"].get("diff").is_none());
+    let path = at(&proposal, "");
+    let reading = &proposal["reading"];
+    let link_id = proposal["links"][0]["id"].as_str().unwrap();
+    let url = format!("{path}/diff?link={link_id}&reading={reading}");
+    let before = host.get(&path);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| host.get(&url));
+        let second = host.get(&url);
+        assert_eq!(first.join().unwrap(), second);
+        let part: Value = serde_json::from_str(second["part"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            part,
+            sample["answers"][0]["reading"]["details"]["parts"]["diff"]
+        );
+    });
+    assert_eq!(fs::read_to_string(&counter).unwrap(), "x");
+    for state in ["denied", "different"] {
+        fs::write(&access, state).unwrap();
+        assert_ne!(host.try_get(&url).unwrap().0, 200);
+        fs::write(&access, "open").unwrap();
+        host.get(&url);
+    }
+    assert_eq!(fs::read_to_string(&counter).unwrap(), "xxx");
+    assert_ne!(
+        host.try_get(&format!("{path}/diff?link=other&reading={reading}"))
+            .unwrap()
+            .0,
+        200
+    );
+    assert_ne!(
+        host.try_get(&format!("{path}/diff?link={link_id}&reading=0"))
+            .unwrap()
+            .0,
+        200
+    );
+    let after = host.get(&path);
+    for field in ["reading", "details", "news", "actions", "readAt"] {
+        assert_eq!(after[field], before[field]);
+    }
     host.stop();
 }
 

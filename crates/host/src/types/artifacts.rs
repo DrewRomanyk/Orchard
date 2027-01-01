@@ -221,6 +221,8 @@ sent! {
         /// What only the owner knows, with the value that counts everywhere.
         settings: Vec<KindSetting>,
         ;
+        service: String,
+        supports: ArtifactSupport,
         /// What is different for the owner. It is already in `fields`, `actions` and `settings`.
         #[serde(rename = "override")]
         over: KindOverride,
@@ -243,6 +245,22 @@ sent! {
         yes_at: String,
         /// Why it could not look at anything the last time.
         why: String,
+    }
+
+    struct ArtifactSupport {
+        family: String,
+        parts: Vec<String>,
+        terminal: Vec<String>,
+        ;
+        form: String,
+        state: String,
+        again: String,
+        basis: String,
+    }
+
+    struct ArtifactDiff {
+        /// The validated section as JSON, never sent to the artifact panel.
+        part: String,
     }
 
     struct KindPlace { title: String, example: String, }
@@ -466,6 +484,8 @@ sent! {
         /// How much of the news came since the owner had it open.
         unseen: i64,
         ;
+        /// The allowed files whose declaration gives this reading its meaning.
+        review_files: String,
         icon: String,
         link: String,
         /// Where it is, as its kind says it.
@@ -507,6 +527,8 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
+        /// Only ordinary sections from the approved files. Never a requested diff.
+        details: String,
         /// Only these whole values of `data` may open outside. The rest stays text.
         data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.
@@ -616,6 +638,9 @@ sent! {
         /// An action through Orchard wrote it.
         ours: bool,
         ;
+        review_requested: bool,
+        recipient: String,
+        about: String,
         by: String,
         /// The account, as its source knows it. Only then the owner can choose this person.
         by_id: Id,

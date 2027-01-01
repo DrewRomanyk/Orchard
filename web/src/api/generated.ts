@@ -659,6 +659,8 @@ export type Artifact = {
   rulesRest: Array<RulesRest>,
   /** What always needs a person in one of its tasks. */
   kept: Array<KeptForPerson>,
+  /** Only ordinary sections from the approved files. Never a requested diff. */
+  details?: string,
   /** Only these whole values of `data` may open outside. The rest stays text. */
   dataLinks?: Array<string>,
   /** Absent if the kind has none, or if its files changed. */
@@ -709,6 +711,8 @@ export type Artifact = {
   asks: number,
   /** How much of the news came since the owner had it open. */
   unseen: number,
+  /** The allowed files whose declaration gives this reading its meaning. */
+  reviewFiles?: string,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -767,6 +771,11 @@ export type ArtifactAction = {
   sameAs?: string,
 };
 
+export type ArtifactDiff = {
+  /** The validated section as JSON, never sent to the artifact panel. */
+  part: string,
+};
+
 /** What somebody wrote or did there. Never show it as words of Orchard. */
 export type ArtifactEntry = {
   id: string,
@@ -776,6 +785,9 @@ export type ArtifactEntry = {
   edited: boolean,
   /** An action through Orchard wrote it. */
   ours: boolean,
+  reviewRequested?: boolean,
+  recipient?: string,
+  about?: string,
   by?: string,
   /** The account, as its source knows it. Only then the owner can choose this person. */
   byId?: string,
@@ -890,6 +902,8 @@ export type ArtifactSummary = {
   asks: number,
   /** How much of the news came since the owner had it open. */
   unseen: number,
+  /** The allowed files whose declaration gives this reading its meaning. */
+  reviewFiles?: string,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -902,6 +916,16 @@ export type ArtifactSummary = {
   why?: string,
   /** Since when nobody can read it. */
   whySince?: string,
+};
+
+export type ArtifactSupport = {
+  family: string,
+  parts: Array<string>,
+  terminal: Array<string>,
+  form?: string,
+  state?: string,
+  again?: string,
+  basis?: string,
 };
 
 /** The owner is asked after this run, whatever they chose for the limit of its account. */
@@ -2813,6 +2837,8 @@ export type Kind = {
   uses: Array<KindUse>,
   /** What only the owner knows, with the value that counts everywhere. */
   settings: Array<KindSetting>,
+  service?: string,
+  supports?: ArtifactSupport,
   /** What is different for the owner. It is already in `fields`, `actions` and `settings`. */
   override?: KindOverride,
   /** The kind says of each artifact where it is, and something can be different there. */
@@ -7221,7 +7247,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   KeptAction: ["start", "accept", "push", "open", "answer", "merge", "flag", "outside"],
   KeptAt: ["space", "project", "initiative"],
   KeptForPerson: { action: "KeptAction", level: "KeptAt" },
-  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
+  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", supports: "ArtifactSupport", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
   KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", choices: "KindChoice", fixed: "FixedInput", starts: "InputValue", later: "KindLater" },
   KindChoice: { conditions: "Condition" },
   KindEvent: { suggests: "How" },

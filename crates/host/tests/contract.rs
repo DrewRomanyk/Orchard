@@ -857,6 +857,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
 /// Kinds of artifacts and everything around them.
 fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_kind = Kind {
+        service: Some(s("Example")),
+        supports: Some(support()),
         icon: None,
         token: None,
         agreed_at: None,
@@ -870,6 +872,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let updated = kinds().attached.remove(0);
     let new_one = ArtifactSummary {
+        review_files: Some(s("files")),
         icon: None,
         link: None,
         place: None,
@@ -882,6 +885,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
+        details: Some(s(r#"{"parts":{"votes":{"status":"unknown"}}}"#)),
         summary: new_one.clone(),
         data_links: None,
         panel: None,
@@ -903,6 +907,9 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_step()
     };
     let entry = ArtifactEntry {
+        review_requested: Some(true),
+        recipient: Some(s(r#"{"type":"team","id":"catalog"}"#)),
+        about: Some(s("v1")),
         by: None,
         by_id: None,
         at: None,
@@ -978,6 +985,20 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     vec![
         ("Kinds", vec![json(&kinds())]),
+        ("ArtifactDiff", vec![json(&artifact_diff())]),
+        (
+            "ArtifactSupport",
+            vec![
+                json(&support()),
+                json(&ArtifactSupport {
+                    form: None,
+                    state: None,
+                    again: None,
+                    basis: None,
+                    ..support()
+                }),
+            ],
+        ),
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
