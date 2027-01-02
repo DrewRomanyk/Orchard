@@ -14,13 +14,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/person", "settings/projects", "settings/storage"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "artifact-types", "settings/person", "settings/projects", "settings/storage"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
       // The list stays beside each of them. A phone has room for one of the two.
       if (!phone()) await expect(nav.locator("[aria-current=page]")).toHaveAttribute("href", `#/${address}`);
       await audit(page);
     }
+
+    await page.goto(`${orchard.url}#/kinds`);
+    await expect(page.getByRole("heading", { level: 1, name: "Artifact types", exact: true })).toBeVisible();
+    if (!phone()) await expect(nav.locator("[aria-current=page]")).toHaveAttribute("href", "#/artifact-types");
+    await audit(page);
   });
 }
 
