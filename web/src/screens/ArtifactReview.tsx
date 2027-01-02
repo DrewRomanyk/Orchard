@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { withoutSections, type Loaded } from "../api/host.ts";
 import { read } from "../api/paths.ts";
-import type { Artifact, ArtifactEntry, ArtifactSupport } from "../api/types.ts";
+import type { Artifact, ArtifactDiff, ArtifactEntry, ArtifactSupport } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ChangedLine, Inert } from "../text/Text.tsx";
 import { More, When } from "../ui/parts.tsx";
@@ -124,10 +125,9 @@ function Reviews({ artifact, parts, supported, entries }: { artifact: Artifact; 
   </Block>;
 }
 
-function Diff({ artifact, link, retry }: { artifact: Artifact; link: string; retry: () => void }) {
+function Diff({ artifact, link, retry, loaded }: { artifact: Artifact; link: string; retry: () => void; loaded: Loaded<ArtifactDiff> }) {
   const host = useHost();
   const path = read.artifactDiff(artifact.id, link, artifact.reading);
-  const loaded = useRead(path);
   const part = decoded<Part>(loaded.value?.part);
   if (!loaded.value && !loaded.refusal) return <p className="px-4 py-2 text-sm">Reading diff…</p>;
   const items = part?.items ?? [];
@@ -178,7 +178,10 @@ function Targets({ part }: { part: Part | undefined }) {
   </Block>;
 }
 
-export function ArtifactReview({ artifact, support, link, retry, stateShown }: { artifact: Artifact; support: ArtifactSupport; link: string | undefined; retry: () => void; stateShown: boolean }) {
+export function ArtifactReview({ artifact: saved, support, link, retry, stateShown }: { artifact: Artifact; support: ArtifactSupport; link: string | undefined; retry: () => void; stateShown: boolean }) {
+  const diff = useRead(support.parts.includes("diff") && link && saved.state === "known"
+    ? read.artifactDiff(saved.id, link, saved.reading) : undefined);
+  const artifact = withoutSections(saved, decoded<Part>(diff.value?.part)?.withheld);
   const state = artifact.fields.find((field) => field.name === support.state);
   const parts = decoded<{ parts: Parts }>(artifact.details)?.parts ?? {};
   const shows = (name: Section) => support.parts.includes(name);
@@ -199,7 +202,7 @@ export function ArtifactReview({ artifact, support, link, retry, stateShown }: {
       </div>
       <Reviews artifact={artifact} entries={current} parts={parts} supported={support.parts} />
       {shows("checks") && <Checks artifact={artifact} part={parts.checks} />}
-      {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} retry={retry} />}
+      {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} retry={retry} loaded={diff} />}
       {shows("discussion") && (discussion.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
         <Notice name="discussion" part={parts.discussion} />
         {discussion.length > 0 && list(discussion)}

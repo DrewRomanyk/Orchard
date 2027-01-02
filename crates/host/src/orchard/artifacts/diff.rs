@@ -142,7 +142,7 @@ impl Orchard {
         if comparison != Comparison::shown(current, &saved, link, reading)? {
             return Err(stale());
         }
-        if matches!(answer, Some(Seen::Denied(..))) {
+        let withhold = async |denial| {
             if !self
                 .store
                 .withhold_comparison(
@@ -151,12 +151,17 @@ impl Orchard {
                     (link, comparison.number),
                     comparison.agreed,
                     comparison.over,
+                    denial,
                 )
                 .await?
             {
                 return Err(stale());
             }
             self.changed();
+            Ok(())
+        };
+        if matches!(answer, Some(Seen::Denied(..))) {
+            withhold(store::ComparisonDenial::Source).await?;
             return Ok(serde_json::json!({"status":"denied", "source":true}).to_string());
         }
         let Some(Seen::Reading(look)) = answer else {
@@ -167,8 +172,35 @@ impl Orchard {
         }
         let details: Json = serde_json::from_str(look.details.as_deref().ok_or_else(stale)?)
             .map_err(|_| stale())?;
-        let part = details["parts"].get("diff").ok_or_else(stale)?;
-        let mut part = part.clone();
+        let parts = details["parts"].as_object().ok_or_else(stale)?;
+        let denied: Vec<_> = parts
+            .iter()
+            .filter(|(name, item)| *name != "diff" && item["status"] == "denied")
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let mut part = parts
+            .get("diff")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({"status":"unknown"}));
+        if !denied.is_empty() {
+            let requests: Vec<_> = known
+                .kind
+                .events
+                .iter()
+                .filter_map(|event| match &event.event.when {
+                    artifact::When::Entry(sort) if event.role.is_some() => Some(sort.as_str()),
+                    _ => None,
+                })
+                .collect();
+            withhold(store::ComparisonDenial::Sections {
+                names: &denied,
+                request_types: &requests,
+            })
+            .await?;
+            part["withheld"] = serde_json::json!(denied);
+        } else if !parts.contains_key("diff") {
+            return Err(stale());
+        }
         if let Some((added, removed)) = part["items"].as_array().and_then(|items| edits(items)) {
             part["added"] = added.into();
             part["removed"] = removed.into();

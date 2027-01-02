@@ -151,6 +151,11 @@ fn a_pull_request_from_its_link_to_the_merge() {
         if (access === "denied") {{ say({{ id, unknown: "No access." }}); continue; }}
         const copy = structuredClone(reading);
         if (access === "patch" && item.diff) copy.details.parts.diff = {{ status: "denied" }};
+        if (access === "mixed" && item.diff) {{
+            copy.details.parts.discussion = {{ status: "denied" }};
+            copy.details.parts.targets = {{ status: "denied" }};
+            copy.entries = [];
+        }}
         if (access === "different") copy.actsAs = "another";
     "#,
             json!(counter),
@@ -419,7 +424,43 @@ fn a_pull_request_from_its_link_to_the_merge() {
     assert!(host.get(&path).get("details").is_none());
     fs::write(&access, "open").unwrap();
     look(&host, &proposal);
-    assert_eq!(host.get(&path)["details"], before["details"]);
+    let restored = host.get(&path);
+    assert_eq!(restored["details"], before["details"]);
+    assert_eq!(restored["entries"][0]["text"], "Labels only.");
+    fs::write(&access, "mixed").unwrap();
+    let url = format!("{path}/diff?link={link_id}&reading={}", restored["reading"]);
+    let mixed = host.get(&url);
+    let part: Value = serde_json::from_str(mixed["part"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        part["items"],
+        sample["answers"][0]["reading"]["details"]["parts"]["diff"]["items"]
+    );
+    let check_hidden = || {
+        let now = host.get(&path);
+        for name in ["discussion", "targets"] {
+            assert_eq!(details(&now)["parts"][name], json!({"status":"denied"}));
+        }
+        assert_eq!(
+            details(&now)["parts"]["checks"],
+            details(&before)["parts"]["checks"]
+        );
+        assert!(details(&now)["parts"].get("diff").is_none());
+        assert_eq!(now["entries"], json!([]));
+        assert!(!host.task(&second).to_string().contains("Labels only."));
+        now
+    };
+    let hidden = check_hidden();
+    for field in ["reading", "actions", "readAt", "fields"] {
+        assert_eq!(hidden[field], restored[field]);
+    }
+    assert_eq!(part["withheld"], json!(["discussion", "targets"]));
+    fs::write(&access, "denied").unwrap();
+    look(&host, &proposal);
+    check_hidden();
+    fs::write(&access, "open").unwrap();
+    let again = look(&host, &proposal);
+    assert_eq!(again["entries"], restored["entries"]);
+    assert_eq!(again["details"], restored["details"]);
     host.stop();
 }
 

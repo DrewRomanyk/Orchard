@@ -2418,17 +2418,20 @@ async fn a_shorter_window_cannot_reveal_a_denied_discussion() -> Result<()> {
 #[tokio::test]
 async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
     for (stage, recovered, discussion) in [
-        ("waiting", "same", false),
-        ("ready", "same", false),
-        ("started", "same", false),
-        ("leased", "same", false),
-        ("ready", "account", false),
-        ("ready", "author", false),
-        ("ready", "edited", false),
-        ("ready", "missing", false),
-        ("ready", "same", true),
-        ("leased", "same", true),
-        ("ready", "edited", true),
+        ("waiting", "same", "source"),
+        ("ready", "same", "source"),
+        ("started", "same", "source"),
+        ("leased", "same", "source"),
+        ("ready", "account", "source"),
+        ("ready", "author", "source"),
+        ("ready", "edited", "source"),
+        ("ready", "missing", "source"),
+        ("ready", "same", "ordinary"),
+        ("leased", "same", "ordinary"),
+        ("ready", "edited", "ordinary"),
+        ("ready", "same", "comparison"),
+        ("leased", "same", "comparison"),
+        ("ready", "edited", "comparison"),
     ] {
         let desk = Desk::open().await?;
         let (worker, ids) = desk.working("write").await?;
@@ -2436,7 +2439,7 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
         let mut files = letters("files");
         files.review = true;
         let mut note = first().remark("note", "writer", "Check the total").look();
-        if discussion {
+        if discussion != "source" {
             note.details = Some(
                 r#"{"parts":{"discussion":{"status":"complete","items":[{"entry":"note"}]}}}"#
                     .into(),
@@ -2467,12 +2470,43 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
             let batch = desk.lease(next.as_ref().unwrap(), CHATGPT).await?.unwrap();
             assert_eq!(events(&batch), ["remarked"]);
         }
-        if discussion {
-            let mut blocked = note.clone();
-            blocked.reading.entries.clear();
-            blocked.signed.clear();
-            blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
-            outside::see_as(&desk, ("home", id), MINUTE + 1, &files, &blocked).await?;
+        if discussion != "source" {
+            if discussion == "comparison" {
+                let shown = desk.artifact("home", id).await?.unwrap().artifact;
+                done(
+                    desk.agree_to_kind(
+                        tap("home"),
+                        &shown.kind,
+                        &shown.digest,
+                        &BTreeMap::new(),
+                        None,
+                    )
+                    .await?,
+                );
+                let agreed = desk.kind_yeses("home").await?[0].at;
+                let link = &shown.links[0];
+                let denial = orchard_store::ComparisonDenial::Sections {
+                    names: &["discussion"],
+                    request_types: &[],
+                };
+                assert!(
+                    desk.withhold_comparison(
+                        "home",
+                        &shown,
+                        (&link.id, link.number),
+                        agreed,
+                        None,
+                        denial
+                    )
+                    .await?
+                );
+            } else {
+                let mut blocked = note.clone();
+                blocked.reading.entries.clear();
+                blocked.signed.clear();
+                blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
+                outside::see_as(&desk, ("home", id), MINUTE + 1, &files, &blocked).await?;
+            }
             let shown = desk.artifact("home", id).await?.unwrap();
             assert!(shown.entries.is_empty() && shown.news.iter().all(|n| n.id != seq));
             let look = desk.begin_look("home", id, MINUTE + 2).await?.unwrap();
@@ -2589,7 +2623,14 @@ async fn only_a_current_comparison_can_withhold_the_saved_reading() -> Result<()
     ] {
         assert!(
             !desk
-                .withhold_comparison("home", &shown, (&link.id, number), at, over)
+                .withhold_comparison(
+                    "home",
+                    &shown,
+                    (&link.id, number),
+                    at,
+                    over,
+                    orchard_store::ComparisonDenial::Source
+                )
                 .await?
         );
     }
@@ -2598,8 +2639,15 @@ async fn only_a_current_comparison_can_withhold_the_saved_reading() -> Result<()
     assert_eq!(current.reading, shown.reading);
     for (view, expected) in [(&shown, false), (&current, true)] {
         assert_eq!(
-            desk.withhold_comparison("home", view, (&link.id, link.number), agreed, None)
-                .await?,
+            desk.withhold_comparison(
+                "home",
+                view,
+                (&link.id, link.number),
+                agreed,
+                None,
+                orchard_store::ComparisonDenial::Source
+            )
+            .await?,
             expected
         );
     }

@@ -569,3 +569,20 @@ test("a draft shows the GitHub login and falls back to the exact account ID", as
   }
   assert.equal(artifact.actsAs, id);
 });
+
+test("the review renders an allowed patch without sections refused by the same comparison", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  const sample = JSON.parse(readFileSync(new URL("../../../contracts/artifact/readings/outside-git.json", import.meta.url), "utf8"));
+  const { entries, details: { parts } } = sample.answers[0].reading;
+  const { diff, ...saved } = parts;
+  Object.assign(artifact, { kindId: "sample/proposal", entries: [{ ...entries[0], by: entries[0].by.name, sort: "Comment" }], reviewEntries: ["m2"], details: JSON.stringify({ parts: saved }) });
+  const path = paths.read.artifactDiff(artifact.id, "link", artifact.reading);
+  const html = await renderScreen("ArtifactReview", "ArtifactReview", {
+    artifact, support: sample.manifest.supports, link: "link", retry: () => {}, stateShown: true,
+  }, [path], { "/api/session": { signedIn: true, owner: "owner" }, [path]: { part: JSON.stringify({ ...diff, withheld: ["discussion", "targets"] }) } });
+  assert.match(textOf(html), /Seasonal/);
+  assert.match(textOf(html), /can’t read comments/);
+  assert.doesNotMatch(textOf(html), /Labels only|Change the label/);
+});

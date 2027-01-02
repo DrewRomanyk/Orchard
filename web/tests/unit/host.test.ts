@@ -3544,3 +3544,36 @@ test("review access loss hides the previous reading, task, list and patch togeth
   assert.equal(row?.conversations, undefined);
   assert.equal(row?.conversationCount, undefined);
 });
+
+test("a mixed comparison keeps its patch but withholds refused sections from cached tasks", async () => {
+  const { host, wire } = await open();
+  const item = read.artifact("item"), task = read.task("task"), diff = read.artifactDiff("item", "link", 2);
+  const entry = { id: "note", text: "Private comment" };
+  const artifact = { id: "item", kindId: "sample/proposal", reading: 2, title: "Proposal",
+    details: JSON.stringify({ parts: { discussion: { status: "complete", items: [{ entry: "note" }] },
+      targets: { status: "complete", items: [{ summary: "Private target" }] }, checks: { status: "complete", items: [] } } }),
+    links: [{ taskId: "task", id: "link" }], entries: [entry], news: [{ entry }], reviewEntries: ["note"], state: "known" };
+  const part = JSON.stringify({ status: "complete", items: [{ patch: "+Allowed" }], withheld: ["discussion", "targets"] });
+  const row = { artifact: { id: "item", reading: 2 }, held: [{ entry }], waiting: [{ entry }], conversations: [{ text: "Private" }], conversationCount: 5 };
+  for (const [path, body] of [[item, artifact], [task, { artifacts: [row] }], [diff, { part }]] as const) {
+    wire.held.add(`GET ${path}`);
+    host.watch(path);
+    await settle();
+    wire.calls.find((call) => call.path === path)!.answer(200, body);
+    await settle();
+  }
+  const slow = host.again(task);
+  await settle();
+  host.withholdReview(host.peek(item).value!, ["discussion", "targets"]);
+  wire.calls.filter((call) => call.path === task).at(-1)!.answer(200, { artifacts: [row] });
+  await slow;
+  assert.equal(host.peek(diff).value?.part, part);
+  assert.equal(host.peek(item).value?.state, "known");
+  assert.deepEqual(JSON.parse(host.peek(item).value!.details!).parts, {
+    discussion: { status: "denied" }, targets: { status: "denied" }, checks: { status: "complete", items: [] },
+  });
+  assert.deepEqual(host.peek(item).value?.reviewEntries, []);
+  assert.doesNotMatch(JSON.stringify(host.peek(item)), /Private/);
+  assert.doesNotMatch(JSON.stringify(host.peek(task)), /Private/);
+  assert.equal(host.peek(task).value?.artifacts[0]?.conversationsUnread, true);
+});

@@ -1297,6 +1297,14 @@ impl Orchard {
             unread: Some(true),
             ..Default::default()
         };
+        if artifact
+            .details
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok())
+            .is_some_and(|d| d["parts"]["discussion"]["status"] == "denied")
+        {
+            return Ok(shown);
+        }
         let Ok(panel) = serde_json::from_str::<Panel>(&artifact.data) else {
             return Ok(shown);
         };

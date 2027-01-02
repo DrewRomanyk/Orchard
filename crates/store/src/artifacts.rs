@@ -111,6 +111,14 @@ pub struct OfEvent {
     pub suggests: How,
 }
 
+pub enum ComparisonDenial<'a> {
+    Source,
+    Sections {
+        names: &'a [&'a str],
+        request_types: &'a [&'a str],
+    },
+}
+
 /// What the program of an artifact type said about one artifact.
 #[derive(Clone, Copy, Debug)]
 pub enum Seen<'a> {
@@ -476,11 +484,11 @@ impl Store {
         link: (&str, i64),
         agreed: i64,
         over: Option<i64>,
+        denial: ComparisonDenial<'_>,
     ) -> Result<bool> {
         let mut tx = self.write().await?;
-        let changed = sqlx::query(
-            "UPDATE artifacts SET access_denied=1, why='Access denied.',
-                why_since=CAST(unixepoch('subsec')*1000 AS INTEGER)
+        let current: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT details FROM artifacts
             WHERE space=?1 AND id=?2 AND reading=?3 AND digest=?4
             AND asked_at IS ?5 AND read_at IS ?6 AND why IS NULL AND NOT gone
             AND place_before IS NULL AND NOT access_denied
@@ -501,10 +509,57 @@ impl Store {
         .bind(link.1)
         .bind(agreed)
         .bind(over)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        let Some(details) = current else {
+            return Ok(false);
+        };
+        match denial {
+            ComparisonDenial::Source => {
+                sqlx::query(
+                    "UPDATE artifacts SET access_denied=1, why='Access denied.',
+                    why_since=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE space=? AND id=?",
+                )
+                .bind(space)
+                .bind(&shown.id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            ComparisonDenial::Sections {
+                names,
+                request_types,
+            } => {
+                let mut parts: serde_json::Value = from_json(details.as_deref().unwrap_or("{}"))?;
+                for name in names {
+                    parts["parts"][*name] = serde_json::json!({"status":"denied"});
+                }
+                sqlx::query("UPDATE artifacts SET details=? WHERE space=? AND id=?")
+                    .bind(json(&parts))
+                    .bind(space)
+                    .bind(&shown.id)
+                    .execute(&mut *tx)
+                    .await?;
+                if names.contains(&"discussion") {
+                    sqlx::query(
+                        "UPDATE artifact_entries SET here=0 WHERE space=? AND artifact=?
+                        AND here=1 AND sort NOT IN (SELECT value FROM json_each(?))",
+                    )
+                    .bind(space)
+                    .bind(&shown.id)
+                    .bind(json(request_types))
+                    .execute(&mut *tx)
+                    .await?;
+                    // No ordinary reading was taken. Include news from this reading in the recheck.
+                    sqlx::query("UPDATE artifacts SET review_since=reading+1,
+                        review_entries=(SELECT json_group_array(value) FROM json_each(review_entries)
+                            WHERE value IN (SELECT id FROM artifact_entries WHERE space=?1 AND artifact=?2 AND here=1))
+                        WHERE space=?1 AND id=?2")
+                        .bind(space).bind(&shown.id).execute(&mut *tx).await?;
+                }
+            }
+        }
         tx.commit().await?;
-        Ok(changed.rows_affected() == 1)
+        Ok(true)
     }
 
     /// Keep what a look said, compare it with the reading before, and hand on what is new, all in

@@ -171,10 +171,12 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   const support = kind?.agreedAt && artifact.reviewFiles === kind.shown && artifact.state !== "gone" ? kind.supports : undefined;
   const diff = useRead(support?.parts.includes("diff") && here && artifact.state === "known"
     ? paths.read.artifactDiff(artifact.id, here.id, artifact.reading) : undefined);
-  const denied = decoded<ReviewPart>(diff.value?.part)?.source === true;
+  const comparison = decoded<ReviewPart>(diff.value?.part);
+  const denied = comparison?.source === true;
   useLayoutEffect(() => {
     if (denied) host.withholdReview(artifact);
-  }, [denied, host, artifact]);
+    else if (comparison?.withheld?.length) host.withholdReview(artifact, comparison.withheld);
+  }, [diff.value, host, artifact.id, artifact.reading]);
   const account = postingAs(artifact);
   const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);

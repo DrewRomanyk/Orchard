@@ -920,7 +920,9 @@ optional question and answers in one object.
 * If access to the whole source is refused, answer `unknown` with `denied: true`.
   Orchard withholds the saved contents until an authorized reading. An outage
   leaves the previous reading visible with its age. If only one section is
-  refused, give that section status `denied`.
+  refused, give that section status `denied`. A comparison can also report
+  this refusal. It hides the saved section until an ordinary reading restores it.
+  A refused discussion also withholds its comments from pending delivery.
 * Only return a diff when `look.artifacts[].diff` asks for that exact version.
   Optional `supports.basis` names a text field holding the exact comparison
   revision. Without this declaration, the version alone identifies the comparison.

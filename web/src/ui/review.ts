@@ -7,7 +7,7 @@ export type Item = {
   subject?: Subject; requested?: boolean; vote?: string; counts?: string; voter?: string; voterType?: Subject["type"] | "app";
   entry?: string; effects?: string[]; summary?: string; application?: string; patch?: string; path?: string;
 };
-export type Part = { added?: number; removed?: number; source?: boolean; status: "complete" | "partial" | "unknown" | "unsupported" | "denied"; items?: Item[] };
+export type Part = { added?: number; removed?: number; source?: boolean; withheld?: string[]; status: "complete" | "partial" | "unknown" | "unsupported" | "denied"; items?: Item[] };
 export type Parts = Partial<Record<Section, Part>>;
 
 export function decoded<T>(text: string | undefined): T | undefined {

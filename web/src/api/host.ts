@@ -135,6 +135,37 @@ const runsKind = (path: string) => path.endsWith("/decide-changes") || /^\/api\/
 /** The Host may have to ask a tool first, and that one can hang. */
 const asksTool = (path: string) => path.startsWith("/api/step-plan?") || /^\/api\/accounts\/[^/]+\/models$/.test(path);
 
+function withoutCounts<T extends ArtifactSummary>(artifact: T, sections: string[]): T {
+  const counts = { ...artifact.reviewCounts };
+  if (sections.includes("checks")) {
+    delete counts.failed;
+    delete counts.waiting;
+    delete counts.stopped;
+    delete counts.running;
+    delete counts.passed;
+  }
+  if (sections.includes("votes")) {
+    delete counts.approved;
+    delete counts.opposed;
+  }
+  return { ...artifact, reviewCounts: counts };
+}
+
+export function withoutSections(artifact: Artifact, sections?: string[]): Artifact {
+  if (!sections?.length) return artifact;
+  const next = withoutCounts(artifact, sections);
+  let parts: Record<string, unknown> = {};
+  try { parts = JSON.parse(artifact.details ?? "{}").parts ?? {}; } catch { /* Unreadable evidence stays hidden. */ }
+  for (const name of sections) parts[name] = { status: "denied" };
+  next.details = JSON.stringify({ parts });
+  if (sections.includes("discussion")) {
+    next.entries = artifact.entries.filter((entry) => entry.reviewRequested);
+    next.reviewEntries = next.entries.filter(({ id }) => artifact.reviewEntries?.includes(id)).map(({ id }) => id);
+    next.news = artifact.news.filter(({ entry }) => !entry || entry.reviewRequested);
+  }
+  return next;
+}
+
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on
  * screen comes from here, and all of it is dropped when the session ends.
@@ -357,30 +388,34 @@ export class Host {
   }
 
   /** A comparison can reveal lost access before an ordinary look confirms it. */
-  withholdReview({ id, kindId, theirs, kind, links, reading }: Artifact) {
+  withholdReview(artifact: Artifact, sections?: string[]) {
+    const { id, kindId, theirs, kind, links, reading } = artifact;
     const summary = { id, kindId, theirs, kind, links, reading, title: "Access denied", state: "unknown" as const,
       fields: [], steps: [], asks: 0, unseen: 0, accessDenied: true };
     const withheld: Artifact = { ...summary, entries: [], more: false, news: [], can: [], actions: [],
       rules: [], kindFields: [], contains: [], data: "{}", rulesRest: [], kept: [] };
-    const replace = (one: ArtifactSummary) => one.id === id ? summary : one;
+    const replace = (one: ArtifactSummary) => one.id !== id ? one : sections ? withoutCounts(one, sections) : summary;
     const related = new Set<string>([read.artifact(id), read.artifacts, ...links.map(({ taskId }) => read.task(taskId))]);
     for (const [path, entry] of this.#entries) {
       // An older request still in flight must not put the contents back.
       if (related.has(path)) entry.round++;
-      if (path.startsWith(`${read.artifact(id)}/diff?`)) {
+      if (!sections && path.startsWith(`${read.artifact(id)}/diff?`)) {
         entry.round++;
         entry.loaded = NOTHING;
       }
     }
-    this.renew(read.artifact(id), () => withheld);
+    this.renew(read.artifact(id), (one) => sections ? withoutSections(one, sections) : withheld);
     this.renew(read.artifacts, (all) => all.map(replace));
     for (const { taskId } of links) {
       this.renew(read.task(taskId), (task) => ({
         ...task,
         artifacts: task.artifacts.map((row) => {
           if (row.artifact.id !== id) return row;
+          const artifact = replace(row.artifact);
+          if (sections && !sections.includes("discussion")) return { ...row, artifact };
           const { conversations: _comments, conversationCount: _count, ...rest } = row;
-          return { ...rest, artifact: summary, held: [], waiting: [], conversationsUnread: true };
+          const visible = (one: (typeof row.held)[number]) => sections && (!one.entry || one.entry.reviewRequested);
+          return { ...rest, artifact, held: row.held.filter(visible), waiting: row.waiting.filter(visible), conversationsUnread: true };
         }),
       }));
     }
