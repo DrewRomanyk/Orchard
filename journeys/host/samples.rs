@@ -7,6 +7,14 @@ use std::collections::BTreeMap;
 use orchard_host::types::*;
 use serde_json::{Value, json};
 
+#[path = "samples/approval.rs"]
+mod approval;
+#[path = "samples/review_permissions.rs"]
+mod review_permissions;
+
+pub use approval::{acceptance_effect, approval_plan};
+pub use review_permissions::review_conversation;
+
 pub fn s(text: &str) -> String {
     text.into()
 }
@@ -1736,24 +1744,6 @@ pub fn left_run() -> LeftRun {
     }
 }
 
-pub fn approval_plan() -> ApprovalPlan {
-    ApprovalPlan {
-        busy: None,
-        effects: None,
-        available: vec!["p".into()],
-        open: vec!["p".into()],
-        returning: None,
-        copies: vec![ApprovalCopy {
-            title: "Page".into(),
-            steps: vec!["p".into()],
-        }],
-        runs: vec![2, 4, 6, 8],
-        reviewers: 0,
-        review_runs: vec![0; 4],
-        changes: 2,
-    }
-}
-
 pub fn step_plan() -> StepPlan {
     StepPlan {
         phase_id: s("p"),
@@ -2344,19 +2334,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 0, "checksAccept": false, "requestChecks": false}}),
         ),
-        (
-            "Approval",
-            json!({"requestId": "1", "limits":"shown", "behind":"flag-1", "effects":[acceptance_effect().fact], "access": [{"linkId": "l", "shown": "was", "comment": false, "change": true}], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
-            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
-                "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
-            "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
-            "drafts": {"says": "s", "shown": "mark"},
-            "reviews": {"phaseId":"p","accountId":"a","reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false},
-            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
-            "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
-        ),
+        ("Approval", approval::body()),
         (
             "ChosenOptional",
             json!({"part": "step", "name": "Log check", "on": false}),
@@ -2387,10 +2365,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "does": "keep", "shown": "keep-4", "why": "Support needs it"}),
         ),
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
-        (
-            "HandleReviews",
-            json!({"phaseId":"p1","accountId":"codex","repair":true,"reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false}),
-        ),
+        ("HandleReviews", review_permissions::handle_reviews()),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -3266,32 +3241,9 @@ pub fn full_task() -> Task {
         changes: Some(vec![task_change(ChangeState::Yours)]),
         names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
-        review_repairs: Some(vec![ReviewRepair {
-            why: Some(s("The conversation was resolved.")),
-            earlier: Some(EarlierRepairResult {
-                result_id: s("r1"),
-                generation: 2,
-                save: 1,
-            }),
-            accepted_at: s(AT),
-            owner: true,
-            head: s("71cc3117"),
-            attempt: 1,
-            writer: s("Aster"),
-            request: s("Keep the alarm on."),
-            state: s("Repair stopped"),
-            draft: Some(s("71cc3117")),
-        }]),
+        review_repairs: Some(vec![review_permissions::repair()]),
         drafts: Some(AllowsDrafts {
-            reviews: Some(HandleReviews {
-                phase_id: s("p1"),
-                account_id: s("a"),
-                reviewers: vec![s("github.com/102")],
-                starts: 2,
-                rounds: 1,
-                repair: Some(true),
-                answer: true,
-            }),
+            reviews: Some(review_permissions::permission()),
             number: 1,
             says: s("As soon as the work of this task is handed in, Orchard opens it."),
             by: s("Drew"),
@@ -4113,20 +4065,6 @@ pub fn rules() -> Rules {
     }
 }
 
-pub fn review_conversation() -> ReviewConversation {
-    ReviewConversation {
-        assessment: Some(s("This needs a larger change.")),
-        needs_owner: Some(s("This change goes beyond the design.")),
-        answered: Some(false),
-        place: Some(s("clock.js:3")),
-        id: s("thread-1"),
-        resolved: false,
-        outdated: false,
-        partial: false,
-        comments: vec![artifact_entry()],
-    }
-}
-
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
         conversations: Some(vec![review_conversation()]),
@@ -4165,24 +4103,5 @@ pub fn suggested_model() -> SuggestedModel {
         step: s("Review"),
         model: s("small"),
         account_id: None,
-    }
-}
-
-pub fn acceptance_effect() -> AcceptanceEffect {
-    AcceptanceEffect {
-        rules: Some(vec![s("Merge after the release.")]),
-        fact: AcceptanceFact {
-            then: vec![AcceptanceAction {
-                action: s("merge"),
-                shown: s("m1"),
-                conditions: vec![],
-            }],
-            kind: AcceptanceKind::Open,
-            target: s("github.com/tide/timer/main@abcdef"),
-            later: true,
-        },
-        says: s(
-            "Orchard can open a pull request when the project goes on and merge it after the release.",
-        ),
     }
 }

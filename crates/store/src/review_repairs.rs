@@ -1246,7 +1246,7 @@ mod tests {
             "store/artifact_links::has_news",
             "store/artifact_links::take_news",
             "host/orchard/artifacts::review_conversations",
-            "host/orchard/owner::read_full_task",
+            "host/orchard/owner/review_permissions::show_review_repairs",
             "host/orchard/show::phase_item",
             "host/orchard/show::about",
             "host/orchard/show::task",
