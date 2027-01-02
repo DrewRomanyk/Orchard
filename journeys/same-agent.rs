@@ -215,6 +215,37 @@ fn whoever_is_asked_for_changes_still_knows_what_it_did() {
 }
 
 #[test]
+fn accepting_after_the_last_worker_stopped_removes_its_conversations() {
+    let (story, orchard) = Story::with_a_result();
+    story.script_the_others();
+    orchard.accept(&story.task, PART, true);
+    orchard.start_phase(&story.task, "Verify");
+    orchard.until_status(&story.task, "Verify", "result");
+    orchard.accept(&story.task, "Verify", true);
+    until_it_is_over(&orchard, &story);
+    orchard.stop();
+
+    // Let the startup sweep pass so only the final worker can ask for the next look.
+    let (at, held) = Hold::at(&story.place, "conversations checked");
+    held.on();
+    let orchard = Orchard::start_as(&story.place, Some(("ORCHARD_HOLD_AT", &at)));
+    held.until_there();
+    held.go_on();
+
+    held.on();
+    orchard.start_phase(&story.task, "Review");
+    orchard.until_status(&story.task, "Review", "result");
+    until_it_is_over(&orchard, &story);
+    held.until_there();
+    // The query saw an unaccepted result. Acceptance must get another look even during cleanup.
+    assert_eq!(story.conversations().len(), 3);
+    orchard.accept(&story.task, "Review", true);
+    held.go_on();
+    story.until_kept(0);
+    orchard.stop();
+}
+
+#[test]
 fn an_agent_that_lost_its_brief_gets_all_of_it_again() {
     let (story, orchard) = Story::with_a_result();
     story.place.script("implement", "hang");

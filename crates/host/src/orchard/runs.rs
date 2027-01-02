@@ -883,7 +883,7 @@ impl Orchard {
         fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
-        self.spawn(|orchard| async move { orchard.forget_conversations().await });
+        self.forget_soon.notify_one();
         self.after_run(&worker).await;
     }
 

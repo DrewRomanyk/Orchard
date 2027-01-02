@@ -1580,6 +1580,7 @@ impl Orchard {
         drop(turn);
         if decision.decision != Verdict::SendBack {
             fault::point("accept recorded");
+            self.forget_soon.notify_one();
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
         }
