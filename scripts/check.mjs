@@ -30,7 +30,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { cleanPages, remainingPages } from "./github/repetitions.mjs";
+import { chromeOnly, cleanPages, remainingPages } from "./github/repetitions.mjs";
 import { layout } from "./github/divisions.mjs";
 import { isDivided, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
@@ -663,7 +663,10 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
-  if (profile && one.repeats === 20 && !cleanPages(said)) Object.assign(one, { is: "FAIL", wrong: "A changed test did not pass every time" });
+  if (profile && one.name === "Browser: test:panel") one.share = { projects: [...new Set(ran.map(test => test.project))] };
+  if (profile && one.name === "Browser: test:panel, 20 times" && chromeOnly(steps.find(step => step.name === "Browser: test:panel"), one))
+    one.expects = one.all.filter(key => !key.startsWith("[webkit] ")).length * one.repeats;
+  if (profile && one.repeats === 20 && !cleanPages(said, Boolean(folderOf(one)))) Object.assign(one, { is: "FAIL", wrong: "A changed test did not pass every time" });
   if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage), skipped: ran.filter(item => item.skipped).map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);

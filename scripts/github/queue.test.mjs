@@ -11,7 +11,7 @@ import { changedRustTests, repeatsAt } from "../repeat.mjs";
 import { EVERY_KIND } from "../what-to-check.mjs";
 import { GROUP } from "../places.mjs";
 import { complete, fromReports, gaps, partsOf, queueResult } from "./parts.mjs";
-import { repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
+import { cleanPages, repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
 import { SHARES } from "./mac.mjs";
 import { affected } from "./affected.mjs";
 import { compare, summarize } from "./shadow.mjs";
@@ -45,6 +45,16 @@ test("Playwright proof distinguishes screens, retries, skips and expected failur
   assert.deepEqual(make().keys, ["phone", "desktop"].map(project => digest(keyOfPage({ file, titles: ["a"], project }))));
   for (const change of [{ projectName: "desktop" }, { results: [{ status: "passed", retry: 1 }] }, { expectedStatus: "failed" }, { status: "skipped" }, { results: [{ status: "failed" }, { status: "passed" }] }])
     assert.equal(make(change), undefined);
+});
+
+test("only a single explicit skip can await confirmation by the other screen", () => {
+  const skipped = { status: "skipped", expectedStatus: "skipped", annotations: [{ type: "skip" }], results: [{ status: "skipped", retry: 0 }] };
+  const report = change => ({ suites: [{ specs: [{ tests: [{ ...skipped, ...change }] }] }] });
+  assert(!cleanPages(report()));
+  assert(cleanPages(report(), true));
+  for (const change of [{ expectedStatus: "passed" }, { annotations: [] }, { annotations: [{ type: "fixme" }] },
+    { results: [] }, { results: [{ status: "skipped", retry: 1 }] }, { results: [{ status: "failed", retry: 0 }] },
+    { results: [...skipped.results, ...skipped.results] }, { status: "unexpected" }]) assert(!cleanPages(report(change), true));
 });
 
 test("only one unambiguous successful report from the exact trusted dispatch can count", () => {
@@ -558,7 +568,7 @@ function reportsFor(plan) {
     const steps = plan.steps.filter(step => step.kind === kind && (at === 1 || isDivided(step.name))).map(({ name }) => {
       const all = [kind + " one"], ran = Array(at === 1 ? Number(/, (\d+) times$/.exec(name)?.[1] ?? 1) : 0).fill(all[0]);
       return { name, is: "pass", command: "test", took: "   1.0 s", said: `test result: ok. ${ran.length} passed; 0 failed; 0 ignored; 0 measured`,
-        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [] } }) };
+        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [], skipped: [] } }) };
     });
     return { ...plan, steps, part, everyStep, what: "the affected checks", leftOut: [], late: [], failures: [], unnamed: [], repeated: { all: [], missed: [] } };
   });
@@ -603,7 +613,10 @@ test("a changed reader and a removed field pass separately but the joined contra
   for (const kind of ["rust", "host", "pages"]) assert(plan.run.includes(kind + ":1/" + GROUP[kind]));
 });
 
-test("the panel worker lists changed cases before counting their copies in its report", t => {
+const panel = "web/tests/panel/changed.spec.ts";
+const safari = "Not tried: Safari's engine, because WebKit does not start on this computer: missing libraries To get what it needs, with the rights of root: mise exec -- pnpm --dir web exec playwright install-deps webkit";
+
+function pageWorker(t, changed) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
   for (const dir of ["kinds", "web/tests/browser", "web/tests/panel", "web/node_modules"]) mkdirSync(join(cwd, dir), { recursive: true });
@@ -612,7 +625,6 @@ test("the panel worker lists changed cases before counting their copies in its r
   write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
   write("web/node_modules/.modules.yaml", "");
   write(pages, "test('first', async () => {});");
-  const panel = "web/tests/panel/changed.spec.ts";
   git("init", "-q");
   const save = () => {
     git("add", "web/tests");
@@ -620,28 +632,88 @@ test("the panel worker lists changed cases before counting their copies in its r
     return git("rev-parse", "HEAD");
   };
   const base = save();
-  write(panel, "test('changed', async () => {});");
+  write(changed, "test('changed', async () => {});");
   save();
   write("pnpm", `#!${process.execPath}
 const args = process.argv.slice(2), out = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
 if (!out && !args.includes("--list")) process.exit(0);
 const panel = args.some(arg => arg.includes("panel")), file = panel ? "${panel}" : "${pages}";
 const count = args.includes("--repeat-each") ? Number(args[args.indexOf("--repeat-each") + 1]) : 1;
-const tests = Array(count).fill({ projectName: "desktop", status: "expected", expectedStatus: "passed", results: [{ status: "passed", retry: 0, duration: 1 }] });
+const chromeOnly = panel && out && process.env.CHROME_ONLY;
+if (chromeOnly) console.log("${safari}");
+const projects = panel ? chromeOnly ? ["chrome"] : ["chrome", "webkit"] : ["desktop", "phone"];
+const tests = projects.flatMap(projectName => {
+  const skip = projectName === "desktop";
+  return Array(count).fill({ projectName, status: skip ? "skipped" : "expected", expectedStatus: skip ? "skipped" : "passed",
+    annotations: skip ? [{ type: "skip", description: "Only on a phone" }] : [],
+    results: [{ status: skip ? "skipped" : "passed", retry: 0, duration: 1 }] });
+});
 const report = JSON.stringify({ config: { rootDir: process.cwd() }, errors: [], suites: [{ specs: [{ title: "case", ok: true, file, line: 1, tests }] }] });
 if (out) require("node:fs").writeFileSync(out, report);
 else console.log(report);`);
-  node(["scripts/check.mjs", "--browser", "--row", "--part", "pages", "--tell", "result"], { PROFILE: "lint,pages,small", COMPARE: base });
-  const result = JSON.parse(readFileSync(join(cwd, "result")));
-  assert.deepEqual(result.repeatInputs, { changed: ["panel"], nearby: false });
-  const step = result.steps.find(one => one.name === "Browser: test:panel, 20 times"), key = "[desktop] " + panel + " › case";
-  assert.deepEqual(step.share, { all: [key], ran: Array(20).fill(key), skipped: [] });
+  return (extra = {}) => {
+    node(["scripts/check.mjs", "--browser", "--row", "--part", "pages", "--tell", "result"], { PROFILE: "lint,pages,small", COMPARE: base, ...extra });
+    const row = JSON.parse(readFileSync(join(cwd, "result")));
+    const plan = { ...row, steps: row.everyStep.filter(name => name.startsWith("Browser:")).map(name => ({ name, kind: "pages", seconds: 1 })) };
+    row.steps = row.steps.filter(step => step.name.startsWith("Browser:"));
+    row.everyStep = plan.steps.map(step => step.name);
+    const wrong = (damage = () => {}) => {
+      const copy = structuredClone(row), step = copy.steps.find(one => one.name.endsWith(", 20 times"));
+      damage(step, copy.steps.find(one => one.name === step.name.split(",")[0]));
+      return gaps({ plan, told: [copy], commit: row.commit });
+    };
+    return { row, wrong };
+  };
+}
+
+test("the page worker can repeat a phone test skipped on desktop only if the first run agrees", t => {
+  const { row, wrong } = pageWorker(t, pages)();
+  const step = row.steps.find(one => one.name === "Browser: test:browser, 20 times");
+  const desktop = "[desktop] " + pages + " › case", phone = "[phone] " + pages + " › case";
+  assert.deepEqual(step.share.skipped, Array(20).fill(desktop));
+  assert.deepEqual(wrong(), []);
+  assert.equal(repeated([row], head, tree), undefined);
+  const first = row.steps.find(one => one.name === "Browser: test:browser");
+  // A different passing test keeps the ordinary run nonempty even if both screens skip this case.
+  first.share.all.push("[phone] another");
+  first.share.ran.push("[phone] another");
+  const incomplete = structuredClone(step);
+  delete incomplete.share.skipped;
+  assert.equal(repeated([{ steps: [incomplete] }], head, tree), undefined);
+  for (const damage of [step => delete step.share.skipped, step => step.share.skipped = [], (_, first) => delete first.share.skipped,
+    (_, first) => first.share.skipped.push(phone), (_, first) => { first.share.ran = first.share.all = [desktop, "[phone] another"]; },
+    (_, first) => first.share.skipped = [], step => step.share.skipped.pop(), step => step.share.ran.pop(),
+    step => step.share.skipped.push(phone), step => step.share.skipped.push(...Array(20).fill(phone)),
+    step => step.share.ran.fill(desktop), step => step.said += "Not tried: a"]) assert(wrong(damage).length, String(damage));
+});
+
+test("the panel worker lists changed cases before counting their copies in its report", t => {
+  const run = pageWorker(t, panel);
+  for (const only of [true, false]) {
+    const { row, wrong } = run(only ? { CHROME_ONLY: "yes" } : {});
+    assert.deepEqual(row.repeatInputs, { changed: ["panel"], nearby: false });
+    const step = row.steps.find(one => one.name === "Browser: test:panel, 20 times");
+    const keys = ["chrome", "webkit"].map(project => "[" + project + "] " + panel + " › case");
+    assert.deepEqual(step.share.all, keys);
+    assert.deepEqual(step.share.skipped, []);
+    assert.deepEqual(repeated([row], head, tree)?.keys, only ? undefined : keys.map(digest));
+    assert.deepEqual(step.share.ran, keys.slice(0, only ? 1 : 2).flatMap(key => Array(20).fill(key)));
+    assert.deepEqual(wrong(), []);
+    for (const damage of [step => delete step.share.skipped, step => step.share.ran.shift(), step => step.share.ran.pop(), step => step.share.ran.splice(0, 20),
+      step => step.share.skipped = [keys[0]], step => step.said += "Not tried: a", step => step.said = only ? "" : safari,
+      step => { step.share.all.shift(); step.share.ran.splice(0, 20); },
+      ...only ? [(_, first) => first.said = "", (_, first) => first.share.projects.push("webkit")]
+        : [step => step.share.ran.splice(20), step => step.share.ran.fill(keys[0]), step => { step.share.all.pop(); step.share.ran.splice(20); }]])
+      assert(wrong(damage).length, String(damage));
+  }
 });
 
 test("the first page job must show all twenty copies of every changed panel test", () => {
   const name = "Browser: test:panel, 20 times";
   const plan = { commit, since: judge, guarded: [], steps: [{ name, kind: "pages" }] };
   const told = reportsFor(plan), step = told[0].steps[0];
+  step.share.all = ["[chrome] a", "[webkit] a"];
+  step.share.ran = step.share.all.flatMap(key => Array(20).fill(key));
   const wrong = () => gaps({ plan, told, commit });
   assert.deepEqual(wrong(), []);
   step.share.ran.length = 1;
