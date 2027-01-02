@@ -72,6 +72,7 @@ desk! {
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
         /// What this text would change. It keeps nothing.
+        look_at_rule(owner: &str, artifact: &str, look: LookAtRule) -> RuleLook;
         look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
         set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
         remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;
@@ -79,10 +80,10 @@ desk! {
         choose_person(owner: &str, kind: &str, choose: ChoosePerson) -> Kinds;
         /// The one that changed last comes first.
         artifacts() -> Vec<ArtifactSummary>;
-        /// Asks the programs of the kinds that may know this text. It keeps nothing.
+        /// Asks the programs of the artifact types that may know this text. It keeps nothing.
         find_artifact(text: &str) -> Found;
-        /// What the owner's rules let happen by itself at one that a kind found, once it is linked to
-        /// this task. `place` is where the kind said that it is, and empty if it did not.
+        /// What the owner's rules let happen by itself at one that an artifact type found, once it is linked to
+        /// this task. `place` is where the artifact type said that it is, and empty if it did not.
         would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct;
         artifact(artifact: &str) -> Artifact;
         artifact_diff(artifact: &str, link: &str, reading: i64) -> ArtifactDiff;
@@ -96,6 +97,10 @@ desk! {
         /// It was a draft, and the owner did not end that themselves, or it is another version since.
         /// Their rules act at exactly this one from then on.
         yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
+        merge_review(artifact: &str) -> MergeReview;
+        decide_changes(owner: &str, task: &str, yes: DecideChanges) -> ChangeDecisions;
+        confirm_merge(owner: &str, artifact: &str, yes: ConfirmMerge) -> Artifact;
+        withdraw_merge(owner: &str, artifact: &str, end: WithdrawMerge) -> Artifact;
         /// Nothing merges it until `end_hold`, also no tap.
         hold_merge(owner: &str, artifact: &str, new: HoldMerge) -> Artifact;
         /// This merges nothing.
@@ -117,6 +122,8 @@ desk! {
         end_flag(owner: &str, rollout: &str, new: EndFlag) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
+        allow_earlier(owner: &str, new: AllowEarlier) -> AccessResult;
+        set_task_access(owner: &str, link: &str, set: SetTaskAccess) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
         /// Held news goes to the next agent, or to nobody.
         handle_news(owner: &str, link: &str, handle: HandleNews) -> Artifact;
@@ -130,6 +137,7 @@ desk! {
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
+        approval_plan(task: &str, off: &str, choices: Option<&str>) -> ApprovalPlan;
         task(task: &str) -> Task;
         /// By its short name, also with a key that its project had before.
         task_named(name: &str) -> FoundTask;
@@ -179,6 +187,7 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        step_plan(choice: StepChoice) -> StepPlan;
         /// The models that the owner marked, in the order in which they did.
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
@@ -205,11 +214,13 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        workflow_copies() -> Vec<WorkflowCopy>;
+        save_workflow(owner: &str, scope: &str, save: SaveWorkflow) -> Vec<WorkflowCopy>;
         /// How many tasks use each workflow now.
         workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
-        /// Who may trigger the actions of kinds, as the owner set it.
+        /// Who may trigger the actions of artifact types, as the owner set it.
         rules(project: &str) -> Rules;
         /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
         may_create(project: &str) -> MayCreate;
@@ -235,7 +246,7 @@ desk! {
         /// Lets the Lead accept results of a workflow, or changes for which phases and when.
         set_accepts(owner: &str, project: &str, set: SetAccepts) -> WhoAccepts;
         take_back_accepts(owner: &str, project: &str, back: TakeBackAccepts) -> WhoAccepts;
-        /// Who may trigger one action from now on. It also says yes to the files of its kind again.
+        /// Who may trigger one action from now on. It also says yes to the files of its artifact type again.
         set_rule(owner: &str, project: &str, set: SetRule) -> Rules;
         /// Ends all of them, so that only the owner may.
         end_rules(owner: &str, project: &str, end: EndRules) -> Rules;
@@ -294,6 +305,7 @@ desk! {
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
         /// Nothing more goes to its place without a tap. What is there stays.
         end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
+        leave_repair(owner: &str, task: &str, leave: LeaveRepair) -> Task;
         /// What the owner chose for the limit of an account does not count for this run.
         ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
@@ -390,6 +402,8 @@ pub enum Role {
     Thread,
     /// Reads the logs of a flag before its next step.
     Logs,
+    /// Reads the current review on an accepted draft.
+    ReviewRequest,
 }
 
 desk! {
@@ -414,6 +428,8 @@ desk! {
         /// Its agent wants to know which tools it has.
         list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
+        /// Before the first write of a result, including an answer or a proposal.
+        before_result(worker: &Worker) -> ();
         /// Runs the command of an account that is paid by use. The answer is written nowhere.
         fresh_token(worker: &Worker) -> Token;
         /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing
@@ -455,6 +471,8 @@ desk! {
         create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+        /// Saves opinions and ends the read-only run. Never posts or changes code.
+        assess_review(worker: &Worker, assessment: AssessReview) -> ReviewAssessed;
         /// The one answer of an agent that read logs, which ends its run in the same step.
         answer_logs(worker: &Worker, answer: AnswerLogs) -> LogsAnswered;
     }
@@ -578,6 +596,11 @@ told! {
         /// words of the reviewer are data.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         findings: Vec<ReviewToAnswer>,
+        /// When a group reviews a repair, only this step's earlier word and the changes since it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        earlier_review: Option<ReviewToAnswer>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        repair: Option<Changes>,
         /// The base branch came into the work, and nobody handed in a result since.
         #[serde(skip_serializing_if = "Option::is_none")]
         newer_base: Option<NewerBase>,
@@ -606,6 +629,12 @@ told! {
         /// Only for an agent that reads logs.
         #[serde(skip_serializing_if = "Option::is_none")]
         logs: Option<LogsToRead>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        review_requests: Vec<ReviewToRead>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        accepted_summary: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        accepted_change: Option<Changes>,
     }
 
     /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.
@@ -621,10 +650,21 @@ told! {
 
     struct LogsAnswered { says: LogsSay, }
 
+    struct ReviewToRead {
+        number: i64,
+        place: String,
+        comments: Vec<ReviewComment>,
+    }
+
+    struct ReviewComment { author: String, text: String, }
+
+    struct ReviewAssessed { count: i64, }
+
     struct ToldBefore { phase: String, said: Message, }
 
     struct LinkedOutside {
         id: Id,
+        #[serde(rename = "artifactType")]
         kind: String,
         role: String,
         state: ArtifactState,
@@ -636,6 +676,7 @@ told! {
     /// What somebody said about something outside. The facts can hold no words of others.
     struct ArtifactToRead {
         artifact: Id,
+        #[serde(rename = "artifactType")]
         kind: String,
         /// Counts the readings. An agent names it when it waits or proposes something.
         reading: i64,
@@ -972,6 +1013,8 @@ told! {
     }
 
     struct ReviewToAnswer {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
         id: Id,
         /// The version of the design that it is about.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1355,6 +1398,8 @@ told! {
     }
 
     struct OfferedWorkflow {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
         id: Id,
         name: String,
         description: String,
@@ -1379,7 +1424,12 @@ told! {
         phases: Vec<String>,
     }
 
-    struct OfferedPhase { name: String, purpose: String, }
+    struct OfferedPhase {
+        name: String,
+        purpose: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        ask_me: Vec<String>,
+    }
 
     /// One on which a phase may start by itself once the owner approved that.
     struct OfferedAccount { id: Id, name: String, }
@@ -1548,6 +1598,7 @@ taken! {
 
     struct LinkOutside {
         names: String,
+        #[serde(rename = "artifactType")]
         kind: Option<String>,
         role: String,
         task: Option<Id>,
@@ -1591,6 +1642,9 @@ taken! {
 
     struct AnswerLogs { says: LogsSay, words: String, }
 
+    struct AssessReview { assessments: Vec<Assessment>, }
+    struct Assessment { number: i64, opinion: ReviewOpinion, words: String, }
+
     struct AnswerResult {
         result_id: Id,
         answer: LeadWord,
@@ -1604,6 +1658,9 @@ taken! {
     struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
+        #[serde(default)]
+        ask_me: Vec<ProposedLimit>,
+        fingerprint: Option<String>,
         key: String,
         title: String,
         outcome: String,
@@ -1617,6 +1674,11 @@ taken! {
         design: Option<ProposedDesign>,
         brief: Option<ProposedBrief>,
         starts: Option<ProposedStarts>,
+    }
+
+    struct ProposedLimit {
+        step: String,
+        actions: Vec<String>,
     }
 
     /// It has either `on` or `on_new`.
@@ -1644,7 +1706,8 @@ taken! {
 
     struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
-    struct ProposedStarts { account: Id, phases: Vec<String>, }
+    struct ProposedStarts { account: Id, phases: Vec<String>, #[serde(default)] agents: Vec<ProposedAgent>, }
+    struct ProposedAgent { step: String, account: Id, model: String, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {
@@ -1687,6 +1750,16 @@ pub enum LogsSay {
     Clear,
     Found,
     CannotTell,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOpinion {
+    Question,
+    Disagree,
+    Inside,
+    Outside,
+    Unsure,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

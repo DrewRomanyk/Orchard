@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChosenOptional, OffStep, Optional, Phase, Task } from "../../src/api/types.ts";
-import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, standsAt } from "../../src/ui/optional.ts";
+import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, missingReviewer, reviewRuns, standsAt } from "../../src/ui/optional.ts";
 
 const steps = [{ name: "Build", partOf: "Build" }, { name: "Switch it on", partOf: "Rollout" }, { name: "Log check", partOf: "Rollout" }];
 const one = (part: Optional["part"], name: string, more: Partial<Optional> = {}): Optional => ({ part, name, worth: "", may: "", on: false, ...more });
@@ -60,4 +60,30 @@ test("what was switched counts until the next approval, and not for a later one"
   assert.equal(isLapsed(kept(), at(1)), true, "the first approval ends it");
   assert.equal(isLapsed(kept(1), at(1)), false);
   assert.equal(isLapsed(kept(1), at(2)), true, "and so does one of the same revision");
+});
+
+test("a review round uses one try for every reviewer of the approval together", () => {
+  const reviewers = ["Code", "Tests", "Docs"].map((name) => one("step", name, { reviewGroup: "Review" }));
+  const all = chosenOf(reviewers, {}, false, []);
+  assert.equal(said(all), "Code on, Tests on, Docs on");
+  assert.equal(said(chosenOf(reviewers, { "step Code": false }, false, [])), "Code off, Tests on, Docs on");
+  assert.equal(missingReviewer(reviewers, all), undefined);
+  assert.equal(missingReviewer(reviewers, []), "Choose at least one reviewer for Review.");
+  assert.equal(standsAt(reviewers[0]!, {}, true), false);
+  assert.deepEqual(reviewRuns(reviewers, ["Build", "Code", "Tests", "Docs"], 2), { reviewers: 3, runs: 9, total: 10 });
+  assert.deepEqual(reviewRuns(reviewers, ["Build", "Tests"], 3), { reviewers: 1, runs: 4, total: 5 });
+  assert.deepEqual(reviewRuns(reviewers, ["Build"], 2), { reviewers: 0, runs: 0, total: 3 });
+  const several = [...reviewers, one("step", "Size", { reviewGroup: "Check" })];
+  assert.deepEqual(reviewRuns(several, ["Tests", "Docs", "Size"], 1), { reviewers: 3, runs: 5, total: 5 });
+});
+
+test("a changed permission can be approved again with no optional steps", () => {
+  const task = {
+    stage: "open",
+    design: { publication: { number: 1, revision: 1 }, latest: { number: 1 }, revisions: [] },
+  } as unknown as Task;
+  assert.equal(canChooseAgain(task), false);
+  const changed = { ...task, limits: { rows: [], changed: "An account changed." } };
+  assert.equal(canChooseAgain(changed), true);
+  assert.equal(canChooseAgain({ ...changed, stage: "dropped" }), false);
 });

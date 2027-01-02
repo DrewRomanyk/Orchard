@@ -749,6 +749,7 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 stood: Stood::Open,
                 merged_as: None,
                 by_us: true,
+                created: false,
             };
             let there = There {
                 branch: Some(true),
@@ -844,7 +845,7 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
     Ok(())
 }
 
-/// The three ways in which the kind that opens a pull request is decided anew, in their order.
+/// The three ways in which the artifact type that opens a pull request is decided anew, in their order.
 const DECIDED_ANEW: [&str; 3] = [
     "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
         VALUES ('home',?,1,'{}','files','owner',1)",
@@ -852,7 +853,7 @@ const DECIDED_ANEW: [&str; 3] = [
     "UPDATE kind_yes SET ended_at=2, ended_by='owner' WHERE kind=?",
 ];
 
-/// An agent asked for it, so the owner has it already, and no tap for their rules sends it. That stays so if the kind
+/// An agent asked for it, so the owner has it already, and no tap for their rules sends it. That stays so if the artifact type
 /// that opens it is decided anew.
 #[tokio::test]
 async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again() -> Result<()> {
@@ -1476,7 +1477,7 @@ async fn the_question_goes_with_the_right() -> Result<()> {
     Ok(())
 }
 
-/// Nobody opens anything there in the old way after the owner decided anew about the kind that does it.
+/// Nobody opens anything there in the old way after the owner decided anew about the artifact type that does it.
 #[tokio::test]
 async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
@@ -1591,7 +1592,7 @@ async fn a_right_rests_for_the_tasks_of_an_initiative_that_is_opened_again() -> 
     rests_after(true).await
 }
 
-/// A kind can call an action of its own as the right to open something is called here.
+/// An artifact type can call an action of its own as the right to open something is called here.
 #[tokio::test]
 async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
@@ -1627,7 +1628,7 @@ async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
     office.allow(Who::Owner).await?;
     assert_eq!((office.number().await?, numbers().await?), (0, vec![3]));
     office.allow(Who::ByItself).await?;
-    // The kind whose right this is can have such an action after an update.
+    // The artifact type whose right this is can have such an action after an update.
     let of_its_kind = NewRule {
         kind: KIND,
         ..rule(0, "a")
@@ -1642,7 +1643,7 @@ async fn an_action_with_the_same_name_keeps_its_own_rules() -> Result<()> {
     Ok(())
 }
 
-/// The right names a kind whose newer version has such an action. It is no yes to that one.
+/// The right names an artifact type whose newer version has such an action. It is no yes to that one.
 #[tokio::test]
 async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
@@ -1946,6 +1947,30 @@ impl Office {
         Ok(all.pop().expect("it is linked").link)
     }
 
+    async fn grant_change(&self, task: &str, id: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let link = store
+            .artifact("home", id)
+            .await?
+            .unwrap()
+            .artifact
+            .links
+            .into_iter()
+            .find(|l| l.task == task)
+            .unwrap();
+        let access = store.link_access("home", id, task, &kind()).await?.unwrap();
+        assert_eq!(access.change, Some(false));
+        let change = orchard_store::AccessChange {
+            link: link.id,
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow: true,
+        };
+        done(store.set_access(tap(), &change, &kind(), 8).await?);
+        Ok(())
+    }
+
     /// The owner adds it by hand, whatever it is for them. `link` is empty if it has none.
     async fn adds(&self, task: &str, kind: &str, theirs: &str, link: &str) -> Result<String> {
         let mut new = outside::letter(theirs, task);
@@ -1962,7 +1987,7 @@ impl Office {
     }
 
     /// The same with what GitHub keeps: whether it is a draft, whether it ever was one, and how often it
-    /// was made one again. `at` is empty if the kind gives no address.
+    /// was made one again. `at` is empty if the artifact type gives no address.
     async fn reads_all(
         &self,
         id: &str,
@@ -1970,7 +1995,23 @@ impl Office {
         commit: &str,
         (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
     ) -> Result<()> {
-        let mut look = outside::Letter::default().look();
+        self.reads_in(id, at, commit, (draft, ever, again), Some("tide/timer"))
+            .await
+    }
+
+    async fn reads_in(
+        &self,
+        id: &str,
+        at: &str,
+        commit: &str,
+        (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
+        place: Option<&'static str>,
+    ) -> Result<()> {
+        let mut look = outside::Letter {
+            place,
+            ..Default::default()
+        }
+        .look();
         look.link = Some(at.to_owned()).filter(|at| !at.is_empty());
         look.reading.version = commit.into();
         let says = [
@@ -2056,7 +2097,11 @@ impl Office {
 
     /// A look at this time finds the commit that was sent, which was a draft at least once.
     async fn sees(&self, id: &str, kind: &OfKind, link: &str, at: i64, draft: bool) -> Result<()> {
-        let mut look = outside::Letter::default().look();
+        let mut look = outside::Letter {
+            place: Some("tide/timer"),
+            ..Default::default()
+        }
+        .look();
         (look.link, look.reading.version) = (Some(link.into()), "sent".into());
         look.reading.fields.extend([
             ("unfinished".to_owned(), Value::YesNo(draft)),
@@ -2404,6 +2449,7 @@ impl Office {
             stood,
             merged_as: None,
             by_us: true,
+            created: true,
         };
         let there = There {
             branch: Some(true),
@@ -2808,7 +2854,9 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
 }
 
 /// Takes out of the data what says that something is or was a draft.
-const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
+const WITHOUT_DRAFTS: &str = "DROP TRIGGER merge_yes_new_head;
+    DROP TRIGGER end_reviews_after_removing_a_writer;
+    DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
     DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
@@ -3140,6 +3188,26 @@ async fn with_a_rule() -> Result<(Office, String, String)> {
 }
 
 #[tokio::test]
+async fn a_draft_yes_waits_for_the_place_to_return() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads_all(&id, ADDRESS, "sent", WAS_ONE).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [&*task]);
+    office.reads_in(&id, ADDRESS, "sent", WAS_ONE, None).await?;
+    office
+        .nothing_acts("the source no longer names the place")
+        .await?;
+    assert_eq!(
+        office.begins(&task, &id).await?,
+        Allowed::No(NotNow::Rule(No::Unplaced))
+    );
+    office.reads_all(&id, ADDRESS, "sent", WAS_ONE).await?;
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_merge_hold_leaves_the_yes_to_a_draft_in_place() -> Result<()> {
     let (office, task, _) = with_a_rule().await?;
     let (_, id) = office.has_a_draft(&task).await?;
@@ -3172,7 +3240,7 @@ async fn nothing_acts_at_a_draft_nor_after_it_without_a_yes_to_that_commit() -> 
     let no = |drafted| Allowed::No(NotNow::Rule(No::Draft(drafted)));
     for (draft, why) in [
         (Some(true), Drafted::Still),
-        // The kind can tell, and did not.
+        // The artifact type can tell, and did not.
         (None, Drafted::Unknown),
         (Some(false), Drafted::Unapproved),
     ] {
@@ -3414,6 +3482,7 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
             office.reads(&id, &at, "sent-7", Some(draft)).await?;
         }
         done(office.says_yes(&id, "sent-7").await?);
+        office.grant_change(&task, &id).await?;
         by_hand.push(id);
     }
     assert_eq!(office.acts().await?, [&*task; 5]);
@@ -3435,12 +3504,18 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     sqlx::query("UPDATE sendings SET artifact=NULL WHERE number=8")
         .execute(&desk.raw)
         .await?;
+    // The address identifies the draft, but no longer proves this task created it.
+    assert_eq!(
+        office.begins(&task, &ids[1]).await?,
+        Allowed::No(NotNow::NeedsAccess)
+    );
+    office.grant_change(&task, &ids[1]).await?;
     let begun = office.begins(&task, &ids[1]).await?;
     assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
     Ok(())
 }
 
-/// Two kinds know one pull request, and one of them lost its address or has the new one of a repository that
+/// Two artifact types know one pull request, and one of them lost its address or has the new one of a repository that
 /// was renamed. What Orchard puts there is a later commit for both all the same.
 #[tokio::test]
 async fn a_later_commit_ends_the_yes_under_another_kind_wherever_that_says_it_is() -> Result<()> {
@@ -3510,7 +3585,7 @@ async fn a_draft_of_somebody_else_is_one_too() -> Result<()> {
 }
 
 /// Orchard forgets the draft with its project, but not that it was one. The yes is still to come for
-/// whoever has it, under its old name or a new one, and for another kind too.
+/// whoever has it, under its old name or a new one, and for another artifact type too.
 #[tokio::test]
 async fn a_draft_stays_one_after_its_project_is_deleted() -> Result<()> {
     let shouted = "https://github.com/Tide/TIMER/pull/7";
@@ -3553,13 +3628,13 @@ async fn a_draft_stays_one_after_its_project_is_deleted() -> Result<()> {
 /// Its repository has another name, before Orchard linked it or after that, and a repair comes.
 #[tokio::test]
 async fn a_draft_stays_one_under_another_name() -> Result<()> {
-    // Linked, and then another kind finds it there.
+    // Linked, and then another artifact type finds it there.
     let (office, task, other) = with_a_rule().await?;
     let (_, id) = office.has_a_draft(&task).await?;
     office.reads(&id, RENAMED, "sent", Some(true)).await?;
     let twice = office.adds(&other, OTHER_KIND, "seven", RENAMED).await?;
     office.reads(&twice, RENAMED, "theirs", Some(false)).await?;
-    office.nothing_acts("another kind").await?;
+    office.nothing_acts("another artifact type").await?;
 
     // The owner is faster than Orchard.
     let (office, task, _) = with_a_rule().await?;
@@ -3640,6 +3715,7 @@ async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
         stood: Stood::Open,
         merged_as: None,
         by_us: true,
+        created: false,
     };
     let there = There {
         branch: Some(true),
@@ -3653,7 +3729,7 @@ async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
 }
 
 /// GitHub can say that it is a draft and nothing of before, and data from before has only what was read. So
-/// Orchard keeps that, and for each kind that has the same one.
+/// Orchard keeps that, and for each artifact type that has the same one.
 #[tokio::test]
 async fn what_was_read_as_a_draft_stays_one_under_every_kind() -> Result<()> {
     let is_one = (Some(true), None, None);
@@ -3663,7 +3739,9 @@ async fn what_was_read_as_a_draft_stays_one_under_every_kind() -> Result<()> {
     office.reads(&twice, EIGHT, "theirs", Some(false)).await?;
     assert_eq!(office.acts().await?, [&*other], "it never was one");
     office.reads_all(&id, EIGHT, "theirs", is_one).await?;
-    office.nothing_acts("the other kind read that").await?;
+    office
+        .nothing_acts("the other artifact type read that")
+        .await?;
     office.reads(&id, EIGHT, "theirs", Some(false)).await?;
     office.nothing_acts("it was one").await?;
 
@@ -3887,7 +3965,7 @@ async fn what_orchard_missed_is_in_the_history_of_the_place() -> Result<()> {
     office.reads_all(&id, ADDRESS, "theirs", WAS_ONE).await?;
     no_rule_begins(&office, &other, &id, unapproved, "its project is deleted").await?;
 
-    // Orchard opened a usual one, and its own look with `gh` saw a draft before any kind read it.
+    // Orchard opened a usual one, and its own look with `gh` saw a draft before any artifact type read it.
     let office = Office::open(Who::ByItself).await?;
     office.lets_print(&office.desk.project).await?;
     let store = &office.desk.store;
@@ -3985,7 +4063,7 @@ async fn a_draft_again_that_nobody_saw_ends_the_yes() -> Result<()> {
     no_rule_begins(&office, &task, &id, why, "somebody else ended that draft").await
 }
 
-/// The program of a kind can be wrong, and GitHub can keep something back. A usual pull request goes on as
+/// The program of an artifact type can be wrong, and GitHub can keep something back. A usual pull request goes on as
 /// always as long as all of it is said, and stops with whatever is missing or cannot be.
 #[tokio::test]
 async fn a_usual_pull_request_acts_only_while_its_history_is_whole() -> Result<()> {
@@ -4028,7 +4106,7 @@ async fn a_usual_pull_request_acts_only_while_its_history_is_whole() -> Result<(
     Ok(())
 }
 
-/// A kind that knows no drafts cannot say that a pull request is none. Elsewhere its rules act as always.
+/// An artifact type that knows no drafts cannot say that a pull request is none. Elsewhere its rules act as always.
 #[tokio::test]
 async fn a_kind_without_drafts_acts_at_no_pull_request() -> Result<()> {
     let (office, task, other) = with_a_rule().await?;
@@ -4091,7 +4169,14 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
             Ok(all
-                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .map(|(rule, _, permission)| {
+                    assert_eq!(
+                        permission,
+                        orchard_store::RuleAccess::Allowed,
+                        "the task has its create receipt"
+                    );
+                    (rule.action, rule.choice.who)
+                })
                 .collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
@@ -4163,7 +4248,7 @@ async fn no_rule_does_what_ends_a_draft() -> Result<()> {
     Ok(())
 }
 
-/// The kind only asks for the end of a draft, and what came of it is known later.
+/// The artifact type only asks for the end of a draft, and what came of it is known later.
 fn asks_to_finish() -> OfKind {
     let mut kind = kind();
     let finish = kind.acts.get_mut("finish").expect("it can end a draft");
@@ -4207,7 +4292,7 @@ async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<(
         .await
 }
 
-/// Two kinds know the same pull request, each for a task of its own.
+/// Two artifact types know the same pull request, each for a task of its own.
 #[tokio::test]
 async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
     // The repository can get another name, and one of them can be read again before the other.
@@ -4242,7 +4327,7 @@ async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
     Ok(())
 }
 
-/// Another kind goes from one pull request to that of another change, and stays with the first one until it is
+/// Another artifact type goes from one pull request to that of another change, and stays with the first one until it is
 /// read again. A repair of the other change is a later commit for it all the same.
 #[tokio::test]
 async fn a_yes_ends_also_where_an_entry_names_another_pull_request_since() -> Result<()> {
@@ -4273,14 +4358,14 @@ async fn a_yes_ends_also_where_an_entry_names_another_pull_request_since() -> Re
 /// it refuses the tap.
 #[tokio::test]
 async fn a_repair_and_the_tap_that_ends_the_draft_wait_for_each_other() -> Result<()> {
-    for how in ["renamed", "only asks for it", "under another kind"] {
+    for how in ["renamed", "only asks for it", "under another artifact type"] {
         let (office, task, other) = with_a_rule().await?;
         let (first, mine) = office.has_a_draft(&task).await?;
         let store = &office.desk.store;
         let later = how == "only asks for it";
         let kind = if later { asks_to_finish() } else { kind() };
         let (id, link) = match how {
-            "under another kind" => {
+            "under another artifact type" => {
                 let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
                 (twin, ADDRESS)
             }
@@ -4469,7 +4554,7 @@ async fn a_yes_is_given_also_while_it_does_not_count() -> Result<()> {
     Ok(())
 }
 
-/// Two kinds know the same pull request, and each writes its address in its own way, or one read it before its
+/// Two artifact types know the same pull request, and each writes its address in its own way, or one read it before its
 /// repository got another name.
 #[tokio::test]
 async fn the_same_commit_is_the_same_one_under_another_address() -> Result<()> {
@@ -4620,7 +4705,7 @@ async fn what_was_found_before_the_upgrade_counts_if_it_had_arrived() -> Result<
     Ok(())
 }
 
-/// A look under one kind found the repair, and somebody took it out. Another kind has the same pull request.
+/// A look under one artifact type found the repair, and somebody took it out. Another artifact type has the same pull request.
 #[tokio::test]
 async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -> Result<()> {
     for draft in [true, false] {
@@ -4650,7 +4735,7 @@ async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -
             if let Some(twin) = &before {
                 assert!(
                     refused(twin).await?,
-                    "it is there, and this kind did not look yet"
+                    "it is there, and this artifact type did not look yet"
                 );
             }
             office.reads(&mine, ADDRESS, "sent", Some(draft)).await?;
@@ -4676,7 +4761,7 @@ async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -
     Ok(())
 }
 
-/// Accepted work is no draft any more, and two kinds have it, each for a task of its own. Gives the result that
+/// Accepted work is no draft any more, and two artifact types have it, each for a task of its own. Gives the result that
 /// can go out as the next commit.
 async fn two_kinds_have_it(twin_at: &str) -> Result<(Office, [String; 2], String, [String; 2])> {
     let (office, task, other) = with_a_rule().await?;
@@ -4694,11 +4779,11 @@ async fn two_kinds_have_it(twin_at: &str) -> Result<(Office, [String; 2], String
 const AGAIN: &str = "https://github.com/ebb/timer/pull/7";
 const SECOND: (&str, &str, &str) = ("sent-2", "sent", "two");
 
-/// The owner said yes under two kinds, and then another commit was there for a while. Only one kind looked in
+/// The owner said yes under two artifact types, and then another commit was there for a while. Only one artifact type looked in
 /// that time, and both read the earlier commit after it.
 #[tokio::test]
 async fn another_commit_ends_the_yes_under_a_kind_that_never_saw_it() -> Result<()> {
-    // Where the first kind finds it in its looks, and where the other one reads before and after that.
+    // Where the first artifact type finds it in its looks, and where the other one reads before and after that.
     let orders = [
         ([ADDRESS, ADDRESS], [ADDRESS, ADDRESS], "one address"),
         (
@@ -4809,8 +4894,8 @@ async fn only_other_addresses_of_the_pull_request_are_kept() -> Result<()> {
     Ok(())
 }
 
-/// One kind found the first try, and did not look after somebody took it out. The second try arrives, and that
-/// kind reads the same as before.
+/// One artifact type found the first try, and did not look after somebody took it out. The second try arrives, and that
+/// artifact type reads the same as before.
 #[tokio::test]
 async fn a_commit_that_comes_once_more_ends_the_yes_without_a_new_version() -> Result<()> {
     let (office, [task, _], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
@@ -4839,7 +4924,7 @@ async fn a_commit_that_comes_once_more_ends_the_yes_without_a_new_version() -> R
     office.nothing_acts("it was there").await
 }
 
-/// The commit of the yes is in no sending, and the kind that looked never saw it.
+/// The commit of the yes is in no sending, and the artifact type that looked never saw it.
 #[tokio::test]
 async fn a_commit_of_orchard_ends_the_yes_to_one_of_somebody_else() -> Result<()> {
     let (office, [task, _], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
@@ -4852,7 +4937,7 @@ async fn a_commit_of_orchard_ends_the_yes_to_one_of_somebody_else() -> Result<()
     office.nothing_acts("one of Orchard was there").await
 }
 
-/// Orchard knows its own commits, also where another kind writes the address in its own way.
+/// Orchard knows its own commits, also where another artifact type writes the address in its own way.
 #[tokio::test]
 async fn a_commit_of_orchard_ends_the_yes_under_another_way_to_write_the_address() -> Result<()> {
     let files = format!("{ADDRESS}/files");
@@ -4865,7 +4950,7 @@ async fn a_commit_of_orchard_ends_the_yes_under_another_way_to_write_the_address
     office.nothing_acts("it was there").await
 }
 
-/// Something at another address has the same commits, such as a deployment, and a kind at this one can be late or
+/// Something at another address has the same commits, such as a deployment, and an artifact type at this one can be late or
 /// mean something else by its version. Otherwise the owner would be asked again and again.
 #[tokio::test]
 async fn a_yes_stays_if_another_commit_says_nothing_about_it() -> Result<()> {
@@ -5566,6 +5651,44 @@ async fn a_pending_send_stops_a_design_at_the_branch_and_the_request_until_the_o
             .fetch_one(&desk.raw)
             .await?;
     assert!(!pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_stays_while_a_tasks_grant_changes() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let no = Allowed::No(NotNow::NeedsAccess);
+    assert_eq!(office.begins(&other, &id).await?, no);
+    for allow in [true, false, true] {
+        let link = office.link_of(&other).await?;
+        let access = store
+            .link_access("home", &id, &other, &kind())
+            .await?
+            .unwrap();
+        assert_eq!(access.change, Some(!allow));
+        let change = orchard_store::AccessChange {
+            link: link.id,
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow,
+        };
+        done(store.set_access(tap(), &change, &kind(), 8).await?);
+        let there = store.artifact("home", &id).await?.unwrap().artifact;
+        assert!(there.draft.yes);
+        if !allow {
+            assert_eq!(office.begins(&other, &id).await?, no);
+        }
+    }
+    assert!(matches!(
+        office.begins(&other, &id).await?,
+        Allowed::Now { .. }
+    ));
     Ok(())
 }
 

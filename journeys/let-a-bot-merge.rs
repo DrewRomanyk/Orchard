@@ -51,7 +51,7 @@ impl Doors {
     }
 
     fn with(host: Orchard) -> Self {
-        // The kinds are there once the demo linked its flag.
+        // The artifact types are there once the demo linked its flag.
         let task = until("a full demo", || {
             let projects = host.get("/api/projects");
             let Some(id) = projects[0]["id"].as_str() else {
@@ -188,14 +188,14 @@ fn a_delayed_503_without_a_visible_comment_never_orders_a_second_merge() {
 
 fn one_order_after_a_lost_answer(number: u32) {
     let doors = Doors::demo();
-    let kind = doors.file("kinds").join("pull-request");
+    let kind = doors.file("artifact-types").join("pull-request");
     // Keep the demo's reads. Exercise the real writer with a gateway that loses the
     // answer after recording the comment, before the bot has posted a job.
     let github = kind.join("github.mjs");
     fs::rename(&github, kind.join("demo-github.mjs")).unwrap();
     fs::write(
         kind.join("writer.mjs"),
-        include_str!("../kinds/pull-request/github.mjs"),
+        include_str!("../artifact-types/pull-request/github.mjs"),
     )
     .unwrap();
     let bot = kind.join("bot.mjs");
@@ -367,6 +367,12 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     let doors = Doors::demo();
     let missing = doors.add(43);
 
+    let page = doors.host.get(&missing);
+    let link = &page["links"][0];
+    assert_eq!(link["access"]["change"], false);
+    assert!(doors.orders(43).is_empty());
+    let route = format!("/api/links/{}/access", text(&link["id"]));
+    doors.host.tap(&route, &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
     // Orchard asks for the job at once, and for the merge only once the job passed.
     let now = until("a job that was asked for", || {
         let now = doors.host.get(&missing);
@@ -530,13 +536,73 @@ fn a_rule_without_checks_or_a_reviewer_still_needs_the_owner() {
             "{}",
             now["fields"]
         );
-        assert!(host.task(&doors.task)["merging"].is_null());
+        let merging = &host.task(&doors.task)["merging"];
+        if missing == "unreviewed" {
+            assert_eq!(merging, "It merges by itself once a reviewer approves.");
+        } else {
+            assert!(merging.is_null());
+        }
         assert!(asks(), "{missing} without a hold");
         assert!(doors.orders(42).is_empty());
         host.tap(&format!("{at}/act"), &doors.yes(&at));
         assert_eq!(doors.orders(42), ["/merge"]);
         assert!(doors.host.stop().success());
     }
+}
+
+#[test]
+fn home_still_asks_when_the_owner_left_a_push_without_an_answer() {
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+    let mut doors = Doors::demo();
+    let host = &doors.host;
+    let project = format!(
+        "/api/projects/{}",
+        text(&host.get("/api/projects")[0]["id"])
+    );
+    doors.task = accepted_task(host, &project);
+    doors.change_at(42, |one| {
+        one["labels"] = json!(["Do-Not-Merge"]);
+        one["unreviewed"] = true.into();
+    });
+    let at = doors.add(42);
+    let look = || host.tap(&format!("{at}/look"), &json!({}));
+    let now = look();
+    host.tap(
+        &format!("{project}/rules"),
+        &json!({
+            "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
+            "who":"by_itself","conditions":[{"field":"approvals","atLeast":1}],"input":[],
+            "shown":doors.yes(&at)["shown"],"number":rule(&now,"merge")["number"]
+        }),
+    );
+    doors.labels(42, &[]);
+    let open = look();
+    let asks = || asks_for_merge(host, &doors.task, 42);
+    assert!(asks());
+    let database = doors.file("data").join("private/orchard.db");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut db = SqliteConnectOptions::new().filename(database).connect().await.unwrap();
+        let changed = sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+                parent,files,author,title,text,credit,at,sent_by,commit_id,state,onto,branch_there,request_there,unsure_since,let_be,line)
+            SELECT space,'left',task,result,'github','github.com','ridgeline/doors',0,'main','orchard/x',
+                'base',files,'Owner','Doors','','',1,'owner',?,'half',42,'yes','maybe',1,1,line
+            FROM task_results WHERE task=? AND NOT is_out")
+            .bind(text(&open["version"])).bind(&doors.task).execute(&mut db).await.unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    });
+    for approved in [false, true] {
+        doors.change_at(42, |one| one["unreviewed"] = (!approved).into());
+        look();
+        assert_eq!(
+            host.task(&doors.task)["merging"],
+            "Orchard is still checking what reached GitHub."
+        );
+        assert!(asks(), "after leaving the push, approved={approved}");
+        assert!(doors.orders(42).is_empty());
+    }
+    host.tap(&format!("{at}/act"), &doors.yes(&at));
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert!(doors.host.stop().success());
 }
 
 #[test]
@@ -807,7 +873,7 @@ fn without_a_rule_a_merge_after_release_waits_for_the_owner() {
 #[test]
 fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let place = program::Place::new();
-    let (point, hold) = program::Hold::at(&place, "a rule began|a kind did it");
+    let (point, hold) = program::Hold::at(&place, "a rule began|an artifact type did it");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
     doors.labels(42, &["Do-Not-Merge"]);
@@ -1135,10 +1201,22 @@ fn a_pause_before_the_last_permission_spends_nothing() {
     assert!(doors.orders(42).is_empty());
     let held = host.tap(&format!("{at}/hold"), &json!({}));
     assert_eq!(held["hold"]["byItself"], true, "{held}");
+    let pause = format!("{project}/pause");
+    let merges = || {
+        let page = host.get(&pause);
+        let actions = page["actions"].as_array().into_iter().flatten();
+        let ours = actions.filter(|one| one["id"] == now["id"] && one["about"] == "merge");
+        (ours.cloned().collect::<Vec<_>>(), page)
+    };
+    let (held_back, page) = merges();
+    assert!(held_back.is_empty(), "{page}");
     host.tap(
         &format!("{at}/hold/end"),
         &json!({"number":held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]}),
     );
+    let (released, page) = merges();
+    assert_eq!(released.len(), 1, "{page}");
+    assert_eq!(released[0]["taskId"], doors.task);
     let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
     host.tap(&format!("{project}/go-on"), &on);
     let page = doors.look_until(&at, "one automatic order", |r| r["state"] == "failed");

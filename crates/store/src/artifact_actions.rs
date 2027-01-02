@@ -1,4 +1,4 @@
-//! What Orchard does to things outside. Each action is saved as running before the program of its kind
+//! What Orchard does to things outside. Each action is saved as running before the program of its artifact type
 //! starts, so after a crash everybody knows that it may have happened.
 
 use orchard_core::{RunFor, artifact::Values, needs_person::Action};
@@ -106,7 +106,7 @@ impl ActionBy {
     }
 }
 
-/// What the owner read before the yes, in the words of the kind at that time.
+/// What the owner read before the yes, in the words of the artifact type at that time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionWords {
     pub title: String,
@@ -123,7 +123,7 @@ pub struct ActionWords {
 pub struct NewAction<'a> {
     pub artifact: &'a str,
     pub action: &'a str,
-    /// The action of the kind that its program gets.
+    /// The action of the artifact type that its program gets.
     pub runs: &'a str,
     /// What the owner said about it.
     pub given: &'a Values,
@@ -198,8 +198,10 @@ impl<'a> NewAction<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
+    /// Only the creating action itself can give a receipt.
+    pub direct: bool,
     pub theirs: &'a str,
-    /// Where its kind said that it is.
+    /// Where its artifact type said that it is.
     pub place: Option<&'a str>,
     pub title: &'a str,
     pub link: Option<&'a str>,
@@ -256,17 +258,17 @@ pub struct ActionView {
     /// The title of that artifact now.
     pub of: String,
     pub kind: String,
-    /// The ID that its kind gave the artifact.
+    /// The ID that its artifact type gave the artifact.
     pub theirs: String,
     pub action: String,
-    /// The action of the kind that its program got.
+    /// The action of the artifact type that its program got.
     pub runs: String,
     /// All that its program gets, also what the owner fixed.
     pub input: Values,
     /// What its program was told besides.
     pub settings: Values,
     pub version: String,
-    /// The files of its kind.
+    /// The files of its artifact type.
     pub digest: String,
     pub operation: Option<String>,
     pub words: ActionWords,
@@ -339,22 +341,22 @@ impl Store {
         only_archived(&self.0, space, artifact).await
     }
 
-    /// Approval and edits can change who decided, but the proposal stays in the history.
-    pub async fn retry_of_draft(
-        &self,
-        space: &str,
-        artifact: &str,
-        action: &str,
-        previous: &str,
-    ) -> Result<bool> {
+    /// A rule can leave an agent's draft with the owner, too. Only a question written by
+    /// the rule itself has the owner's words. Edits and retries keep the draft's origin.
+    pub async fn needs_credit(&self, space: &str, sent: SentYes<'_>) -> Result<bool> {
         sqlx::query_scalar(
             "WITH RECURSIVE tries(id) AS (
                 SELECT ?4 UNION SELECT a.again_of FROM artifact_actions a JOIN tries ON a.id=tries.id
                 WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.again_of IS NOT NULL
-            ) SELECT EXISTS(SELECT 1 FROM artifact_actions a JOIN tries ON tries.id=a.id
+            ) SELECT (?5 IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM artifact_actions WHERE space=?1 AND artifact=?2 AND action=?3 AND id=?5
+                AND version=?6 AND by='rule' AND proposed_by IS NULL AND moment IS NULL AND again_of IS NULL
+            )) OR EXISTS(SELECT 1 FROM artifact_actions a JOIN tries ON tries.id=a.id
                 WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3
                 AND (a.proposed_by IS NOT NULL OR a.moment IS NOT NULL OR a.by IN ('agent','lead','kind')))"
-        ).bind(space).bind(artifact).bind(action).bind(previous).fetch_one(&self.0).await
+        ).bind(space).bind(sent.artifact).bind(sent.action)
+            .bind(sent.again_of.or(sent.retry_of)).bind(sent.proposal).bind(sent.version)
+            .fetch_one(&self.0).await
     }
 
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
@@ -461,6 +463,18 @@ impl Store {
             rule: None,
         };
         if let Some(draft) = new.proposal {
+            let stale: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions
+                WHERE space=? AND id=? AND kept AND reading>?)",
+            )
+            .bind(tap.space)
+            .bind(draft)
+            .bind(new.reading)
+            .fetch_one(&mut *tx)
+            .await?;
+            if stale {
+                return Ok(Refusal::Outdated.into());
+            }
             is_answered(&mut tx, tap.space, draft, now).await?;
         }
         let id = match start.begin(&mut tx, by, now).await? {
@@ -629,9 +643,15 @@ impl Store {
         crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
+            let created = made.direct && end.state == ActionState::Did && !sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+                JOIN artifacts other ON other.space=a.space AND other.kind=a.kind AND other.theirs=?3
+                WHERE x.space=?1 AND x.id=?2)"
+            ).bind(space).bind(id).bind(made.theirs).fetch_one(&mut *tx).await?;
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
-            sqlx::query("UPDATE artifact_actions SET made=? WHERE space=? AND id=?")
+            sqlx::query("UPDATE artifact_actions SET made=?,created=? WHERE space=? AND id=?")
                 .bind(artifact)
+                .bind(created)
                 .bind(space)
                 .bind(id)
                 .execute(&mut *tx)
@@ -764,6 +784,15 @@ impl Store {
         there: &ArtifactView,
         action: &str,
     ) -> Result<Option<ActionProgress>> {
+        Self::action_progress_in(&mut *self.0.acquire().await?, space, there, action).await
+    }
+
+    pub(crate) async fn action_progress_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        there: &ArtifactView,
+        action: &str,
+    ) -> Result<Option<ActionProgress>> {
         let state: Option<String> = sqlx::query_scalar(
             "SELECT CASE WHEN a.state='did' OR r.state='happened' THEN 'done'
                     WHEN a.state='unsure' OR r.state='no_answer' THEN 'unknown'
@@ -783,7 +812,7 @@ impl Store {
         .bind(&there.version)
         .bind(there.reading)
         .bind(there.read_at)
-        .fetch_optional(&self.0)
+        .fetch_optional(tx)
         .await?;
         Ok(state.map(|one| match one.as_str() {
             "done" => ActionProgress::Done,
@@ -879,7 +908,10 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, iif(a.access_denied, 'Access denied', a.title) AS title, a.kind, a.theirs,
+        "SELECT x.space, x.id, x.artifact, x.action, x.runs, x.input, x.settings, x.version, x.digest,
+            x.operation, x.words, x.state, x.by, x.task, x.task_gone, x.why, x.at, x.decided_by,
+            x.rule, x.decided_at, x.ended_at, x.says, x.made, x.after, x.again_of,
+            {COLUMNS}, iif(a.access_denied, 'Access denied', a.title) AS title, a.kind, a.theirs,
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,

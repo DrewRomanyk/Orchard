@@ -86,9 +86,12 @@ macro_rules! words {
     }};
 }
 
+#[path = "types/artifacts.rs"]
 mod artifacts;
 #[cfg(test)]
-mod page;
+#[path = "types/page.rs"]
+pub(crate) mod page;
+#[path = "types/rollouts.rs"]
 mod rollouts;
 
 pub use artifacts::*;
@@ -109,6 +112,8 @@ words! {
     }
 
     enum KeptAt {
+        Workflow,
+        Task,
         Space,
         Project,
         Initiative,
@@ -245,8 +250,9 @@ words! {
     /// - `no_budget`: the owner set none for the account.
     /// - `account_asks`: work on the account never starts by itself, as the owner chose.
     /// - `lead_asks`: this Lead never starts by itself, as the owner chose.
-    enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, }
-    /// `artifact` is news of a linked artifact, in the words of its kind and of others.
+    /// - `check_sign_in`: check the sign-in in the Lead setting.
+    enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, CheckSignIn, }
+    /// `artifact` is news of a linked artifact, in the words of its artifact type and of others.
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, Artifact, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -325,7 +331,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
+    enum AcceptanceKind { Action, Start, Finish, Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -468,6 +474,30 @@ sent! {
         /// What goes on right after that without an approval, because the news came that its agent waited
         /// for, and work may start by itself on its account. Empty if the project is not paused.
         goes_on: Vec<GoesOnThen>,
+        ;
+        /// Interrupted sendings that Orchard will try again. Absent when none qualify.
+        sendings: Vec<SendingThen>,
+        /// Other work that can go ahead without another tap.
+        actions: Vec<WouldGoOn>,
+        /// These still need the owner after Resume. They never count as starts.
+        stopped_repairs: Vec<StoppedRepair>,
+    }
+
+    struct StoppedRepair {
+        task_id: Id,
+        title: String,
+        why: String,
+    }
+
+    struct SendingThen {
+        shown: SendingShown,
+        task_id: Id,
+        title: String,
+        repository: String,
+        branch: String,
+        ;
+        /// An update of this pull request. Absent for a new one.
+        onto: i64,
     }
 
     /// One thing that Orchard can do without a tap, at the space, a project or an initiative.
@@ -509,6 +539,8 @@ sent! {
         /// Of the task.
         title: String,
         says: String,
+        ;
+        asks_again: bool,
     }
 
     /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
@@ -936,6 +968,8 @@ sent! {
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
+        /// Check the sign-in before allowing questions to start it again.
+        sign_in_notice: String,
         /// What its next run asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         run: Run,
@@ -1010,8 +1044,14 @@ sent! {
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
         ;
-        /// The earlier result made final by going on without the remaining steps.
+        /// The result that finishes this change by accepting it or leaving the remaining steps out.
         ends_with: Id,
+    }
+
+    struct Behind {
+        says: Vec<String>,
+        ;
+        shown: String,
     }
 
     struct Task {
@@ -1039,6 +1079,8 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        limits: ActionComparison,
+        workflow_version: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -1059,6 +1101,9 @@ sent! {
         /// What approving the newest version of the design makes of its changes, also if it is approved
         /// already. Absent if that names none.
         names_changes: NamedChanges,
+        behind: Behind,
+        /// Outcomes kept after the owner took a confirmed change off this task.
+        merge_history: Vec<String>,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
         /// The thread that the owner made it of.
@@ -1073,6 +1118,7 @@ sent! {
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
+        suggested_models: Vec<SuggestedModel>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
         /// The newest review of the change by each step that is one, also after the work went on. Absent
@@ -1080,15 +1126,41 @@ sent! {
         change_reviews: Vec<ChangeReview>,
         /// The owner allowed it with the design, and it counts now.
         drafts: AllowsDrafts,
+        /// Accepted work taken up again for a review. Newest first.
+        review_repairs: Vec<ReviewRepair>,
+    }
+
+    struct EarlierRepairResult {
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
+
+    struct ReviewRepair {
+        accepted_at: String,
+        owner: bool,
+        head: String,
+        attempt: i64,
+        writer: String,
+        request: String,
+        state: String,
+        ;
+        why: String,
+        earlier: EarlierRepairResult,
+        draft: String,
     }
 
     /// What was sent of one change of a task, and what the owner said about its end.
     #[derive(Default)]
     struct ChangeFacts {
         ;
+        /// The result that finished this change, including the last reviewer accepted.
+        accepted_result: Id,
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
+        /// When a new design would make the earlier result final, its own exposure applies.
+        after_approval: Box<AfterAcceptance>,
         merging: String,
         /// What the owner went on without.
         left_out: LeftOut,
@@ -1124,6 +1196,8 @@ sent! {
         stands_on: String,
         /// Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too.
         anew: bool,
+        /// Steps already accepted on a change that comes back. Its other steps can start again.
+        accepted_steps: Vec<String>,
         /// It was merged already, so nothing more is built for it.
         merged: bool,
     }
@@ -1168,6 +1242,8 @@ sent! {
         says: String,
         by: String,
         at: String,
+        ;
+        reviews: HandleReviews,
     }
 
     /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
@@ -1185,7 +1261,7 @@ sent! {
         id: Id,
         title: String,
         ;
-        /// What is different after it, in the words of its kind.
+        /// What is different after it, in the words of its artifact type.
         changes: String,
         artifact_id: Id,
         /// The title of that.
@@ -1218,6 +1294,11 @@ sent! {
         /// The phase whose agent made the change. Only that one can repair something. Absent if there is
         /// none.
         made_by: Id,
+        /// All steps of the group, including any without a word.
+        reviewer_ids: Vec<Id>,
+        complete: bool,
+        /// An approval with at least one shared try left.
+        round: i64,
     }
 
     struct ChangeFinding {
@@ -1329,6 +1410,8 @@ sent! {
         /// What the newest approval chose. False if there is none.
         on: bool,
         ;
+        /// One of the reviews of this phase. At least one stays on.
+        review_group: String,
         /// What the design recommends. Absent if nobody said anything. It switches nothing on.
         advice: OptionalAdvice,
         /// Why the next approval cannot choose otherwise.
@@ -1346,6 +1429,7 @@ sent! {
         generation: i64,
         read_only: bool,
         ;
+        shares_agent: bool,
         part_of: String,
         /// Only if the task has several changes, see `TaskChange.id`.
         change_id: Id,
@@ -1414,8 +1498,10 @@ sent! {
         /// Send it back with Finish, or with one that comes after it.
         shown: SendingShown,
         state: SendingState,
-        /// The accepted result that it has. The task can have a later one.
+        /// The result it was sent for.
         result_id: Id,
+        /// It holds the current accepted result, even after a second review of the same work.
+        holds_accepted: bool,
         host: String,
         repository: String,
         base: String,
@@ -1437,12 +1523,12 @@ sent! {
         onto: bool,
         /// It was opened as a draft, or should be.
         draft: bool,
-        /// The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+        /// The approved design let Orchard send it, and this change has no accepted result yet.
         /// `result_id` can then be one that waits for its checks, or that was sent back.
         before_yes: bool,
         /// The save whose files it has, as in `PhaseResult.commit`.
         work: String,
-        /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
+        /// It is open, and an artifact type that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
         /// The right of the owner that sent it without a tap, in the words that they said yes to.
@@ -1467,6 +1553,57 @@ sent! {
 
     struct LeftBranch { host: String, repository: String, branch: String, }
 
+    /// The name of a workflow step and the suggested model. Only the Lead can suggest an account.
+    struct SuggestedModel {
+        step: String,
+        model: String,
+        ;
+        account_id: Id,
+    }
+
+    /// What a design approval can start with these switches. Each count is indexed
+    /// by the number of retries. A new change borrows the IDs of its templates.
+    struct ApprovalPlan {
+        available: Vec<Id>,
+        open: Vec<Id>,
+        copies: Vec<ApprovalCopy>,
+        runs: Vec<i64>,
+        reviewers: i64,
+        review_runs: Vec<i64>,
+        changes: usize,
+        ;
+        /// Removed changes that this approval brings back with no more steps.
+        returning: Vec<Id>,
+        effects: Vec<AcceptanceEffect>,
+        busy: bool,
+    }
+
+    struct ApprovalCopy {
+        title: String,
+        steps: Vec<Id>,
+    }
+
+    /// The Host resolves a proposed step before showing it and again at approval.
+    struct StepPlan {
+        phase_id: Id,
+        source: String,
+        account_id: Id,
+        may_spend: bool,
+        ;
+        asks: Asks,
+        missing: bool,
+        needs_full_name: bool,
+        blocked: String,
+    }
+
+    struct PlannedAgent {
+        phase_id: Id,
+        account_id: Id,
+        ;
+        same: bool,
+        asks: Asks,
+    }
+
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
     /// waits or the account change, or if the task is dropped.
     struct StartsItself {
@@ -1486,6 +1623,8 @@ sent! {
         /// When the next of them starts and what comes after a no, in sentences.
         says: String,
         ;
+        upcoming: Vec<StepPlan>,
+        agents: Vec<PlannedAgent>,
         /// What each of them asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
@@ -2357,7 +2496,7 @@ sent! {
         questions: i64,
         /// Of `approve_design`, if nobody reviewed the newest version.
         unreviewed: Unreviewed,
-        /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
+        /// Why somebody proposed the action, in the words of an agent or an artifact type. Show it as a quote.
         why: String,
         /// What the worker said or did last, while it is at work.
         step: LatestStep,
@@ -2396,7 +2535,7 @@ sent! {
         /// How many runs wait until the owner looked for an agent that a plugin started.
         /// `GET /api/left-runs` has them.
         left_runs: i64,
-        /// The kinds of artifacts whose files changed since the owner agreed, while something of them is
+        /// The artifact types whose files changed since the owner agreed, while something of them is
         /// linked. `GET /api/kinds` has them.
         kinds: Vec<Id>,
         /// The projects in which a message to the Lead waits for a tap of the owner, because
@@ -2413,6 +2552,9 @@ sent! {
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
+        ;
+        /// One question about automatic actions on open pull requests published before the update.
+        earlier: Vec<EarlierPublication>,
     }
 
     struct WaitsThere {
@@ -2630,6 +2772,23 @@ sent! {
         at: String,
     }
 
+    struct ActionComparison {
+        rows: Vec<ActionRow>,
+        ;
+        shown: String,
+        changed: String,
+    }
+
+    struct ActionRow {
+        step: String,
+        action: String,
+        title: String,
+        workflow: String,
+        task: String,
+        ;
+        source: String,
+    }
+
     struct ProposalLine {
         /// Its name inside the list.
         key: String,
@@ -2642,6 +2801,7 @@ sent! {
         approves: bool,
         waits: Vec<ProposalWait>,
         ;
+        limits: ActionComparison,
         /// Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
         /// steps for that.
         is_brief: bool,
@@ -2692,6 +2852,8 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        version: String,
+        stale: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -2706,6 +2868,9 @@ sent! {
         /// Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
         phases: Vec<String>,
         ;
+        suggested_models: Vec<SuggestedModel>,
+        /// Once accepted, the owner's exceptions. Here phaseId is the step name, as in the tap.
+        agents: Vec<PlannedAgent>,
         /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
         /// project. Once the list is accepted, the one that the owner took.
         account_id: Id,
@@ -2733,6 +2898,8 @@ sent! {
         ;
         /// What goes beyond the usual restrictions, to show before starting work.
         extra_access: String,
+        /// Only a tap on Start or Continue can try this account despite the command warning.
+        command_warning: String,
         why: String,
         /// True while the tool has not said anything definite yet. Until then nothing is known about it.
         asking: bool,
@@ -2998,6 +3165,19 @@ sent! {
 
     struct BundlePart { part: PartKind, name: String, description: String, }
 
+    struct WorkflowCopy {
+        scope: String,
+        revision: i64,
+        source: String,
+        flow: Workflow,
+        step_ids: Vec<String>,
+        removable: Vec<String>,
+        changes: Vec<WorkflowChange>,
+        ;
+        target: String,
+        blocked: String,
+    }
+
     struct Workflow {
         id: Id,
         name: String,
@@ -3023,12 +3203,15 @@ sent! {
         read_only: bool,
         skills: Vec<String>,
         ;
+        actions: Vec<ActionRow>,
         /// The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
         /// the workflow is a flat list.
         part_of: String,
         /// Present if the agent of that phase does it, in one conversation with the other steps there that
         /// have this. Any other step has an agent of its own.
         shares_agent: bool,
+        /// Reviews the same commit as the other steps of its phase.
+        parallel: bool,
         /// Present if it comes before the approval: it designs, or reviews a design.
         designs: bool,
         /// Present if it is the independent review, which ends with a word.
@@ -3261,7 +3444,7 @@ sent! {
         /// What one reads now at the pull request that it goes onto. This tap does not change it, so
         /// say that the owner should look if it still fits.
         stays: StaysThere,
-        /// How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+        /// How the artifact type in `sends.becomes` opens it, with everything that the owner changed about that
         /// for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
         /// change it. Absent if GitHub's program `gh` opens it, or if it is open already.
         create: KindAction,
@@ -3332,7 +3515,7 @@ sent! {
     }
 
     struct CreateChoice {
-        /// The account, the kind and exactly what the actions in the sentence do.
+        /// The account, the artifact type and exactly what the actions in the sentence do.
         shown: String,
         who: WhoMay,
         draft: bool,
@@ -3464,23 +3647,23 @@ pub struct Sends {
     /// too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands_on: Option<String>,
-    /// The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+    /// The artifact type whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
     /// this opens nothing new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub becomes: Option<Becomes>,
 }
 
-/// Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
-/// kind counts for it.
+/// Once it is open, the task has it as an artifact of this artifact type, and whatever the owner chose for that
+/// artifact type counts for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Becomes {
     pub kind_id: Id,
     pub title: String,
-    /// The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already.
+    /// The program of the artifact type opens it. Otherwise GitHub's program `gh` does, or it is open already.
     pub opens: bool,
-    /// Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`.
+    /// Stands for how that artifact type opens it there, so a yes is one to exactly that. Only with `opens`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
     /// What a rule of the owner lets happen there without another tap.
@@ -3744,6 +3927,14 @@ received! {
         was: Option<HowToTry>,
     }
 
+    struct SaveWorkflow {
+        request_id: RequestId,
+        base: String,
+        restore: Option<String>,
+        compared: String,
+        steps: Option<Vec<EditedStep>>,
+    }
+
     /// Starts nothing. It is only for results that come after it, of tasks that keep exactly this
     /// text of the workflow. Without a Lead nobody can choose it.
     struct SetAccepts {
@@ -3834,6 +4025,7 @@ received! {
 
     struct BringBack {
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         /// `Task.leftOut.id` as on screen.
         left_out: Id,
     }
@@ -3842,8 +4034,8 @@ received! {
         host: String,
         repository: String,
         branch: String,
-        /// Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
-        /// the only kind that can, and otherwise `gh`.
+        /// Who opens its pull requests: the ID of an artifact type that can, or `gh`. Absent lets Orchard take
+        /// the only artifact type that can, and otherwise `gh`.
         opens: Option<String>,
     }
 
@@ -3958,6 +4150,7 @@ received! {
 
     /// The owner lets agents design from a brief. It approves nothing.
     struct AcceptBrief {
+        limits: Option<String>,
         request_id: RequestId,
         /// `Designing.brief.number` on screen.
         revision: i64,
@@ -3978,8 +4171,29 @@ received! {
         starts_itself: Option<ByItself>,
     }
 
+    /// A separate permission for this builder to read reviews on the draft approved with it.
+    #[derive(Serialize)]
+    struct HandleReviews {
+        phase_id: Id,
+        account_id: Id,
+        /// Individually chosen writers. Never everyone.
+        reviewers: Vec<Id>,
+        /// Across all conversations on this draft, from 1 to 10.
+        starts: i64,
+        /// Answered rounds per conversation, from 1 to 3.
+        rounds: i64,
+        /// May reopen accepted work for small requests inside the approved design, using the task’s tries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repair: Option<bool>,
+        /// May post the builder’s answers to this draft.
+        answer: bool,
+    }
+
     struct Approval {
+        reviews: Option<HandleReviews>,
+        limits: Option<String>,
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         effects: Option<Vec<AcceptanceFact>>,
         revision: i64,
         /// The newest revision on screen. Approving an older one is possible, but never by
@@ -4016,6 +4230,7 @@ received! {
         /// `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
         /// several changes.
         changes: Option<ReadChanges>,
+        behind: Option<String>,
     }
 
     struct ReadChanges {
@@ -4033,18 +4248,49 @@ received! {
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }
 
+    /// Put the earlier result back on the task for a fresh decision.
+    struct LeaveRepair {
+        request_id: RequestId,
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
+
     /// Nothing more of the task goes to its place without a tap.
     struct EndDrafts {
         request_id: RequestId,
         /// `AllowsDrafts.number` on screen.
         number: i64,
+        /// Withdraw only review starts and replies, keeping draft publication independent.
+        reviews_only: Option<bool>,
     }
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
 
+    /// The choice the Host resolved, before a short model name became a full one.
+    struct StepChoice {
+        phase_id: Id,
+        step_name: Option<String>,
+        project_id: Option<Id>,
+        source: String,
+        account_id: Id,
+        model: Option<String>,
+        effort: Option<String>,
+    }
+
+    /// The complete choice on screen for a step that differs from the task.
+    struct StepAgent {
+        phase_id: Id,
+        account_id: Id,
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+    }
+
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
     /// from its save.
     struct ByItself {
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         account_id: Id,
         /// Each with `Phase.run.generation` on screen, or 0.
         phases: Vec<SeenWorker>,
@@ -4074,6 +4320,9 @@ received! {
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        keep: Option<bool>,
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         request_id: RequestId,
         account_id: Id,
         /// Each with 0, because none had a worker on screen.
@@ -4207,6 +4456,8 @@ received! {
 
     struct Start {
         request_id: RequestId,
+        /// The command warning shown beside Try anyway, for this run alone.
+        command_warning: Option<String>,
         account_id: Id,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
@@ -4235,6 +4486,8 @@ received! {
 
     struct Continue {
         request_id: RequestId,
+        /// The command warning shown beside Try anyway, for this run alone.
+        command_warning: Option<String>,
         account_id: Id,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
@@ -4331,6 +4584,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// Whether this tap finishes the change, even when it sends nothing.
+        finishes: Option<bool>,
         /// The effects of this choice on the final result. Absent means none.
         effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.
@@ -4351,6 +4606,13 @@ received! {
     /// Refused if this is not the newest review of what the phase made any more.
     struct SendFindings {
         /// `ChangeReview.resultId`.
+        review_id: Id,
+        chosen: Vec<FindingChosen>,
+        others: Option<Vec<OtherReview>>,
+        round: Option<i64>,
+    }
+
+    struct OtherReview {
         review_id: Id,
         chosen: Vec<FindingChosen>,
     }
@@ -4715,6 +4977,7 @@ received! {
 
     /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
+        limits: Option<Vec<String>>,
         request_id: RequestId,
         proposal: i64,
         /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
@@ -4757,6 +5020,9 @@ received! {
     }
 
     struct LineStart {
+        /// Here phaseId is the step name.
+        choices: Option<Vec<StepChoice>>,
+        agents: Option<Vec<StepAgent>>,
         key: String,
         account_id: Id,
         /// `Account.kind` and `Account.signedIn` on screen.
@@ -4924,5 +5190,58 @@ received! {
         goes_on: Option<Vec<SeenWorker>>,
         /// `Allowing.later` on screen. Refused if it is true by now and was not there.
         later: Option<bool>,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EditedStep {
+    #[cfg_attr(test, ts(optional, rename = "askMe"))]
+    pub ask_me: Option<Vec<String>>,
+    #[cfg_attr(test, ts(optional))]
+    pub id: Option<String>,
+    pub name: String,
+    pub lane: String,
+    pub purpose: String,
+    pub proof: String,
+}
+
+// Keep the step name in refusals for fields (such as roles) that the owner cannot edit.
+impl<'de> Deserialize<'de> for EditedStep {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            #[serde(rename = "askMe")]
+            ask_me: Option<Vec<String>>,
+            id: Option<String>,
+            name: String,
+            lane: String,
+            purpose: String,
+            proof: String,
+            #[serde(flatten)]
+            other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+        }
+        let Fields {
+            ask_me,
+            id,
+            name,
+            lane,
+            purpose,
+            proof,
+            other,
+        } = Fields::deserialize(d)?;
+        if let Some(field) = other.keys().next() {
+            return Err(serde::de::Error::custom(format!(
+                "{name} cannot change {field}"
+            )));
+        }
+        Ok(Self {
+            ask_me,
+            id,
+            name,
+            lane,
+            purpose,
+            proof,
+        })
     }
 }

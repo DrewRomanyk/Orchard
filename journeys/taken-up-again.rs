@@ -34,7 +34,7 @@ const REOPENED: &str = "You opened earlier work again meanwhile.";
 const APPROVED: &str = "You approved another brief meanwhile.";
 const ALLOWED: &str = "You allowed its account without a limit meanwhile.";
 
-/// What an agent waits for. The kind says of the second one that a task only observes it, so without the wait
+/// What an agent waits for. The artifact type says of the second one that a task only observes it, so without the wait
 /// nobody would get it.
 const EVENTS: [&str; 2] = ["signed", "longer"];
 
@@ -112,7 +112,7 @@ impl Waits {
     async fn rests(&self, store: &Store, why: &str) -> Result<()> {
         host_looks(store).await?;
         assert_eq!(store.to_continue("home").await?, []);
-        let went = store.continue_awaited(&self.run, order()).await?;
+        let went = store.continue_awaited(&self.run, order(), None).await?;
         assert_eq!(went.unwrap_err(), Refusal::Outdated);
         let wait = store.news_waits("home", Some(&self.task)).await?.remove(0);
         assert_eq!(wait.why.as_deref(), Some(why));
@@ -259,7 +259,10 @@ async fn an_agent_that_the_owner_started_since_may_wait_and_go_on() -> Result<()
     assert_eq!(ready, BTreeSet::from([other.task, waits.task.clone()]));
 
     // It goes on. That its news came stays true, whatever happens to the task afterwards.
-    store.continue_awaited(&waits.run, order()).await?.unwrap();
+    store
+        .continue_awaited(&waits.run, order(), None)
+        .await?
+        .unwrap();
     desk.drop(&waits.task).await?;
     desk.take_up(&waits.task).await?;
     let came = sqlx::query_scalar::<_, bool>("SELECT by_news FROM news_waits WHERE phase=?");
@@ -661,7 +664,7 @@ async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
         later.is_shown(store).await?;
         host_looks(store).await?;
         assert_eq!(store.to_continue("home").await?, []);
-        let went = store.continue_awaited(&next.worker, order()).await?;
+        let went = store.continue_awaited(&next.worker, order(), None).await?;
         assert_eq!(went.unwrap_err(), Refusal::Outdated);
     }
     Ok(())
@@ -1209,7 +1212,7 @@ async fn cancelled_with_backlog(event: &'static str) -> Result<()> {
     );
     assert_eq!(host_looks(store).await?, [a.phase]);
     let resumed = store
-        .continue_awaited(&next.worker, order())
+        .continue_awaited(&next.worker, order(), None)
         .await?
         .unwrap();
     let both = store.lease(&resumed.worker, order().policy).await?.unwrap();
@@ -1244,5 +1247,219 @@ async fn an_older_wait_hears_new_events_even_without_a_new_reading() -> Result<(
         .execute(&desk.raw)
         .await?;
     assert_eq!(host_looks(&desk.store).await?, [a.phase]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_task_asks_again_when_the_sign_in_changed() -> Result<()> {
+    use orchard_store::SignIn;
+    let desk = free().await?;
+    let store = &desk.store;
+    store
+        .observed_person("home", "codex", SignIn::In(None))
+        .await?;
+    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    store.observed_person("home", "codex", SignIn::Out).await?;
+    store
+        .observed_person("home", "codex", SignIn::In(None))
+        .await?;
+    waits.news_comes(store).await?;
+    host_looks(store).await?;
+    let ready = store.to_continue("home").await?;
+    let next = store.continue_awaited(&waits.run, order(), None).await?;
+    assert!(next.is_err(), "listed {}, got {next:?}", ready.len());
+    assert!(ready.is_empty());
+    let view = store.news_waits("home", Some(&waits.task)).await?.remove(0);
+    assert_eq!(
+        view.check_account,
+        Some(orchard_store::CheckSignIn::SignedOut("Codex".into()))
+    );
+    waits.is_told_once(&desk).await
+}
+
+#[tokio::test]
+async fn the_same_person_can_continue_after_a_restart() -> Result<()> {
+    use orchard_store::SignIn;
+    let mut desk = free().await?;
+    let task = desk.ready("A").await?;
+    let first = SignIn::In(Some("one".into()));
+    desk.store
+        .observed_person("home", "codex", first.clone())
+        .await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    desk.store.runs_for(&worker, "one").await?;
+    let waits = Waits::with(&desk, task, worker, 0, "signed").await?;
+    waits.news_comes(&desk.store).await?;
+    host_looks(&desk.store).await?;
+    assert_eq!(desk.store.to_continue("home").await?.len(), 1);
+    desk.store
+        .observed_person("home", "codex", SignIn::Out)
+        .await?;
+    desk.restart().await?;
+    let store = &desk.store;
+    for sign_in in [
+        SignIn::Out,
+        SignIn::In(None),
+        SignIn::In(Some("two".into())),
+    ] {
+        store.observed_person("home", "codex", sign_in).await?;
+        assert!(store.to_continue("home").await?.is_empty());
+        assert_eq!(
+            store
+                .continue_awaited(&waits.run, order(), Some("one"))
+                .await?
+                .unwrap_err(),
+            Refusal::Outdated
+        );
+    }
+    store.observed_person("home", "codex", first).await?;
+    assert_eq!(store.to_continue("home").await?.len(), 1);
+    let next = store
+        .continue_awaited(&waits.run, order(), Some("one"))
+        .await?
+        .unwrap();
+    store.runs_for(&next.worker, "one").await?;
+    assert_eq!(store.sign_in_change(&next.worker).await?, None);
+    assert_eq!(
+        events(&store.lease(&next.worker, order().policy).await?.unwrap()),
+        ["signed"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_keeps_its_sign_in_until_the_next_run_begins() -> Result<()> {
+    use orchard_store::SignIn;
+    let desk = free().await?;
+    let store = &desk.store;
+    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    waits.news_comes(store).await?;
+    host_looks(store).await?;
+    store
+        .observed_person("home", "codex", SignIn::Uncertain)
+        .await?;
+    store
+        .observed_person("home", "codex", SignIn::In(None))
+        .await?;
+    let next = store
+        .continue_awaited(&waits.run, order(), None)
+        .await?
+        .unwrap();
+    store
+        .save_account("home", "another", "Another", AccountKind::Codex)
+        .await?;
+    store
+        .observed_person("home", "another", SignIn::Out)
+        .await?;
+    assert_eq!(store.sign_in_change(&next.worker).await?, None);
+    for sign_in in [SignIn::Out, SignIn::Out, SignIn::In(None)] {
+        store.observed_person("home", "codex", sign_in).await?;
+        assert_eq!(
+            store.sign_in_change(&next.worker).await?,
+            Some(orchard_store::CheckSignIn::SignedOut("Codex".into()))
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT sign_outs FROM accounts WHERE id='codex'")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_earlier_wait_asks_once_and_keeps_the_news() -> Result<()> {
+    let mut desk = free().await?;
+    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    sqlx::raw_sql(
+        "ALTER TABLE runs DROP COLUMN sign_outs;
+        ALTER TABLE accounts DROP COLUMN sign_outs; ALTER TABLE accounts DROP COLUMN signed_out;
+        ALTER TABLE accounts DROP COLUMN observed_person; PRAGMA user_version=105;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
+    waits.news_comes(&desk.store).await?;
+    host_looks(&desk.store).await?;
+    assert!(desk.store.to_continue("home").await?.is_empty());
+    let wait = desk
+        .store
+        .news_waits("home", Some(&waits.task))
+        .await?
+        .remove(0);
+    assert_eq!(
+        wait.check_account,
+        Some(orchard_store::CheckSignIn::Earlier)
+    );
+    waits.is_told_once(&desk).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_keeps_the_last_name_when_the_tool_says_nothing_more() -> Result<()> {
+    use orchard_store::{CheckSignIn, SignIn};
+    for separate in [false, true] {
+        let mut desk = free().await?;
+        let task = desk.ready("A").await?;
+        let worker = done(desk.start(&task, 0).await?).worker;
+        if separate {
+            desk.store.runs_known_as(&worker, "kim", true).await?;
+        } else {
+            desk.store.runs_for(&worker, "kim").await?;
+        }
+        let waits = Waits::with(&desk, task, worker, 0, "signed").await?;
+        waits.news_comes(&desk.store).await?;
+        host_looks(&desk.store).await?;
+        let person = (!separate).then_some("kim");
+        for name in [Some("lee"), None, Some("kim")] {
+            let primary = if separate {
+                None
+            } else {
+                name.map(str::to_owned)
+            };
+            desk.store
+                .observed_person("home", "codex", SignIn::In(primary))
+                .await?;
+            if separate {
+                desk.store.observed_name("home", "codex", name).await?;
+            }
+            if name == Some("kim") {
+                assert_eq!(desk.store.to_continue("home").await?.len(), 1);
+                let next = desk
+                    .store
+                    .continue_awaited(&waits.run, order(), person)
+                    .await?
+                    .unwrap();
+                assert_eq!(
+                    events(
+                        &desk
+                            .store
+                            .lease(&next.worker, order().policy)
+                            .await?
+                            .unwrap()
+                    ),
+                    ["signed"]
+                );
+            } else {
+                assert!(desk.store.to_continue("home").await?.is_empty());
+                assert_eq!(
+                    desk.store
+                        .continue_awaited(&waits.run, order(), person)
+                        .await?
+                        .unwrap_err(),
+                    Refusal::Outdated
+                );
+                let view = desk
+                    .store
+                    .news_waits("home", Some(&waits.task))
+                    .await?
+                    .remove(0);
+                assert_eq!(
+                    view.check_account,
+                    Some(CheckSignIn::Another("Codex".into()))
+                );
+                desk.restart().await?;
+            }
+        }
+    }
     Ok(())
 }

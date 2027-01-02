@@ -372,14 +372,7 @@ async fn begin(
     if is_moved || (one.edits > 0) != now.edits.is_some() {
         return Ok(Err(Over::Edits));
     }
-    if !is_same_person(
-        tx,
-        space,
-        &one.account,
-        (signed_in.as_deref(), now.signed_in),
-    )
-    .await?
-    {
+    if !is_same_person(tx, old, &one.account, (signed_in.as_deref(), now.signed_in)).await? {
         return Ok(Err(Over::SignedIn));
     }
     // It can have found the limit with its last words.
@@ -391,7 +384,7 @@ async fn begin(
         RunFor::Lead { project } => For::Lead(project),
         RunFor::Thread => For::Thread,
         // Nobody can write to it, so nobody interrupts it.
-        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
+        RunFor::ReviewRequest { .. } | RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
     };
     match dispatch(
         tx,
@@ -455,7 +448,7 @@ async fn begin(
             allow_time(tx, &handed.worker).await?;
             handed
         }
-        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
+        RunFor::ReviewRequest { .. } | RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
         RunFor::Thread => {
             let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
             // The commit that it read so far. Another one would contradict its conversation.
@@ -521,7 +514,7 @@ pub(crate) async fn give(
         return Ok(Err(Refusal::AtLimit));
     }
     let people = (signed_in.as_deref(), now.signed_in);
-    if !is_same_person(tx, space, &account, people).await? {
+    if !is_same_person(tx, worker, &account, people).await? {
         return Ok(Err(Refusal::SomebodyElse));
     }
     if !goes_on_after(tx, worker).await? {
@@ -548,16 +541,19 @@ pub(crate) async fn give(
 /// Whether whoever pays now is who paid for the run.
 async fn is_same_person(
     tx: &mut SqliteConnection,
-    space: &str,
+    worker: &Worker,
     account: &str,
     (then, now): (Option<&str>, Option<&str>),
 ) -> Result<bool> {
+    if then != now || !crate::workers::same_sign_in(tx, worker).await? {
+        return Ok(false);
+    }
     let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
-        .bind(space)
+        .bind(&worker.space)
         .bind(account)
         .fetch_one(tx)
         .await?;
-    Ok(then == now && (then.is_some() || !kind_named(&kind).says_who()))
+    Ok(then.is_some() || !kind_named(&kind).says_who())
 }
 
 /// False if there was none that waits.

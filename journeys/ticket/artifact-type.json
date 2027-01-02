@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "name": "acme/ticket",
+  "version": "1.0.0",
+  "title": "Ticket",
+  "description": "A ticket of a made-up company, in a file.",
+  "command": ["node", "./main.mjs"],
+  "place": { "title": "Board", "example": "acme/shop" },
+  "settings": [
+    { "name": "column_in_review", "title": "Column for “In review”", "type": "text", "value": "In review" },
+    { "name": "column_done", "title": "Column for “Done”", "type": "text", "value": "Done" }
+  ],
+  "finds": [{ "says": "The full path of its file", "example": "/home/kim/menu.ticket.json", "starts": ["/"] }],
+  "fields": [
+    { "name": "state", "title": "State", "type": "choice", "values": ["open", "in_review", "done"], "valueTitles": { "in_review": "in review" } },
+    { "name": "ready", "title": "Ready", "type": "yes_no" },
+    { "name": "agreed", "title": "All agreed", "type": "yes_no" }
+  ],
+  "entries": [{ "name": "comment", "title": "Comment" }],
+  "events": [{ "name": "moved", "says": "It moved", "when": { "field": "state", "changes": true }, "suggests": "observe" }],
+  "actions": [
+    {
+      "name": "finish",
+      "title": "Finish",
+      "says": "Moves it to the last column.",
+      "input": [],
+      "changes": "It is done.",
+      "protects": "It is as you saw it.",
+      "risk": "Nobody can open it again.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": false,
+      "always": [{ "field": "ready", "is": true }, { "field": "agreed", "is": true }],
+      "possibleIf": [{ "field": "state", "is": "open" }],
+      "sets": ["state"]
+    },
+    {
+      "name": "move",
+      "title": "Move",
+      "says": "Moves it to a column.",
+      "input": [{ "name": "to", "title": "Column", "type": "choice", "values": ["open", "in_review", "done"] }],
+      "changes": "It stands in {to}.",
+      "protects": "It is as you saw it.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true,
+      "sets": ["state"]
+    },
+    {
+      "name": "comment",
+      "effect": "comment",
+      "title": "Write a comment",
+      "says": "Adds a comment.",
+      "input": [{ "name": "text", "title": "Text", "type": "long_text" }],
+      "changes": "This stands there: {text}",
+      "protects": "It is as you saw it.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": true,
+      "canAsk": true
+    },
+    {
+      "name": "delete",
+      "title": "Delete",
+      "says": "Throws it away.",
+      "input": [],
+      "changes": "It is gone.",
+      "protects": "It is as you saw it.",
+      "didIt": true,
+      "seenByOthers": true,
+      "canBeUndone": false
+    }
+  ],
+  "moments": ["result_accepted"],
+  "reaches": ["Reads and writes the files that you name."]
+}

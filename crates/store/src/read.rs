@@ -104,6 +104,8 @@ pub enum AskAfterLimit {
 #[derive(Default)]
 pub struct LimitWaits {
     pub by_account: BTreeMap<String, Vec<LimitWait>>,
+    /// Phase, task and replacement account that waits for sign-in instead of the old reset.
+    pub sign_ins: BTreeMap<String, (String, String)>,
     asks: BTreeMap<String, (i64, AskAfterLimit)>,
     starts: BTreeMap<String, (i64, String)>,
 }
@@ -262,7 +264,7 @@ pub struct ProposedToTry {
     pub title: String,
 }
 
-/// GitHub's own program. No kind has this name, because each has a slash in it.
+/// GitHub's own program. No artifact type has this name, because each has a slash in it.
 pub const GH: &str = "gh";
 
 /// A branch on GitHub, or on a GitHub of a company.
@@ -272,7 +274,7 @@ pub struct UpstreamView {
     /// The owner and the name, such as `tide/timer`.
     pub repository: String,
     pub branch: String,
-    /// Who opens its pull requests, if the owner chose that: the name of a kind, or [`GH`].
+    /// Who opens its pull requests, if the owner chose that: the name of an artifact type, or [`GH`].
     pub opens: Option<String>,
 }
 
@@ -298,6 +300,7 @@ pub struct LeadView {
     pub phase: String,
     pub account: String,
     pub starts_itself: bool,
+    pub sign_in_notice: Option<&'static str>,
     pub asks: Asks,
     pub status: LeadStatus,
     /// The last run is over or cut off and not settled, so no other one can start.
@@ -507,6 +510,7 @@ pub struct PhaseLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
+    pub missed_replies: BTreeMap<i64, String>,
     /// See [`TaskLine::short_name`].
     pub short_name: String,
     pub project: String,
@@ -586,8 +590,10 @@ pub struct PhaseSummary {
     pub request_checks: Stands,
     /// A pass on this commit still needs another reading. It grants nothing yet.
     pub confirming_request_checks: bool,
+    pub request_place_rest: Option<&'static str>,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
+    pub repair_stop: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -627,6 +633,14 @@ pub struct TaskView {
     pub optional: Vec<OptionalView>,
 }
 
+/// A change left out of the current design has no visible phases. Its accepted
+/// result and commit still count if the next approval brings it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedStep {
+    pub id: String,
+    pub commit: String,
+}
+
 /// One change of a task, with a pull request of its own. See decision 024.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineView {
@@ -641,6 +655,8 @@ pub struct LineView {
     pub is_merged: bool,
     /// The merge counts for order. The work itself can be open again.
     pub merge_settled: bool,
+    /// The accepted result that would count if the owner leaves out the remaining steps.
+    pub ending: Option<FinishedStep>,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
     /// What was sent to the place of the project.
@@ -1382,6 +1398,13 @@ impl Store {
                         WHERE w.space=r.space AND w.phase=r.phase))
             SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
                 r.generation, r.limited_until, unixepoch(r.ended_at) AS ended,
+                (SELECT coalesce(s.agent, approval.account)
+                    FROM beforehand_phases s JOIN beforehand approval USING(number)
+                    WHERE approval.space=t.space AND approval.task=t.id
+                    AND s.space=r.space AND s.phase=r.phase AND s.follows=r.generation
+                    AND approval.ended IS NULL AND s.retired=0 AND s.request_stop IS NULL
+                    AND s.unidentified<>0 AND coalesce(s.agent, approval.account)<>r.account
+                    ORDER BY s.number DESC LIMIT 1) AS replacement,
                 (SELECT h.project FROM held_tasks h WHERE h.space=t.space AND h.task=t.id) AS paused
             FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
             JOIN tasks t ON t.space=p.space AND t.id=p.task
@@ -1394,8 +1417,15 @@ impl Store {
             ORDER BY t.rowid, p.position"
         ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
         // A pause keeps the time to ask, unless another start has already replaced that wait.
+        let mut waits = LimitWaits::default();
         let mut paused = BTreeSet::new();
         for row in &rows {
+            // A sign-in wait leaves the approval in force but removes it from the dispatch queue.
+            if let Some(account) = row.try_get::<Option<String>, _>("replacement")? {
+                let phase: String = row.try_get("phase")?;
+                starts.insert(phase.clone(), row.try_get("generation")?);
+                waits.sign_ins.insert(phase, (row.try_get("id")?, account));
+            }
             if let Some(project) = row.try_get::<Option<&str>, _>("paused")? {
                 paused.insert(project);
             }
@@ -1425,7 +1455,6 @@ impl Store {
             .await?;
         let turns = turns(&mut tx, space, &hits, None).await?;
         let status: BTreeMap<_, _> = turns.into_iter().flat_map(|one| one.phases).collect();
-        let mut waits = LimitWaits::default();
         for row in &rows {
             let phase: String = row.try_get("phase")?;
             let waiting = if let Some((account, model, why)) = pending.remove(&phase) {
@@ -1558,15 +1587,15 @@ impl Store {
 
     /// The workflow, as JSON, that each task keeps which is not over, and how many keep exactly this one. The
     /// texts are long, so only the pages of the workflows ask for them.
-    pub async fn workflows_in_use(&self, space: &str) -> Result<Vec<(String, i64)>> {
+    pub async fn workflows_in_use(&self, space: &str) -> Result<Vec<(String, String, i64)>> {
         let mut tx = self.0.begin().await?;
         let tasks = lines(&mut tx, space, None).await?;
         let is_over = |task: &TaskLine| matches!(task.stage, Stage::Done | Stage::Dropped);
         let open = tasks.iter().filter(|task| !task.archived && !is_over(task));
         let open: Vec<_> = open.map(|task| &task.id).collect();
         sqlx::query_as(
-            "SELECT snapshot, count(*) FROM tasks
-                WHERE space=?1 AND id IN (SELECT value FROM json_each(?2)) GROUP BY snapshot",
+            "SELECT project, snapshot, count(*) FROM tasks
+                WHERE space=?1 AND id IN (SELECT value FROM json_each(?2)) GROUP BY project,snapshot",
         )
         .bind(space)
         .bind(json(&open))
@@ -1746,12 +1775,13 @@ impl Store {
 
     /// Where a phase belongs.
     pub async fn place(&self, space: &str, phase: &str) -> Result<Option<RunFor>> {
-        let found =
-            sqlx::query_as("SELECT project,task,rollout FROM phases WHERE space=? AND id=?")
-                .bind(space)
-                .bind(phase)
-                .fetch_optional(&self.0)
-                .await?;
+        let found = sqlx::query_as(
+            "SELECT project,task,rollout,review_task FROM phases WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&self.0)
+        .await?;
         Ok(found.map(is_for))
     }
 
@@ -2021,6 +2051,17 @@ pub(crate) struct Turn {
     pub task: String,
     pub phases: BTreeMap<String, Status>,
     pub lines: BTreeMap<String, Option<String>>,
+    groups: BTreeMap<String, Option<String>>,
+}
+
+impl Turn {
+    pub fn peers(&self, a: &str, b: &str) -> bool {
+        self.lines.get(a) == self.lines.get(b)
+            && self
+                .groups
+                .get(a)
+                .is_some_and(|g| g.is_some() && Some(g) == self.groups.get(b))
+    }
 }
 
 /// Only the steps a pending approval or a run at its limit can still affect.
@@ -2035,7 +2076,7 @@ pub(crate) async fn turns(
         return Ok(vec![]);
     }
     let rows = sqlx::query(&format!(
-        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
+        "SELECT f.phase, {FACTS}, (SELECT p.part_of FROM phases p WHERE p.space=f.space AND p.id=f.phase AND p.parallel=1) AS review_group, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
         FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
         WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
             AND (?3 IS NULL OR f.project=?3)
@@ -2061,14 +2102,17 @@ pub(crate) async fn turns(
         let state = status(PhaseFacts::rules(row, look.as_ref())?);
         let phase: String = row.try_get("phase")?;
         let line = row.try_get("line")?;
+        let group = row.try_get("review_group")?;
         match tasks.last_mut() {
             Some(one) if one.task == task => {
                 one.lines.insert(phase.clone(), line);
+                one.groups.insert(phase.clone(), group);
                 one.phases.insert(phase, state);
             }
             _ => tasks.push(Turn {
                 task: task.to_owned(),
                 lines: BTreeMap::from([(phase.clone(), line)]),
+                groups: BTreeMap::from([(phase.clone(), group)]),
                 phases: BTreeMap::from([(phase, state)]),
             }),
         }
@@ -2083,7 +2127,8 @@ pub(crate) async fn lines(
     project: Option<&str>,
 ) -> Result<Vec<TaskLine>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
+        "SELECT p.id, p.name, p.project, CASE WHEN p.parallel THEN p.part_of END AS review_group,
+                (SELECT r.id FROM results r WHERE r.space=p.space
                 AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, (SELECT n.account FROM runs n
                 WHERE n.space=p.space AND n.phase=p.id ORDER BY n.generation DESC LIMIT 1) AS agent,
                 {FACTS}
@@ -2102,6 +2147,7 @@ pub(crate) async fn lines(
             row.try_get("result")?,
             row.try_get("left_out")?,
             ran.is_some(),
+            row.try_get("review_group")?,
             row.try_get("line")?,
         ))
     });
@@ -2223,6 +2269,7 @@ async fn lead(
             .map(MessageView::from)
             .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
+        sign_in_notice: lead.sign_in_notice,
         asks: lead.asks,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
@@ -2661,8 +2708,12 @@ impl ResultView {
 /// The changes of a task, each with what became of it.
 async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
     let rows = sqlx::query(
-        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out
-        FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
+            r.id AS ending, r.files AS ending_commit
+        FROM lines l LEFT JOIN results r ON r.space=l.space AND r.id=(
+            SELECT e.result FROM step_results e WHERE e.space=l.space AND e.line=l.id
+            ORDER BY e.position DESC LIMIT 1)
+        WHERE l.space=? AND l.task=? ORDER BY l.number",
     )
     .bind(space)
     .bind(task)
@@ -2685,6 +2736,13 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
             is_out,
             is_merged: merge.current(),
             merge_settled: merge.settled(),
+            ending: match row.try_get("ending")? {
+                Some(id) => Some(FinishedStep {
+                    id,
+                    commit: row.try_get("ending_commit")?,
+                }),
+                None => None,
+            },
             result: result.filter(|_| !is_out).map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,
@@ -2699,7 +2757,7 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
 }
 
 /// All tasks of a space, or one, with what a list shows of them.
-async fn summaries(
+pub(crate) async fn summaries(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
@@ -2727,6 +2785,7 @@ async fn summaries(
     let mut members = members(tx, space).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
+    let mut missed = crate::review_requests::missed_replies(tx, space, task).await?;
     let mut off = optional::off(tx, space, task).await?;
     let mut designing = briefs::read(tx, space, task).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
@@ -2747,6 +2806,7 @@ async fn summaries(
         let initiative = members.remove(&id);
         let project: String = row.try_get("project")?;
         Ok(TaskSummary {
+            missed_replies: missed.remove(&id).unwrap_or_default(),
             ranked: priorities.of_task(&id, initiative.as_deref(), &project),
             project,
             short_name: row.try_get("short_name")?,
@@ -2864,10 +2924,34 @@ async fn phase_summaries(
             Some(yes) => Some(request_checks::of_step(&mut *tx, space, yes, &id).await?),
             None => None,
         };
+        let after_limit = view(status, after.remove(&id));
+        let repair_stop = if let Some(limit) = &after_limit {
+            match limit.next {
+                crate::NextAfterLimit::Asks(crate::WhyAsks::Review(why)) => Some(why),
+                _ => None,
+            }
+        } else if matches!(
+            status,
+            Status::Stopped | Status::Continue | Status::Waits | Status::Asks
+        ) {
+            Box::pin(crate::review_requests::repair_stop(
+                tx,
+                space,
+                row.try_get("task")?,
+                &id,
+                row.try_get("generation")?,
+                None,
+            ))
+            .await?
+        } else {
+            None
+        };
         let phase = PhaseSummary {
+            repair_stop,
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
+            request_place_rest: request.as_ref().and_then(|one| one.place_rest),
             request_checks: request.map_or(Stands::NotThere, |one| one.stands),
             number: row.try_get("place")?,
             line: row.try_get("line")?,
@@ -2877,7 +2961,7 @@ async fn phase_summaries(
             told_at: row.try_get("told_at")?,
             told_last: row.try_get("told_last")?,
             run: runs.remove(&id),
-            after_limit: view(status, after.remove(&id)),
+            after_limit,
             result: results.remove(&id),
             id,
         };

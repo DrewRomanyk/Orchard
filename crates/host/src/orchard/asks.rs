@@ -1,6 +1,8 @@
 //! Which model a run asks for, and how hard it thinks. The owner chooses, in the tool's own words.
 //! Orchard never puts another one in the place of what they chose.
 
+use super::resolve_start::{Step, When, model_state, resolve_start};
+use orchard_core::beforehand::{Model, Moment};
 use orchard_runner::is_a_model;
 use orchard_store::{self as store, AccountView};
 
@@ -40,7 +42,7 @@ pub(super) enum For {
     /// the tool as it is, because the list can be older than the model.
     Tap,
     /// Later, while nobody looks on: the owner approves such a start now. A name that is not in the
-    /// list could be a mistake then. Without a list nobody knows, and the tool decides.
+    /// list could be a mistake then. A tool that resolves aliases must name the full target.
     Later,
     /// It is such a start. Only a list from this moment counts, because a model can have gone since.
     Start,
@@ -56,25 +58,39 @@ impl Orchard {
         asks: &store::Asks,
         when: For,
     ) -> Reply<()> {
-        if *asks == store::Asks::NOTHING {
-            return Ok(());
-        }
         for (name, what) in [(&asks.model, "a model"), (&asks.effort, "an effort")] {
             if let Some(name) = name.as_ref().filter(|name| !is_a_model(name)) {
                 let why = format!("{name:?} cannot be the name of {what}.");
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         }
-        let unfit = unfit(account, asks, when != For::Tap);
-        let (orchard, id) = (self.clone(), account.id.clone());
-        let look = move || {
-            let offered = match when {
-                For::Tap | For::Later => orchard.tools.models(&id),
-                For::Start => orchard.tools.models_for_a_start(&id, &unfit),
-            };
-            unfit(&offered.models)
+        let when = match when {
+            For::Tap => When::Tap,
+            For::Later => When::Confirm,
+            For::Start => When::Approved(Moment::Start),
         };
-        blocking(look).await?.map_or(Ok(()), |why| Err(no(why)))
+        let current = self.tools.show(account, &[]);
+        let asks = asks.clone();
+        let orchard = self.clone();
+        let look = move || {
+            let list = if asks == store::Asks::NOTHING {
+                vec![]
+            } else if matches!(when, When::Tap | When::Confirm) {
+                orchard.tools.models(&current.id).models
+            } else {
+                orchard
+                    .tools
+                    .models_for_a_start(&current.id, |list| unlisted(&current, list, &asks))
+                    .models
+            };
+            if matches!(when, When::Approved(_))
+                && let Some(why) = model_issue(&current, &list, &asks)
+            {
+                return Some(why);
+            }
+            unfit(&current, &asks, when)(&list).map(no)
+        };
+        blocking(look).await?.map_or(Ok(()), Err)
     }
 
     /// The same for a start that nobody taps, from what the tool said last. Look at this first, or a
@@ -84,13 +100,28 @@ impl Orchard {
         account: &AccountView,
         asks: &store::Asks,
     ) -> Reply<()> {
+        self.model_confirmed(account, asks).await.map(|_| ())
+    }
+
+    /// Dispatch can ask for a missing list. A preview must distinguish
+    /// that case from a list that actually confirms the model.
+    pub(super) async fn model_confirmed(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+    ) -> Reply<bool> {
         if *asks == store::Asks::NOTHING {
-            return Ok(());
+            return Ok(true);
         }
-        let unfit = unfit(account, asks, true);
+        let current = self.tools.show(account, &[]);
+        let asks = asks.clone();
+        let check = move |list: &[OfferedModel]| Some(model_issue(&current, list, &asks));
         let (orchard, id) = (self.clone(), account.id.clone());
-        let why = blocking(move || orchard.tools.known_misfit(&id, unfit)).await?;
-        why.map_or(Ok(()), |why| Err(no(why)))
+        match blocking(move || orchard.tools.known_misfit(&id, check)).await? {
+            None => Ok(false),
+            Some(None) => Ok(true),
+            Some(Some(why)) => Err(why),
+        }
     }
 
     /// Before the tap that approves work which starts by itself. One that was made before only shows
@@ -115,30 +146,87 @@ fn is_named(model: &OfferedModel, name: &str) -> bool {
     model.name == name || model.stands_for.as_deref() == Some(name)
 }
 
-/// Why a tool that offers these cannot be asked for this. `listed` if its list has to have the model.
-fn unfit(
-    account: &AccountView,
-    asks: &store::Asks,
-    listed: bool,
-) -> impl Fn(&[OfferedModel]) -> Option<String> + use<> {
-    let (by, asks) = (account.name.clone(), asks.clone());
-    move |offered| {
-        let missing = || {
-            let name = asks.model.as_ref().filter(|_| listed)?;
-            let there = offered.is_empty() || offered.iter().any(|model| is_named(model, name));
-            (!there).then(|| {
-                format!(
-                    "{by} does not list the model {name}. You can still try it with a tap on Start."
-                )
-            })
+pub(super) fn evidence(list: &[OfferedModel], name: &str, can_name: bool) -> Model {
+    if list.is_empty() {
+        return if can_name {
+            Model::Unreadable
+        } else {
+            Model::Known
         };
-        misfit(offered, &asks).or_else(missing)
+    }
+    if list.iter().any(|one| {
+        one.name == name
+            && one
+                .stands_for
+                .as_deref()
+                .is_some_and(|target| target != name)
+    }) {
+        Model::Alias
+    } else if list.iter().any(|one| is_named(one, name)) {
+        Model::Known
+    } else {
+        Model::Missing
+    }
+}
+
+pub(super) fn unlisted(
+    account: &Account,
+    list: &[OfferedModel],
+    asks: &store::Asks,
+) -> Option<String> {
+    model_issue(account, list, asks).map(|why| why.message)
+}
+
+/// A failed lookup cannot prove that a stored choice is gone. Only a readable list can do that.
+pub(super) fn model_issue(
+    account: &Account,
+    list: &[OfferedModel],
+    asks: &store::Asks,
+) -> Option<Refusal> {
+    if let Some(name) = &asks.model {
+        let state = model_state(account, list, name);
+        if state != Model::Known {
+            return Some(model_refusal(state, &account.name, name));
+        }
+    }
+    misfit(list, asks).map(no)
+}
+
+fn model_refusal(state: Model, account: &str, name: &str) -> Refusal {
+    let why = match state {
+        Model::Unreadable | Model::Alias => orchard_core::beforehand::Decision::Refuse(state)
+            .reason(Moment::Start, account, name)
+            .expect("a refusal gives a reason"),
+        _ => format!("{account} does not list the model {name}."),
+    };
+    super::resolve_start::refusal(Some(state), why)
+}
+
+fn unfit<'a>(
+    account: &'a Account,
+    asks: &'a store::Asks,
+    when: When,
+) -> impl Fn(&[OfferedModel]) -> Option<String> + 'a {
+    move |offered| {
+        let agent = Agent {
+            account_id: account.id.clone(),
+            asks: shown(asks),
+        };
+        let step = Step {
+            own: Some(&agent),
+            ..Step::default()
+        };
+        match resolve_start(step, when, &[(account.clone(), offered.to_vec())]) {
+            Ok(pick) if matches!(when, When::Approved(_)) => pick.wait,
+            Ok(_) => None,
+            Err(wait) => Some(wait.why),
+        }
     }
 }
 
 /// Why no model of the list has this effort. Nobody knows if the list is empty, or says nothing about
 /// the model.
-fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
+pub(super) fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
     let word = asks.effort.as_ref()?;
     let chosen =
         |model: &&OfferedModel| (asks.model.as_ref()).is_none_or(|name| is_named(model, name));
@@ -224,6 +312,11 @@ mod tests {
             at_limit: None,
             keeps: None,
         };
+        let dir = tempfile::tempdir().unwrap();
+        let tools =
+            crate::orchard::accounts::Tools::of_demo(std::path::Path::new("/orchard"), dir.path());
+        let mut account = tools.show(&account, &[]);
+        account.billed = Billed::Plan;
         let offers = |full: &str| {
             [OfferedModel {
                 name: "opus".into(),
@@ -233,8 +326,29 @@ mod tests {
                 is_default: Some(true),
             }]
         };
+        let alias = asks("opus", "high");
+        assert!(unfit(&account, &alias, When::Confirm)(&offers("claude-opus-5")).is_some());
+        assert!(unfit(&account, &alias, When::Confirm)(&[]).is_some());
+        assert!(unfit(&account, &asks("latest-opus", "high"), When::Confirm)(&[]).is_some());
+        assert_eq!(
+            unfit(&account, &alias, When::Tap)(&offers("claude-opus-5")),
+            None
+        );
+        let mut short = offers("claude-opus-5");
+        short[0].stands_for = None;
+        assert!(unfit(&account, &alias, When::Confirm)(&short).is_some());
         let asked = asks("claude-opus-5", "high");
-        let unfit = unfit(&account, &asked, true);
+        for list in [offers("claude-opus-5").to_vec(), vec![]] {
+            assert_eq!(
+                unfit(&account, &alias, When::Legacy(Moment::Start))(&list),
+                None,
+                "older approvals keep the name they stored"
+            );
+            for at in [Moment::Start, Moment::Retry, Moment::Answer] {
+                assert!(unfit(&account, &alias, When::Approved(at))(&list).is_some());
+            }
+        }
+        let unfit = unfit(&account, &asked, When::Legacy(Moment::Start));
         assert_eq!(unfit(&offers("claude-opus-5")), None);
         // The short name stands for a newer one by now. Nothing takes its place.
         let why = unfit(&offers("claude-opus-6")).unwrap();

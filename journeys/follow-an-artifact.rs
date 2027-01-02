@@ -2,7 +2,7 @@
 // Runs with: none
 // In Orchard: yes
 //! What happens to a thing outside reaches the agent that works on it: once, in time, and never as a
-//! fact if somebody else wrote it. The kind and its readings are made up, and a worker process is
+//! fact if somebody else wrote it. The artifact type and its readings are made up, and a worker process is
 //! killed for real. That a program runs only after a yes, alone and with a limit on what it says, is
 //! tried with the Host.
 
@@ -160,7 +160,9 @@ impl Desk {
     }
 
     async fn go_on(&self, old: &Worker) -> Result<std::result::Result<Worker, Refusal>> {
-        let went = self.continue_awaited(old, order(CHATGPT, HostOnly)).await?;
+        let went = self
+            .continue_awaited(old, order(CHATGPT, HostOnly), None)
+            .await?;
         Ok(went.map(|handed| handed.worker))
     }
 }
@@ -224,6 +226,7 @@ async fn merge(desk: &Desk, id: &str, number: i64, commit: &str) -> Result<()> {
         merged_as: Some(commit.into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     desk.stands("home", id, &merged).await
 }
@@ -900,7 +903,10 @@ async fn _12_a_wait_that_cannot_end_says_why_it_is_over() -> Result<()> {
     for (phase, expected) in [
         ("time", "The news did not come in time."),
         ("gone", "“A letter” is gone."),
-        ("kind", "“A letter” is of a kind that may not run now."),
+        (
+            "kind",
+            "“A letter” is of an artifact type that may not run now.",
+        ),
         ("silent", "“A letter” could not be read for an hour."),
         (
             "unlinked",
@@ -999,9 +1005,14 @@ async fn an_agent_goes_on_once_when_its_news_came() -> Result<()> {
     assert_eq!((&*ready[0].phase, ready[0].generation), ("write", 1));
 
     let two = Host::open(&desk.dir.path().join("orchard.db")).await?;
+    assert_eq!(
+        two.continue_awaited(&worker, order(CHATGPT, HostOnly), Some("somebody else"))
+            .await?,
+        Err(Refusal::Outdated)
+    );
     let (a, b) = tokio::try_join!(
         desk.go_on(&worker),
-        two.continue_awaited(&worker, order(CHATGPT, HostOnly))
+        two.continue_awaited(&worker, order(CHATGPT, HostOnly), None)
     )?;
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
     let next = desk.holder("home", "write").await?.unwrap();
@@ -1046,7 +1057,7 @@ async fn nothing_goes_on_by_itself_that_the_owner_did_not_allow() -> Result<()> 
             ..CHATGPT
         },
     ] {
-        let went = desk.continue_awaited(&worker, order(policy, HostOnly));
+        let went = desk.continue_awaited(&worker, order(policy, HostOnly), None);
         assert_eq!(
             went.await?.unwrap_err(),
             Refusal::Handoff(Blocked::AskOwner)
@@ -1419,7 +1430,10 @@ async fn one_that_was_never_there_has_its_first_reading_once_it_comes() -> Resul
     let said = signed().remark("r1", "sam", "Softer");
     assert_eq!(desk.see(&ids, 3, &said).await?, 0, "it is only the state");
     let there = desk.artifact("home", &ids.artifact).await?.unwrap();
-    assert_eq!(there.artifact.began_again, None, "its kind is the same one");
+    assert_eq!(
+        there.artifact.began_again, None,
+        "its artifact type is the same one"
+    );
     assert_eq!(desk.see(&ids, 4, &first()).await?, 0);
     assert_eq!(desk.see(&ids, 5, &signed()).await?, 1, "now it compares");
     Ok(())
@@ -1980,6 +1994,7 @@ async fn a_merge_found_after_a_lost_reply_gets_its_number_once() -> Result<()> {
         merged_as: Some("c2".into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     let there = orchard_store::There {
         branch: Some(true),
@@ -2230,11 +2245,18 @@ async fn review_evidence_changes_the_reading_but_never_rewrites_news() -> Result
         ALTER TABLE artifacts DROP COLUMN details;
         ALTER TABLE artifact_entries DROP COLUMN recipient;
         ALTER TABLE artifact_news DROP COLUMN recipient;
-        PRAGMA user_version=102",
+        ALTER TABLE artifact_actions DROP COLUMN permission;
+        ALTER TABLE kind_overrides DROP COLUMN grants_rest;
+        ALTER TABLE action_rules DROP COLUMN grants_rest;
+        PRAGMA user_version=117",
     )
     .execute(&raw)
     .await?;
     let host = Host::open(&file).await?;
+    let upgraded: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&raw)
+        .await?;
+    assert_eq!(upgraded, orchard_store::VERSION);
     let id = &ids.artifact;
     assert!(
         host.artifact("home", id)
@@ -2510,6 +2532,10 @@ async fn only_a_current_comparison_can_withhold_the_saved_reading() -> Result<()
     }
     let hidden = desk.artifact("home", id).await?.unwrap().artifact;
     assert!(hidden.access_denied);
+    assert!(
+        hidden.why_since.is_some(),
+        "the saved reading must be unreadable to rules"
+    );
     assert_eq!(hidden.asked_at, current.asked_at);
     assert_eq!(hidden.read_at, current.read_at);
     assert_eq!(hidden.reading, current.reading);

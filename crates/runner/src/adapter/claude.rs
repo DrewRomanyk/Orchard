@@ -22,7 +22,11 @@ use crate::{
     toolbox::tool_folders,
 };
 
+#[cfg(target_os = "linux")]
+mod commands;
 mod talk;
+
+const NO_COMMANDS: &str = "Claude Code can't run commands on this computer. Choose another tool.";
 
 /// Anthropic's Claude Code, checked against 2.1.354. Where nothing else is said, the limits below are what
 /// its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -307,6 +311,11 @@ impl Adapter for Claude {
         Kind::Claude
     }
 
+    #[cfg(target_os = "linux")]
+    fn commands(&self) -> super::CommandCheck {
+        commands::check()
+    }
+
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
             return Availability {
@@ -331,23 +340,41 @@ impl Adapter for Claude {
             &[gateway::QUIET],
             limit,
         )
-        .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        .and_then(|a| {
+            let status = serde_json::from_str::<Value>(&a.out).ok()?;
+            (a.success || status["loggedIn"] == false).then_some(status)
+        });
         // The same person can have a plan of their own and one of a team.
         let who = status.as_ref().and_then(|s| {
             let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);
-            Some(format!("{email} {team}"))
+            (!email.trim().is_empty() && !team.trim().is_empty()).then(|| format!("{email} {team}"))
         });
         let why_not = match status {
-            None => Some(WhyNot::passing(
-                "Claude Code did not say whether it is signed in",
-            )),
-            Some(s) if s["loggedIn"] != true => Some(WhyNot::definite(
+            Some(s) if s["loggedIn"] == false => Some(WhyNot::signed_out(
                 "Claude Code is signed out. Run claude auth login",
             )),
-            Some(s) if at(&s, "/authMethod") != "claude.ai" => Some(WhyNot::definite(
-                "Claude Code is not signed in with a Claude plan",
+            Some(s)
+                if s["loggedIn"] == true
+                    && at(&s, "/authMethod") == "claude.ai"
+                    // A tap may start on a confirmed login even when the tool omits
+                    // the team. Only the pair above can prove a payer for a later start.
+                    && ["email", "orgId"].iter().all(|key| {
+                        s.get(key).is_none_or(|v| v.as_str().is_some_and(|x| !x.trim().is_empty()))
+                    }) =>
+            {
+                None
+            }
+            Some(s)
+                if s["loggedIn"] == true
+                    && matches!(at(&s, "/authMethod"), "api_key_helper" | "api_key") =>
+            {
+                Some(WhyNot::definite(
+                    "Claude Code is not signed in with a Claude plan",
+                ))
+            }
+            _ => Some(WhyNot::passing(
+                "Claude Code did not say whether it is signed in",
             )),
-            Some(_) => None,
         };
         let why_not = gateway::of_claude(&self.program).why_not("Claude Code", why_not);
         Availability {
@@ -567,9 +594,26 @@ struct ClaudeReader {
     shortened: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
+    ran_command: bool,
+    refused_command: bool,
 }
 
 impl Reader for ClaudeReader {
+    fn command_state(&self) -> crate::CommandState {
+        use crate::CommandState::*;
+        if self.ran_command {
+            Clear
+        } else if self.at_work.iter().any(|(id, line)| {
+            !id.is_empty() && line.step.as_ref().is_some_and(|s| s.does == Does::Command)
+        }) {
+            Pending
+        } else if self.refused_command {
+            AllRefused(NO_COMMANDS)
+        } else {
+            Clear
+        }
+    }
+
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
@@ -671,7 +715,13 @@ impl Reader for ClaudeReader {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        self.trouble.end(self.ending.take(), exit)
+        let ending = self.trouble.end(self.ending.take(), exit);
+        if ending == Ending::Finished
+            && let crate::CommandState::AllRefused(why) = self.command_state()
+        {
+            return Ending::failed(Failure::PermissionDenied, why);
+        }
+        ending
     }
 }
 
@@ -834,6 +884,13 @@ impl ClaudeReader {
             return Some(LogLine::new(LineKind::Problem, got?)).filter(|_| failed);
         };
         let step = line.step.as_mut()?;
+        if !id.is_empty() && step.does == Does::Command {
+            let refused = failed && got.as_deref().is_some_and(|text| {
+                text.trim() == "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"
+            });
+            self.refused_command |= refused;
+            self.ran_command |= !refused;
+        }
         // Everything that it was given stands in its first line.
         (step.given, step.got) = (None, got);
         if failed {

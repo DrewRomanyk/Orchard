@@ -1,17 +1,22 @@
 mod action_rules;
+mod approval;
 mod archives;
+mod artifact_access;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod begin;
+mod behind;
 mod board;
 mod briefs;
 mod came_back;
+mod change_list;
 mod checks;
 mod checks_accept;
 mod commands;
+mod confirmed_actions;
 mod contained;
 mod conversations;
 mod copy;
@@ -38,6 +43,7 @@ mod left_out;
 mod limits;
 mod lines;
 mod log_readers;
+mod merge_yes;
 mod needs_person;
 mod optional;
 mod overrides;
@@ -53,18 +59,23 @@ mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
+mod review_requests;
 mod reviews;
 mod rollouts;
 mod runs;
 mod sendings;
 mod sessions;
 mod talk;
+mod task_limits;
 mod tasks;
 mod threads;
 mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+pub use task_limits::TaskLimits;
+mod workflow_versions;
+pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
 mod without_plugins;
 mod words;
@@ -74,9 +85,16 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
     RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
+use approval::ApprovalState;
+pub use approval::{
+    ApprovalEffects, ApprovalRules, AtApproval, ReviewAction, ReviewRule, RuleOutcome, StoredRule,
+};
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
+};
+pub use artifact_access::{
+    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, RuleAccess, WaitingForAccess,
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
@@ -89,16 +107,22 @@ pub use artifact_links::{
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
-    OwnAction, Seen, ToLook, WholeArtifact,
+    OwnAction, Seen, ToLook, WholeArtifact, place_rest,
 };
-pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{
+    ByItself, CheckSignIn, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown,
+    StartsView, StepAgent, ToStart,
+};
 pub use begin::{Begin, BegunWithLead, In};
+pub use behind::{Binding, Exposure};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
+pub use change_list::{ChangeList, ListDecision, ListRow, ListRules, Pick, RowDecision};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
+pub use confirmed_actions::{Confirmation, ConfirmedStep};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
@@ -139,16 +163,20 @@ pub use limits::{
 };
 pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
+pub use merge_yes::{MergeBasis, MergeChoice, MergeSubject, MergeTarget, ReviewAt};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
-pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
+pub use pauses::{
+    AfterPause, ENDED_BY_PAUSE, PauseArtifact, PauseShown, PauseView, Paused, Running,
+    StartAfterPause, UncheckedRule,
+};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
-    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, PackOrigin,
+    ProposalView, Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
@@ -159,15 +187,20 @@ pub use results::{
     Attached, CheckShown, Decide, FileShown, Finding, Finished, MOST_EVIDENCE, MOST_SHOWN,
     NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
+pub use review_requests::{
+    PendingReview, RepairHistory, ReviewAnswer, ReviewNote, ReviewPermission, ReviewReading,
+    ReviewToAssess,
+};
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
+    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, FlagPass, Looked, MayMove,
+    MoveView, PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag,
+    Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
-    SendingView, Stood, There, Unlinked,
+    SendingView, Sendings, Stood, There, Unlinked,
 };
 pub use sessions::Role;
 pub use sqlx::Error;
@@ -175,7 +208,7 @@ pub use talk::{
     AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
     TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
-pub use tasks::{Approve, Began, NewPhase, NewTask, Published, Reviewed};
+pub use tasks::{ApprovalPreview, Approve, Began, NewPhase, NewTask, Published, Reviewed};
 pub use threads::{
     Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
@@ -252,7 +285,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 103; // artifact review evidence
+pub const VERSION: i64 = 118; // artifact review evidence
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -569,7 +602,21 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let mut older_waits = false;
+    let mut earlier_sign_ins = false;
     let additions = [
+        ("accounts", "checked_name", "TEXT"),
+        ("projects", "lead_known_as", "TEXT"),
+        ("log_readers", "known_as", "TEXT"),
+        ("projects", "lead_person", "TEXT"),
+        ("projects", "lead_sign_outs", "INTEGER"),
+        ("log_readers", "person", "TEXT"),
+        ("log_readers", "sign_outs", "INTEGER"),
+        ("accounts", "sign_outs", "INTEGER NOT NULL DEFAULT 0"),
+        ("accounts", "signed_out", "INTEGER CHECK (signed_out IN (0, 1))"),
+        ("accounts", "observed_person", "TEXT"),
+        ("runs", "sign_outs", "INTEGER"),
+        ("runs", "allowed_as", "TEXT"),
+        ("limit_choices", "sign_in_end", "TEXT"),
         (
             "workers",
             "paused_since_start",
@@ -578,6 +625,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
+        ("runs", "approved_by", "INTEGER"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),
@@ -587,6 +635,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "because",
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
+        ("beforehand", "exact_models", "INTEGER NOT NULL DEFAULT 0 CHECK (exact_models IN (0, 1))"),
+        ("beforehand", "lost_phase", "TEXT"),
+        ("beforehand_phases", "unidentified", "INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1, 2))"),
+        ("beforehand_phases", "keep_model", "INTEGER"),
+        ("beforehand_phases", "retired", "INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1))"),
+        ("beforehand_phases", "agent", "TEXT"),
+        ("beforehand_phases", "person", "TEXT"),
+        ("beforehand_phases", "model", "TEXT"),
+        ("beforehand_phases", "effort", "TEXT"),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
         (
             "beforehand",
@@ -731,6 +788,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("artifact_actions", "runs", "TEXT"),
         ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
@@ -822,6 +880,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
+        ("sendings", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "receipt", "TEXT"),
@@ -858,6 +917,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
         ),
         ("phases", "rollout", "TEXT"),
+        ("beforehand_phases", "review_rounds", "INTEGER NOT NULL DEFAULT 0 CHECK (review_rounds >= 0)"),
+        ("results", "finished_review", "INTEGER NOT NULL DEFAULT 0"),
+        ("phases", "parallel", "INTEGER NOT NULL DEFAULT 0
+            CHECK (parallel = 0 OR (parallel = 1 AND review = 1 AND read_only = 1 AND designs = 0 AND part_of IS NOT NULL))"),
         ("rollouts", "found", "TEXT"),
         ("tasks", "number", "INTEGER"),
         ("artifacts", "source_at", "INTEGER"),
@@ -893,6 +956,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("create_wishes", "line", "TEXT"),
         // A task from before has one line, which no design named.
         ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("review_referrals", "waiting", "TEXT CHECK (waiting IN ('tries','spent','not_set'))"),
+        ("phases", "review_task", "TEXT CHECK (review_task IS NULL OR (project IS NULL AND task IS NULL AND rollout IS NULL AND read_only=1))"),
         ("lines", "name", "TEXT"),
         ("lines", "title", "TEXT"),
         ("lines", "stands_on", "TEXT"),
@@ -911,6 +976,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "seen_look", "INTEGER"),
         ("rollouts", "expects", "TEXT"),
+        ("rollouts", "required_lines", "TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL)"),
         ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "gone_look", "INTEGER"),
@@ -935,6 +1001,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_access = known
+        .get("sendings")
+        .is_some_and(|columns| !columns.contains("created"));
     let only_one_text = known
         .get("beforehand")
         .is_some_and(|columns| !columns.contains("checks_accept"));
@@ -983,6 +1052,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 own_words::given_before(&mut tx, table).await?;
             }
             older_waits |= column == "paused_since_start";
+            earlier_sign_ins |= (table, column) == ("runs", "sign_outs");
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             never_said_what_was_found |= (table, column) == ("artifacts", "newest_sent");
             if (table, column) == ("sendings", "merge") {
@@ -1014,7 +1084,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             .await?;
     }
     if version < CREATING {
-        // An action of a kind can have the name of the right to open something.
+        // An action of an artifact type can have the name of the right to open something.
         tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
     if version < REVIEWS {
@@ -1093,9 +1163,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let made: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
         WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
-            'task_results','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
+            'task_results','step_results','unfinished_reviews','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
             'artifacts_of_tasks')
-        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done','merge_yes_reopened')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -1118,6 +1188,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if before_access {
+        artifact_access::upgrade(&mut tx).await?;
+    }
     if only_one_text {
         lead_accepts::before_both_texts(&mut tx).await?;
     }
@@ -1201,6 +1274,29 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute(
             "UPDATE workers SET undone_after=p.redo_after FROM phases p
             WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
+    if version < 105 {
+        // Apply the same settlement rule to grants from before approvals could end them.
+        tx.execute(
+            "UPDATE plans SET done=done WHERE (space,task) IN (
+                SELECT l.space,l.task FROM artifact_links l JOIN link_access a
+                ON a.space=l.space AND a.link=l.id WHERE a.active)",
+        )
+        .await?;
+    }
+    if earlier_sign_ins {
+        // No earlier record proves continuity for a tool that did not name the person.
+        tx.execute(
+            "UPDATE beforehand_phases AS s SET unidentified=1 FROM beforehand b
+            WHERE b.number=s.number AND b.ended IS NULL AND s.retired=0
+            AND iif(s.agent IS NULL,b.signed_in,s.person) IS NULL",
+        )
+        .await?;
+        tx.execute(
+            "UPDATE limit_choices SET ended='person',sign_in_end='earlier' WHERE ended IS NULL
+            AND (person IS NULL AND known_as IS NULL OR onto_person IS NULL AND onto_known_as IS NULL)",
         )
         .await?;
     }

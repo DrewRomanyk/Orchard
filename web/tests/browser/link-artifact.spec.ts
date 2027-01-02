@@ -8,7 +8,7 @@ import { audit, doing, expect, more, test } from "./orchard.ts";
 
 const panel = (page: Page) => doing(page);
 
-test("typing an address shows the kind logo and short name at once without asking outside", async ({ page, orchard }) => {
+test("typing an address shows the artifact type logo and short name at once without asking outside", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.withKind("deployment");
   artifacts.withKind("jira-ticket");
@@ -52,7 +52,7 @@ test("typing an address shows the kind logo and short name at once without askin
   await field.fill("https://github.com/cafe/shop/pull/42");
   expect(findCalls, "typing back to a looked-up address asks nothing without a tap").toHaveLength(2);
 
-  // Removing a kind from this Orchard stops matching its addresses.
+  // Removing an artifact type from this Orchard stops matching its addresses.
   artifacts.kinds = artifacts.kinds.filter((one) => one.id !== "orchard/deployment");
   await page.reload();
   await expect(field).toBeVisible();
@@ -61,7 +61,7 @@ test("typing an address shows the kind logo and short name at once without askin
   await expect(box.getByText("This address fits no artifact type here.")).toBeVisible();
 });
 
-test("an address that fits no kind says so without moving the button off screen, and generic custom kinds are not mislabeled", async ({ page, orchard }) => {
+test("an address that fits no artifact type says so without moving the button off screen, and generic custom artifact types are not mislabeled", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   const findCalls: string[] = [];
   page.on("request", (req) => {
@@ -92,7 +92,7 @@ test("an address that fits no kind says so without moving the button off screen,
   await audit(page);
   expect(findCalls).toEqual([]);
 
-  // A custom kind with generic `starts: ["https://"]` does not get a false "fits no type" message for another host.
+  // A custom artifact type with generic `starts: ["https://"]` does not get a false "fits no type" message for another host.
   const ticket = artifacts.kind("acme/ticket");
   ticket.agreedAt = new Date().toISOString();
   ticket.finds = [{ says: "Any ticket URL", example: "https://tracker.example.com/T-1204", starts: ["https://"] }];
@@ -191,7 +191,7 @@ test("guided choice keeps keyboard focus across steps and keeps the field open w
   await expect(knownPrs).not.toContainText("Other project PR");
   await audit(page);
 
-  // Pick a known PR -> focus moves to "What it is here"; "Change" returns focus to the list; "All types" returns to the kind button.
+  // Pick a known PR -> focus moves to "What it is here"; "Change" returns focus to the list; "All types" returns to the artifact type button.
   await prRow.click();
   await expect(box.getByLabel("What it is here")).toBeFocused();
   expect(await activeTag()).not.toBe("BODY");
@@ -201,7 +201,7 @@ test("guided choice keeps keyboard focus across steps and keeps the field open w
   await expect(choices.getByRole("button", { name: /^Pull request/ })).toBeFocused();
 
   // Pick Flag (no URL, only `theirs`) and link it directly without calling /api/artifacts/find.
-  await choices.getByRole("button", { name: /^Flag/ }).click();
+  await choices.getByRole("button", { name: /^Flag.*1 known in this project/ }).click();
   const knownFlags = box.getByRole("list", { name: "Known Flag in this project" });
   await knownFlags.getByRole("button", { name: /On.*who-pays/ }).click();
   expect(findCalls, "picking an already-read artifact never calls /api/artifacts/find").toEqual([]);
@@ -301,7 +301,7 @@ test("what linking allows comes from the Host, notices live Lead and worker rule
   } as never, projectId);
   notify();
   await expect(box.getByText("Changed while you were here: what the Lead may do.")).toBeVisible();
-  await expect(meaning).toContainText("By your rules, the Lead may then do “Answer a comment on a line” and “Merge” without asking you.");
+  await expect(meaning).toContainText("By your rule, the Lead may then do “Answer a comment on a line” without asking you. By your rule, the Lead may then do “Merge” without asking you.");
   await expect(add).toBeDisabled();
   await box.getByRole("button", { name: "I read what changed" }).click();
   await expect(add).toBeEnabled();

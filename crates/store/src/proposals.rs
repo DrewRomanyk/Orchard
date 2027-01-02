@@ -45,6 +45,8 @@ pub struct List {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask_me: Vec<String>,
     /// Its name inside the list.
     pub key: String,
     pub title: String,
@@ -81,6 +83,9 @@ pub struct Line {
 /// Which phases start by themselves, and where the Lead suggests that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggested {
+    /// Step name to the account and model the Lead suggests.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, (String, String)>,
     pub account: String,
     /// By name.
     pub phases: Vec<String>,
@@ -136,9 +141,20 @@ impl TryFrom<KeptWait> for LineWait {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackOrigin {
+    Orchard,
+    Folder,
+    Bundle,
+}
+
 /// A workflow as it was when the list was made. Its tasks get exactly this one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
+    /// Absent on lists saved before the source was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PackOrigin>,
     /// What a person reads.
     pub name: String,
     /// The whole of it as JSON.
@@ -157,6 +173,8 @@ pub struct WorkflowPhase {
     pub part_of: Option<String>,
     #[serde(default)]
     pub shares_agent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parallel: bool,
     #[serde(default)]
     pub designs: bool,
     pub purpose: String,
@@ -227,6 +245,7 @@ pub enum Unfit {
 /// What came of a Lead's list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Proposed {
+    WorkflowChanged,
     /// Its number. It took the place of an earlier one for the same message that was open.
     Open(i64),
     /// It has no tasks, so it takes the place of nothing.
@@ -258,6 +277,7 @@ pub enum NotAccepted {
 /// What the owner's tap says, as it was on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Accept<'a> {
+    pub limits: &'a [String],
     pub number: i64,
     /// The keys of the lines that become no task. No other line may wait for one of them.
     pub leaves: &'a BTreeSet<&'a str>,
@@ -266,6 +286,8 @@ pub struct Accept<'a> {
     /// What the workers of these lines ask their tool for, by the key of the line. Without one it
     /// takes its own default.
     pub asks: &'a BTreeMap<&'a str, Asks>,
+    /// Each step is named as in the workflow until the task exists.
+    pub agents: &'a BTreeMap<&'a str, Vec<crate::StepAgent>>,
     /// Each of these accounts once. So two lines cannot name different people for the same one.
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
@@ -316,6 +338,7 @@ pub struct OpenList {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
+    pub limits: BTreeMap<String, crate::TaskLimits>,
     pub lead_may_accept: BTreeMap<String, Vec<String>>,
     pub number: i64,
     pub project: String,
@@ -356,6 +379,8 @@ pub struct Decision {
     pub at: String,
     /// The account of each line that starts by itself.
     pub starts: BTreeMap<String, String>,
+    /// Exceptions on the first approval, by line and step name.
+    pub agents: BTreeMap<String, BTreeMap<String, Agent>>,
     /// The task that each line became. One of an accepted list that is not here was left out.
     pub tasks: BTreeMap<String, String>,
     /// What the same tap chose for the optional parts of each line.
@@ -395,7 +420,28 @@ impl ProposalView {
     }
 }
 
+async fn proposal_receipt(
+    tx: &mut SqliteConnection,
+    lead: &Worker,
+    call: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
+    )
+    .bind(&lead.space)
+    .bind(&lead.phase)
+    .bind(lead.generation)
+    .bind(call)
+    .fetch_optional(tx)
+    .await
+}
+
 impl Store {
+    /// A retry in this run reads only its own receipt, even when today's workflows differ.
+    pub async fn proposed_before(&self, lead: &Worker, call: &str) -> Result<Option<i64>> {
+        proposal_receipt(&mut *self.0.acquire().await?, lead, call).await
+    }
+
     /// The Lead proposes a list for its project. It takes the place of the open one for the same
     /// `message` of the owner, which can be from before this run. A run that read what the owner
     /// wrote has to name one, or a second wish could erase the first. No task exists until the owner
@@ -430,15 +476,7 @@ impl Store {
             tx.commit().await?;
             return Ok(Proposed::Fenced);
         }
-        let before: Option<i64> = sqlx::query_scalar(
-            "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let before = proposal_receipt(&mut tx, lead, call).await?;
         if let Some(before) = before {
             return Ok(Proposed::Open(before));
         }
@@ -469,6 +507,19 @@ impl Store {
         };
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
+        }
+        for line in &list.tasks {
+            if !crate::workflow_versions::still_current(
+                &mut tx,
+                space,
+                &project,
+                &line.workflow,
+                &workflows[&line.workflow].snapshot,
+            )
+            .await?
+            {
+                return Ok(Proposed::WorkflowChanged);
+            }
         }
         // Only here: a list from before this rule can still be accepted as the owner read it.
         let reached = reached_of(&mut tx, space, list, None).await?;
@@ -515,10 +566,12 @@ impl Store {
     ) -> Result<std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepted>> {
         let space = tap.space;
         let Accept {
+            limits,
             number,
             leaves,
             starts,
             asks,
+            agents,
             accounts,
             base,
             starts_from: from,
@@ -534,7 +587,28 @@ impl Store {
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
-        let what = json(&(what, asks, from));
+        let mut what = json(&(what, asks, from));
+        if !limits.is_empty() {
+            what.push_str(&json(limits));
+        }
+        if !agents.is_empty() {
+            let named: Vec<_> = agents
+                .iter()
+                .flat_map(|(key, choices)| {
+                    choices.iter().map(move |a| {
+                        (
+                            *key,
+                            &a.phase,
+                            &a.account,
+                            &a.signed_in,
+                            &a.asks,
+                            a.same_model,
+                        )
+                    })
+                })
+                .collect();
+            what = json(&(what, named));
+        }
         // Without one a tap is stored as it always was, so that it can come again after an update.
         let what = match usual {
             Some(agent) => json(&(what, agent)),
@@ -585,15 +659,34 @@ impl Store {
         if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
+        if shown
+            .list
+            .tasks
+            .iter()
+            .filter_map(|l| shown.limits.get(&l.key)?.shown.as_ref())
+            .ne(limits.iter())
+        {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
         let list = &match shown.list.without(leaves) {
             Ok(list) => list,
             Err(why) => return Ok(Err(why)),
         };
-        let changed = (shown.workflows.iter())
-            .filter(|(name, _)| list.tasks.iter().any(|line| line.workflow == **name))
-            .find(|(name, then)| workflows.get(*name) != Some(&then.snapshot));
-        if let Some((name, _)) = changed {
-            return Ok(Err(NotAccepted::WorkflowChanged(name.clone())));
+        for line in &list.tasks {
+            let id = &line.workflow;
+            let then = &shown.workflows[id].snapshot;
+            if workflows.get(id) != Some(then)
+                || !crate::workflow_versions::still_current(
+                    &mut tx,
+                    tap.space,
+                    &shown.project,
+                    id,
+                    then,
+                )
+                .await?
+            {
+                return Ok(Err(NotAccepted::WorkflowChanged(id.clone())));
+            }
         }
         let checks: String =
             sqlx::query_scalar("SELECT checks FROM projects WHERE space=? AND id=?")
@@ -617,7 +710,14 @@ impl Store {
             let parts = shown.workflows[&line.workflow].optional.iter();
             // With a brief there is nothing to choose, because nobody has designed anything yet.
             let parts = parts.filter(|_| line.accept && !line.is_brief);
+            let reviews = shown.workflows[&line.workflow]
+                .phases
+                .iter()
+                .filter(|step| step.parallel);
+            let groups =
+                reviews.filter_map(|step| Some((step.part_of.as_deref()?, step.name.as_str())));
             is_each(chosen(line), parts.map(|one| (one.part, &*one.name)))
+                && optional::keeps_reviews(chosen(line), groups)
         };
         let is_line = |key: &str| list.tasks.iter().any(|line| line.key == key);
         if !list.tasks.iter().all(is_chosen) || !optional.keys().all(|key| is_line(key)) {
@@ -677,6 +777,15 @@ impl Store {
             return Ok(Ok(Refusal::Schedule(why).into()));
         }
 
+        if list.tasks.iter().any(|line| {
+            line.accept && !line.is_brief && orchard_core::behind::named(&line.design) != Ok(vec![])
+        }) {
+            return Ok(Ok(Refusal::Schedule(
+                "Approve the change behind a flag on its task.".into(),
+            )
+            .into()));
+        }
+
         // The same for several changes: the owner reads there what becomes of each.
         let several = list
             .tasks
@@ -697,6 +806,17 @@ impl Store {
         let mut phases = BTreeMap::new();
         for line in &list.tasks {
             let (id, its) = create(&mut tx, space, &shown, line).await?;
+            if !line.ask_me.is_empty() {
+                sqlx::query(
+                    "INSERT INTO task_limits(space,task,workflow,asks) VALUES(?,?,'[]',?)
+                    ON CONFLICT(space,task) DO UPDATE SET asks=excluded.asks",
+                )
+                .bind(space)
+                .bind(&id)
+                .bind(json(&line.ask_me))
+                .execute(&mut *tx)
+                .await?;
+            }
             tasks.insert(line.key.clone(), id);
             phases.insert(&line.key, its);
         }
@@ -740,10 +860,21 @@ impl Store {
                 return misfit(&line.key, Unfit::Start(Refusal::Missing));
             };
             let names = shown.workflows[&line.workflow].phases.iter();
+            let mut choices = agents.get(&*line.key).cloned().unwrap_or_default();
+            for choice in &mut choices {
+                let Some(at) = names
+                    .clone()
+                    .position(|p| p.name == choice.phase && what.contains(&p.name))
+                else {
+                    return misfit(&line.key, Unfit::Start(Refusal::Outdated));
+                };
+                choice.phase.clone_from(&phases[&line.key][at]);
+            }
             let of = names.zip(&phases[&line.key]);
             let of = of.filter(|(phase, _)| what.contains(&phase.name));
             let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
+                agents: &choices,
                 account,
                 phases: &of,
                 policy: on.policy,
@@ -996,13 +1127,39 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
                     .bind(number)
                     .fetch_all(&mut *tx)
                     .await?;
+            let starts: BTreeMap<String, String> = from_json(&starts)?;
+            let mut agents = BTreeMap::<_, BTreeMap<_, _>>::new();
+            if !starts.is_empty() {
+                // A line in starts got its first approval in the same transaction, even if it
+                // has since been withdrawn. A later choice belongs only on the task.
+                type Named = (String, String, String, Option<String>, Option<String>);
+                let choices: Vec<Named> = sqlx::query_as(
+                    "SELECT t.line,p.name,s.agent,s.model,s.effort FROM proposal_tasks t
+                     JOIN beforehand_phases s ON s.space=t.space AND s.number=(
+                       SELECT min(b.number) FROM beforehand b WHERE b.space=t.space AND b.task=t.task)
+                     JOIN phases p ON p.space=t.space AND p.id=s.phase
+                     WHERE t.space=? AND t.number=? AND s.agent IS NOT NULL",
+                ).bind(space).bind(number).fetch_all(&mut *tx).await?;
+                for (line, name, account, model, effort) in choices {
+                    if starts.contains_key(&line) {
+                        agents.entry(line).or_default().insert(
+                            name,
+                            Agent {
+                                account,
+                                asks: Asks { model, effort },
+                            },
+                        );
+                    }
+                }
+            }
             Some(Decision {
+                agents,
                 accepted,
                 decided_by,
                 permission,
                 who,
                 at,
-                starts: from_json(&starts)?,
+                starts,
                 tasks: tasks.into_iter().collect(),
                 optional: optional::of_list(tx, space, number).await?,
             })
@@ -1025,8 +1182,40 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             lead_may_accept.insert(id.clone(), names);
         }
     }
+    let mut limits = BTreeMap::new();
+    for line in &list.tasks {
+        let Some(flow) = workflows.get(&line.workflow) else {
+            continue;
+        };
+        let shared: Option<i64> = sqlx::query_scalar(
+            "SELECT max(revision) FROM workflow_versions WHERE space=? AND workflow=? AND scope=''",
+        )
+        .bind(space)
+        .bind(&line.workflow)
+        .fetch_one(&mut *tx)
+        .await?;
+        let identity = json(&(number, line, &flow.snapshot, shared));
+        let rules = crate::TaskLimits {
+            workflow: crate::task_limits::workflow_limits(tx, space, &flow.snapshot).await?,
+            asks: line.ask_me.clone(),
+            ..Default::default()
+        };
+        limits.insert(
+            line.key.clone(),
+            crate::task_limits::comparison(
+                tx,
+                space,
+                &project,
+                line.initiative.as_deref(),
+                &identity,
+                rules,
+            )
+            .await?,
+        );
+    }
     let space = space.to_owned();
     Ok(Some(ProposalView {
+        limits,
         lead_may_accept,
         number,
         project,
@@ -1089,6 +1278,7 @@ async fn create(
         review: phase.review,
         part_of: phase.part_of.as_deref(),
         shares_agent: phase.shares_agent,
+        parallel: phase.parallel,
         designs: phase.designs,
         skills: &phase.skills,
     });
@@ -1223,6 +1413,19 @@ async fn fits(
         let Some(workflow) = workflow.filter(|workflow| !workflow.phases.is_empty()) else {
             return Ok(line.unfit(Unfit::NoSuchWorkflow));
         };
+        for (i, rule) in line.ask_me.iter().enumerate() {
+            let Some((action, step)) = rule.split_once(':') else {
+                return Ok(line.unfit(Unfit::NoSuchPhase(rule.clone())));
+            };
+            if !workflow.phases.iter().any(|p| p.name == step)
+                || line.ask_me[..i].contains(rule)
+                || !orchard_core::needs_person::Action::TASK
+                    .iter()
+                    .any(|a| a.name() == action)
+            {
+                return Ok(line.unfit(Unfit::NoSuchPhase(rule.clone())));
+            }
+        }
         let designs = workflow.phases.iter().any(|phase| phase.designs);
         if designs != line.is_brief {
             return Ok(line.unfit(match designs {

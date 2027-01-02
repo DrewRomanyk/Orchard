@@ -23,6 +23,18 @@
     "kept": [
       {
         "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
         "level": "space",
         "says": "Merging a pull request always needs a person in “Shop”."
       },
@@ -129,6 +141,7 @@
     "workflow": "Build a change"
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -150,6 +163,34 @@
           "says": "Orchard can open a pull request when the project goes on and merge it after the release."
         }
       ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterApproval": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
       "hasWork": false,
       "nothing": "Accepting sends nothing.",
       "onlyAccept": [],
@@ -267,6 +308,36 @@
           "whySince": "2026-12-21T22:20:00Z"
         },
         "asksAgain": true,
+        "conversationCount": 1,
+        "conversations": [
+          {
+            "answered": false,
+            "assessment": "This needs a larger change.",
+            "comments": [
+              {
+                "at": "2026-12-21T22:20:00Z",
+                "by": "Kim",
+                "byId": "kim",
+                "edited": false,
+                "id": "r1",
+                "link": "https://shop.test/new-menu#r1",
+                "olderVersion": "8b0c",
+                "ours": false,
+                "place": "src/menu.ts:12",
+                "replyTo": "r0",
+                "sort": "Remark",
+                "text": "Why so slow?"
+              }
+            ],
+            "id": "thread-1",
+            "needsOwner": "This change goes beyond the design.",
+            "outdated": false,
+            "partial": false,
+            "place": "clock.js:3",
+            "resolved": false
+          }
+        ],
+        "conversationsUnread": false,
         "held": [
           {
             "actionId": "x-1",
@@ -308,6 +379,11 @@
           }
         ],
         "linkId": "link-1",
+        "proposal": {
+          "change": true,
+          "comment": false,
+          "shown": "as-shown"
+        },
         "waiting": [
           {
             "actionId": "x-1",
@@ -350,6 +426,12 @@
         ]
       }
     ],
+    "behind": {
+      "says": [
+        "Quiet hours uses the menu flag."
+      ],
+      "shown": "flag-1"
+    },
     "cameFrom": {
       "begins": "Why is the export slow?",
       "threadId": "h-1"
@@ -359,6 +441,7 @@
         "accountId": "a-1",
         "at": "2026-12-21T22:20:00Z",
         "commit": "c1",
+        "complete": true,
         "findings": [
           {
             "answer": {
@@ -461,6 +544,11 @@
         ],
         "phaseId": "p-3",
         "resultId": "r-3",
+        "reviewerIds": [
+          "p-3",
+          "p-4"
+        ],
+        "round": 1,
         "scope": "outside",
         "summary": "It does what the design says, but for one moment.",
         "word": "findings"
@@ -468,6 +556,7 @@
     ],
     "changes": [
       {
+        "acceptedResult": "r",
         "afterAcceptance": {
           "accept": [
             {
@@ -558,6 +647,7 @@
           "changed": false,
           "commit": "c2",
           "draft": false,
+          "holdsAccepted": true,
           "host": "github.com",
           "left": [
             {
@@ -806,6 +896,17 @@
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
       "number": 1,
+      "reviews": {
+        "accountId": "a",
+        "answer": true,
+        "phaseId": "p1",
+        "repair": true,
+        "reviewers": [
+          "github.com/102"
+        ],
+        "rounds": 1,
+        "starts": 2
+      },
       "says": "As soon as the work of this task is handed in, Orchard opens it."
     },
     "followed": [
@@ -814,6 +915,18 @@
     "id": "t-1",
     "initiativeId": "i-1",
     "kept": [
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
       {
         "action": "merge",
         "level": "space",
@@ -844,10 +957,29 @@
       ],
       "sent": true
     },
+    "limits": {
+      "rows": [
+        {
+          "action": "answer",
+          "source": "This task",
+          "step": "Build",
+          "task": "Ask me",
+          "title": "Reply",
+          "workflow": "No limit"
+        }
+      ],
+      "shown": "shown"
+    },
+    "mergeHistory": [
+      "Pull request #4 merged."
+    ],
     "merging": "The merge is in progress.",
     "namesChanges": {
       "changes": [
         {
+          "acceptedSteps": [
+            "Build"
+          ],
           "anew": true,
           "id": "t-1-2",
           "merged": true,
@@ -877,7 +1009,8 @@
         "id": "p-3",
         "name": "Watch",
         "partOf": "Rollout",
-        "readOnly": true
+        "readOnly": true,
+        "sharesAgent": true
       }
     ],
     "onlyReads": false,
@@ -1549,6 +1682,7 @@
       "changed": false,
       "commit": "c2",
       "draft": false,
+      "holdsAccepted": true,
       "host": "github.com",
       "left": [
         {
@@ -1631,6 +1765,24 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "reviewRepairs": [
+      {
+        "acceptedAt": "2026-12-21T22:20:00Z",
+        "attempt": 1,
+        "draft": "71cc3117",
+        "earlier": {
+          "generation": 2,
+          "resultId": "r1",
+          "save": 1
+        },
+        "head": "71cc3117",
+        "owner": true,
+        "request": "Keep the alarm on.",
+        "state": "Repair stopped",
+        "why": "The conversation was resolved.",
+        "writer": "Aster"
+      }
+    ],
     "rolloutPlans": {
       "plans": [
         {
@@ -1770,6 +1922,8 @@
           }
         ],
         "paused": false,
+        "placeReadAt": "2026-12-21T22:20:00Z",
+        "placeWarning": "Orchard could not read “Production”.",
         "says": "Orchard moves “menu” by itself: 10% for 1 day.",
         "share": "0%",
         "shown": "[4,2,0.0,true]",
@@ -1816,6 +1970,17 @@
     },
     "startsItself": {
       "accountId": "codex",
+      "agents": [
+        {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "phaseId": "p-1",
+          "same": true
+        }
+      ],
       "asks": {
         "effort": "high",
         "model": "big"
@@ -1830,8 +1995,29 @@
       "says": "Build starts by itself with Codex once “Alarms” is merged.",
       "stuck": "Codex has reached its limit for now.",
       "tries": 3,
-      "triesUsed": 1
+      "triesUsed": 1,
+      "upcoming": [
+        {
+          "accountId": "a",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "blocked": "Choose an account.",
+          "maySpend": false,
+          "missing": true,
+          "needsFullName": true,
+          "phaseId": "p",
+          "source": "owner"
+        }
+      ]
     },
+    "suggestedModels": [
+      {
+        "model": "small",
+        "step": "Review"
+      }
+    ],
     "takesOut": [
       "This takes the flag “menu” out of the code. From then on the flag turns nothing off any more, and going back takes a new change."
     ],
@@ -1856,6 +2042,7 @@
       "state": "asks",
       "why": "The team reads it there."
     },
-    "workflow": "Build a change"
+    "workflow": "Build a change",
+    "workflowVersion": "All projects · Version 1"
   }
 ]

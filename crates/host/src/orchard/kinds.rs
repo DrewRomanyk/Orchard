@@ -1,4 +1,4 @@
-//! The kinds of artifacts: their folders, and the owner's yes to exactly the files in one. Only with it
+//! The artifact types: their folders, and the owner's yes to exactly the files in one. Only with it
 //! Orchard runs a program from there. See `contracts/artifact`.
 
 use std::{
@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{secret, types::*};
 
-/// One kind as its folder is now.
+/// One artifact type as its folder is now.
 #[derive(Clone)]
 pub(super) struct Known {
     pub kind: Arc<packs::Kind>,
@@ -43,6 +43,7 @@ pub(super) struct Known {
     pub yes: Option<KindYes>,
     /// The folder that the owner named, if this is Orchard's own copy of it.
     pub copied_from: Option<String>,
+    pub rename_manifest: bool,
     /// A newer copy, which waits for the owner's yes.
     pub newer: Option<Box<Known>>,
     pub different: Option<Different>,
@@ -63,6 +64,7 @@ impl Known {
             yes,
             kind: Arc::new(kind),
             copied_from: None,
+            rename_manifest: files.iter().any(|(path, _)| path == Path::new("kind.json")),
             newer: None,
             different: None,
         })
@@ -96,11 +98,11 @@ impl Known {
         }
         Some(match self.asks_again() {
             true => format!(
-                "The files of the kind {title} have changed. Orchard runs nothing of it before you \
+                "The files of the artifact type {title} have changed. Orchard runs nothing of it before you \
                  agree to it again in Settings."
             ),
             false => format!(
-                "You did not agree to the kind {title}. Orchard runs nothing of it before you do that \
+                "You did not agree to the artifact type {title}. Orchard runs nothing of it before you do that \
                  in Settings."
             ),
         })
@@ -170,7 +172,7 @@ impl Known {
             (_, Some(one)) => match &one.rests {
                 None => Ok(one),
                 Some(why) => Err(format!(
-                    "What is different for you at the kind {kind} does not fit, so it opens nothing \
+                    "What is different for you at the artifact type {kind} does not fit, so it opens nothing \
                      at {place}. {why}"
                 )),
             },
@@ -178,7 +180,7 @@ impl Known {
                 let title = own.as_ref().map_or("Open a new one", |own| &own.title);
                 Err(hid(title, kind, place))
             }
-            (_, None) => Err(format!("The kind {kind} opens nothing any more.")),
+            (_, None) => Err(format!("The artifact type {kind} opens nothing any more.")),
         }
     }
 
@@ -250,7 +252,7 @@ impl Known {
     }
 
     /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
-    /// it has to, such as one to a link. Once it is given, whatever comes after it names that itself. Where its kind is silent about drafts, nothing acts at all.
+    /// it has to, such as one to a link. Once it is given, whatever comes after it names that itself. Where its artifact type is silent about drafts, nothing acts at all.
     pub fn names_later(&self, there: &ArtifactView) -> bool {
         if there.draft.given {
             return false;
@@ -268,6 +270,7 @@ impl Known {
 
     pub fn can_name_actions(&self, there: &ArtifactView) -> bool {
         self.may_run()
+            && orchard_core::merging::confirmed::can_ask_about_rules(&there.kind, &there.fields)
             && self.digest == there.digest
             && !there.gone
             && there.why.is_none()
@@ -319,7 +322,30 @@ impl Known {
                     by: different.view.by.clone(),
                     at: different.view.at,
                 });
+            use orchard_core::effective::Effect;
+            let effect_of = |name: &str| {
+                self.kind
+                    .action(name)
+                    .and_then(|one| one.effect)
+                    .or_else(|| {
+                        self.own
+                            .then(|| bundled_effect(&self.kind.name, &self.digest, name))
+                            .flatten()
+                    })
+                    .unwrap_or_default()
+            };
+            let effect = effect_of(&one.runs);
+            let replaces_merge = effect_of(&one.name) == Effect::Merge;
             let act = CanAct {
+                accepts_words: one
+                    .inputs
+                    .iter()
+                    .any(|i| matches!(i.of, Type::Text | Type::LongText)),
+                effect: if replaces_merge {
+                    Effect::Merge
+                } else {
+                    effect
+                },
                 digest: self.shown(&one),
                 fixed: one.fixed_at(version),
                 later: one.later.clone().map(|later| ComesLater {
@@ -394,17 +420,31 @@ impl Known {
     /// The files that are other ones than those of the last yes.
     fn changed(&self) -> Vec<String> {
         let Some(yes) = &self.yes else { return vec![] };
-        let all: BTreeSet<_> = yes.files.keys().chain(self.files.keys()).collect();
+        let mut before = yes.files.clone();
+        for (old, new) in [
+            ("kind.json", "artifact-type.json"),
+            ("artifact-type.json", "kind.json"),
+        ] {
+            if self.files.contains_key(new)
+                && !before.contains_key(new)
+                && let Some(hash) = before.remove(old)
+            {
+                before.insert(new.into(), hash);
+            }
+        }
+        let all: BTreeSet<_> = before.keys().chain(self.files.keys()).collect();
         let changed = all.into_iter();
         changed
-            .filter(|place| yes.files.get(*place) != self.files.get(*place))
+            .filter(|place| before.get(*place) != self.files.get(*place))
             .cloned()
             .collect()
     }
 }
 
 fn hid(title: &str, kind: &str, place: &str) -> String {
-    format!("You hid “{title}” of the kind {kind} for {place}, so nobody can use it there.")
+    format!(
+        "You hid “{title}” of the artifact type {kind} for {place}, so nobody can use it there."
+    )
 }
 
 fn named(all: Vec<Effective>, name: &str) -> Option<Effective> {
@@ -414,21 +454,21 @@ fn named(all: Vec<Effective>, name: &str) -> Option<Effective> {
 pub(super) struct AllKinds {
     pub known: Vec<Arc<Known>>,
     pub refused: Vec<Invalid>,
-    /// The kinds whose yes the owner did not take back, also if their folder is not there.
+    /// The artifact types whose yes the owner did not take back, also if their folder is not there.
     holding: BTreeSet<String>,
-    /// What is different for the owner at kinds that are not in `known`, such as one whose folder somebody
+    /// What is different for the owner at artifact types that are not in `known`, such as one whose folder somebody
     /// edits right now.
     lost: Vec<(String, Override)>,
 }
 
-/// Every artifact that belongs to a task, with the kinds if there is one.
+/// Every artifact that belongs to a task, with the artifact types if there is one.
 pub(super) struct Linked {
     artifacts: Vec<ArtifactView>,
     kinds: Option<AllKinds>,
 }
 
 impl Linked {
-    /// The kinds with changed files that the owner used so far.
+    /// The artifact types with changed files that the owner used so far.
     pub fn standing(&self) -> Vec<String> {
         let known = self.kinds.iter().flat_map(|all| &all.known);
         let standing = known.filter(|known| {
@@ -436,6 +476,63 @@ impl Linked {
             known.asks_again() && there.any(|one| one.kind == known.kind.name)
         });
         standing.map(|known| known.kind.name.clone()).collect()
+    }
+
+    pub fn for_confirmations(&self) -> BTreeMap<String, Vec<OfKind>> {
+        self.artifacts
+            .iter()
+            .filter_map(|one| {
+                let known = self.kinds.as_ref()?.named(&one.kind)?;
+                known.kind.merge.as_ref()?;
+                Some((one.id.clone(), known.draft_places(one)))
+            })
+            .collect()
+    }
+
+    pub fn for_access(&self) -> BTreeMap<String, OfKind> {
+        self.artifacts
+            .iter()
+            .filter_map(|one| {
+                let known = self.kinds.as_ref()?.named(&one.kind)?;
+                known
+                    .may_run()
+                    .then(|| (one.id.clone(), known.of_kind(one)))
+            })
+            .collect()
+    }
+
+    pub fn unavailable(&self) -> impl Iterator<Item = (&ArtifactView, BTreeMap<String, String>)> {
+        self.artifacts.iter().filter_map(|there| {
+            let known = self.kinds.as_ref()?.named(&there.kind)?;
+            if !known.may_run() || there.why.is_some() && !there.gone {
+                return None;
+            }
+            let actions: BTreeMap<_, _> = known
+                .actions_at(there)
+                .into_iter()
+                .filter_map(|action| {
+                    let why = if there.gone {
+                        "It is gone.".into()
+                    } else {
+                        known
+                            .impossible(there, &action)
+                            .or_else(|| action.rests.clone())?
+                    };
+                    Some((
+                        action.name,
+                        format!("“{}” cannot be done now. {why}", action.title),
+                    ))
+                })
+                .collect();
+            (!actions.is_empty()).then_some((there, actions))
+        })
+    }
+
+    pub fn title(&self, artifact: &str) -> Option<&str> {
+        self.artifacts
+            .iter()
+            .find(|one| one.id == artifact)
+            .map(|one| one.title.as_str())
     }
 
     pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
@@ -457,15 +554,17 @@ impl AllKinds {
 
     /// The one with this name, if its program may run.
     pub fn usable(&self, name: &str) -> Reply<&Arc<Known>> {
-        let known = self.named(name).ok_or_else(|| nothing_here("kind"))?;
+        let known = self
+            .named(name)
+            .ok_or_else(|| nothing_here("artifact type"))?;
         match known.why_not() {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(known),
         }
     }
 
-    /// Why nobody opens anything new at this place by themselves: the owner hid that at a kind for it,
-    /// or nobody can read any more whether they did. That counts also while the kind may not run.
+    /// Why nobody opens anything new at this place by themselves: the owner hid that at an artifact type for it,
+    /// or nobody can read any more whether they did. That counts also while the artifact type may not run.
     pub fn hides_create(&self, place: &str, address: &str) -> Option<String> {
         let mut known = self.known.iter().filter(|one| one.kind.may_know(address));
         let known = known.find(|one| match one.different.as_ref().map(|one| &one.says) {
@@ -487,7 +586,7 @@ impl AllKinds {
         all
     }
 
-    /// The kinds for which it is worth waiting. One whose files changed only stands still, and a
+    /// The artifact types for which it is worth waiting. One whose files changed only stands still, and a
     /// folder that somebody edits right now can be any of them.
     pub fn worth_waiting_for(&self) -> BTreeSet<String> {
         let there = |name: &&String| !self.refused.is_empty() || self.named(name).is_some();
@@ -500,17 +599,116 @@ const UNSURE: &str = "Nobody knows for sure where this is, and at some places yo
 
 /// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let old = folder.with_file_name("kinds");
+    let roots = [
+        Some(folder),
+        (folder.ends_with("artifact-types")).then_some(old.as_path()),
+    ];
+    let entries = roots
+        .into_iter()
+        .flatten()
+        .filter_map(|root| fs::read_dir(root).ok())
+        .flatten()
+        .flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();
-    all.retain(|folder| folder.join("kind.json").exists());
+    all.retain(|folder| {
+        folder.join("artifact-type.json").exists() || folder.join("kind.json").exists()
+    });
     all.sort();
     all
 }
 
-/// All files of a kind as one text.
+// These bundled contracts predate effect. Their approved files stay valid. Changing even one file
+// makes a missing declaration count as Change, also for an action that borrowed a familiar name.
+fn bundled_effect(
+    kind: &str,
+    digest: &str,
+    action: &str,
+) -> Option<orchard_core::effective::Effect> {
+    use orchard_core::effective::Effect::*;
+    match (kind, digest, action) {
+        (
+            "orchard/flag-file",
+            "0477eb856e4f013e2c8ae86efef986c712cd7760678384b517e101f67e58bc1b",
+            "switch" | "set_share" | "advance" | "roll_out" | "set_default" | "finish_rollout",
+        ) => Some(Change),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "comment",
+        ) => Some(Comment),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "move" | "assign",
+        ) => Some(Change),
+        (
+            "orchard/pull-request",
+            "727bc3a73b240ccc7fcf1f0f9aeebed1b507ee11e5c8ec4721a4d1deab72c062"
+            | "3e0557fa5fa0e6fbcdc7bc0867333e9155e77618772c116db9313f4987a4bc31",
+            action,
+        ) => match action {
+            "comment" | "answer" => Some(Comment),
+            "ask_review" | "close" | "make_ready" => Some(Change),
+            "merge" => Some(Merge),
+            _ => None,
+        },
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "answer",
+        ) => Some(Comment),
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "call" | "react",
+        ) => Some(Change),
+        _ => None,
+    }
+}
+
+#[test]
+fn each_bundled_action_declares_what_permission_it_needs() {
+    let folders = inside(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../artifact-types"));
+    let kinds = packs::load_kinds(&folders);
+    assert!(kinds.refused.is_empty());
+    assert!(!kinds.ready.is_empty());
+    for kind in kinds.ready {
+        let mut files = kind.files().unwrap();
+        let known = digest(&files);
+        files[0].1.push(b' ');
+        let changed = digest(&files);
+        for action in kind.actions {
+            assert!(
+                action.effect.is_some()
+                    || bundled_effect(&kind.name, &known, &action.name).is_some(),
+                "{} {} {known}",
+                kind.name,
+                action.name
+            );
+            assert!(bundled_effect(&kind.name, &changed, &action.name).is_none());
+        }
+    }
+}
+
+/// All files of an artifact type as one text.
 fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
     let mut all = Sha256::new();
-    for (place, content) in files {
+    // Decision 018. Old approvals include the sorted path. Only the root description
+    // has two spellings. The loader rejects a folder with both before we get here.
+    let mut ordered: Vec<_> = files
+        .iter()
+        .map(|(place, content)| {
+            let path = if place == Path::new("artifact-type.json") {
+                Path::new("kind.json")
+            } else {
+                place.as_path()
+            };
+            (path, content.as_slice())
+        })
+        .collect();
+    ordered.sort_unstable_by_key(|(path, _)| *path);
+    for (place, content) in ordered {
         for part in [place.as_os_str().as_encoded_bytes(), content] {
             all.update(part.len().to_le_bytes());
             all.update(part);
@@ -571,9 +769,9 @@ fn read(
 }
 
 impl Orchard {
-    /// Where the owner puts a kind of somebody else.
+    /// Where the owner puts an artifact type of somebody else.
     fn kinds_folder(&self) -> PathBuf {
-        self.places.root().join("kinds")
+        self.places.root().join("artifact-types")
     }
 
     pub(super) async fn read_kinds(&self) -> Reply<AllKinds> {
@@ -634,7 +832,7 @@ impl Orchard {
         }
     }
 
-    /// Reads the files of every kind, so only if something is linked at all.
+    /// Reads the files of every artifact type, so only if something is linked at all.
     pub(super) async fn linked(&self) -> Reply<Linked> {
         let mut artifacts = self.store.artifacts(SPACE).await?;
         artifacts.retain(|one| !one.links.is_empty());
@@ -706,7 +904,9 @@ impl Orchard {
     ) -> Reply<Kinds> {
         let _turn = self.owner_turn.lock().await;
         let all = self.all_kinds().await?;
-        let known = all.named(kind).ok_or_else(|| nothing_here("kind"))?;
+        let known = all
+            .named(kind)
+            .ok_or_else(|| nothing_here("artifact type"))?;
         let newer = known.newer.as_deref();
         let known = newer
             .filter(|one| one.digest == agree.shown)
@@ -771,6 +971,16 @@ fn show(
         title: kind.title.clone(),
         description: kind.description.clone(),
         folder: kind.folder().display().to_string(),
+        rename: match (
+            kind.folder().parent().is_some_and(|root| root.ends_with("kinds")),
+            known.rename_manifest,
+        ) {
+            (true, true) => Some("Move this folder from kinds to artifact-types and rename kind.json to artifact-type.json.".into()),
+            (true, false) => Some("Move this folder from kinds to artifact-types.".into()),
+            (false, true) if known.copied_from.is_some() => Some("Rename kind.json to artifact-type.json in the original folder for the next update.".into()),
+            (false, true) => Some("Rename kind.json to artifact-type.json.".into()),
+            _ => None,
+        },
         own: known.own,
         command: kind.command.join(" "),
         service: kind.service.clone(),

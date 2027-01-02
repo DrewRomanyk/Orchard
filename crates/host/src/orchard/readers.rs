@@ -578,7 +578,7 @@ impl Orchard {
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
         let linked = self.linked().await?;
-        let items = show::inbox(
+        let mut items = show::inbox(
             &known,
             &self.around(None).await?,
             &self.half_sent().await?,
@@ -595,7 +595,94 @@ impl Orchard {
             kinds: linked.standing(),
             threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };
-        let inbox = show::needs(&known, items, more);
+        let kinds = linked.for_access();
+        let mut earlier = vec![];
+        if !kinds.is_empty() {
+            // A stopped rule normally leaves a one-time question. Never offer a tap the artifact type cannot take.
+            for (there, unavailable) in linked.unavailable() {
+                if !there.links.iter().any(|link| {
+                    link.confirmed
+                        && known.tasks.iter().any(|task| {
+                            task.id == link.task
+                                && matches!(task.plan.stage, Stage::OnItsWay | Stage::Done)
+                        })
+                }) {
+                    continue;
+                }
+                let Some(kind) = kinds.get(&there.id) else {
+                    continue;
+                };
+                for one in self.store.rules_here(SPACE, &there.id, kind, now).await? {
+                    let Some(detail) = unavailable.get(&one.rule.action) else {
+                        continue;
+                    };
+                    let Some(task) = known.tasks.iter().find(|task| task.id == one.task) else {
+                        continue;
+                    };
+                    if !matches!(one.access, store::RuleAccess::Ended(_))
+                        || one.asked_owner
+                        || one
+                            .rule
+                            .choice
+                            .allows(
+                                orchard_core::artifact::Asker::Orchard,
+                                &Default::default(),
+                                &one.fields,
+                                one.standing,
+                                None,
+                            )
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    items.push(InboxItem {
+                        id: format!("{}:stopped:{}:{}", task.id, there.id, one.rule.action),
+                        section: Section::NeedsYou,
+                        kind: InboxKind::Action,
+                        title: there.title.clone(),
+                        detail: detail.clone(),
+                        why: one.access.asks_once().map(str::to_owned),
+                        at: show::moment(there.changed_at),
+                        artifact_id: Some(there.id.clone()),
+                        ..show::item(task)
+                    });
+                }
+            }
+            for one in self.store.waiting_for_access(SPACE, &kinds).await? {
+                let Some(task) = known.tasks.iter().find(|task| task.id == one.task) else {
+                    continue;
+                };
+                let Some(title) = linked.title(&one.artifact) else {
+                    continue;
+                };
+                if let Some(shown) = one.earlier
+                    && !task.plan.held
+                {
+                    earlier.push(crate::types::EarlierPublication {
+                        link_id: one.link,
+                        task_id: one.task,
+                        artifact_id: one.artifact,
+                        title: title.into(),
+                        task: task.title.clone(),
+                        comment: one.comment,
+                        change: one.change,
+                        shown,
+                    });
+                    continue;
+                }
+                items.push(InboxItem {
+                    id: format!("{}:access:{}", task.id, one.link),
+                    section: Section::NeedsYou,
+                    kind: InboxKind::Action,
+                    title: title.into(),
+                    detail: "Needs permission for this task.".into(),
+                    artifact_id: Some(one.artifact),
+                    ..show::item(task)
+                });
+            }
+        }
+        let mut inbox = show::needs(&known, items, more);
+        inbox.earlier = (!earlier.is_empty()).then_some(earlier);
         Ok((known, inbox))
     }
 

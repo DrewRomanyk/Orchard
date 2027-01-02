@@ -71,6 +71,7 @@ fn soon() -> Until {
 
 const KIM: Now<'_> = Now {
     keeps: true,
+    lists_models: false,
     person: Some("kim"),
     had: Some("best"),
 };
@@ -662,6 +663,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
         read_only: false,
         review: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: &[],
@@ -1724,5 +1726,41 @@ async fn an_interrupted_lead_waits_for_no_tap() -> Result<()> {
     let waits = store.leads_to_start("home").await?;
     assert_eq!(waits.len(), 1, "now only the owner starts it");
     assert_eq!(waits[0].0, scene.of);
+    Ok(())
+}
+
+#[tokio::test]
+async fn going_on_after_an_interruption_keeps_the_chosen_sign_in() -> Result<()> {
+    use orchard_store::SignIn;
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        sqlx::query("UPDATE runs SET signed_in=NULL")
+            .execute(&scene.desk.raw)
+            .await?;
+        let asked = Interrupting {
+            signed_in: None,
+            ..now()
+        };
+        assert_eq!(
+            done(scene.says(tap(), scene.shown().await?, asked).await?),
+            scene.agent
+        );
+        scene.is_over(None).await?;
+        for sign_in in [SignIn::Out, SignIn::In(None)] {
+            scene
+                .desk
+                .store
+                .observed_person("home", "codex", sign_in)
+                .await?;
+        }
+        let again = Interrupted {
+            signed_in: None,
+            ..goes_on()
+        };
+        assert_eq!(scene.goes_on(again).await?, Err(Over::SignedIn));
+        scene
+            .nothing_started(Over::SignedIn, "another person")
+            .await?;
+    }
     Ok(())
 }

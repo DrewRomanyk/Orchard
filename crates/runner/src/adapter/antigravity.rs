@@ -464,12 +464,47 @@ fn signed_out(program: &Path) -> Option<WhyNot> {
     match probe::ask(program, &["models"], &[], Duration::from_secs(20)) {
         // Google's service sometimes takes a minute to answer this.
         None => Some(WhyNot::slow("Antigravity")),
-        Some(a) if (a.out.clone() + &a.err).contains("sign in") => {
-            Some(WhyNot::definite("Antigravity is signed out. Run agy login"))
-        }
-        Some(a) if !a.success => Some(WhyNot::passing("Antigravity could not list its models")),
-        Some(_) => None,
+        Some(a) if (a.out.clone() + &a.err).trim() == "Please sign in" => Some(WhyNot::signed_out(
+            "Antigravity is signed out. Run agy login",
+        )),
+        Some(a) if a.success && a.err.trim().is_empty() && lists_models(&a.out) => None,
+        Some(_) => Some(WhyNot::passing("Antigravity could not list its models")),
     }
+}
+
+// A heading or a model of another family says nothing about sign-in. A diagnostic beside
+// an otherwise readable list makes the probe inconclusive.
+fn lists_models(text: &str) -> bool {
+    let mut found = false;
+    for line in text.lines() {
+        let line = line.trim().to_ascii_lowercase();
+        if [
+            "sign in",
+            "signed out",
+            "not signed in",
+            "not logged in",
+            "login required",
+            "authentication required",
+            "error",
+            "failed",
+            "could not",
+            "cannot",
+            "timed out",
+            "unauthorized",
+            "forbidden",
+        ]
+        .iter()
+        .any(|word| line.contains(word))
+        {
+            return false;
+        }
+        found |= line == "gemini"
+            || line
+                .strip_prefix("gemini")
+                .and_then(|rest| rest.strip_prefix([' ', '-']))
+                .is_some_and(|version| version.starts_with(|ch: char| ch.is_ascii_digit()));
+    }
+    found
 }
 
 /// It says that it only looks at the top of a project. This looks everywhere, in case it does more.

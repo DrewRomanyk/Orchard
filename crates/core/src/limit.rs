@@ -325,12 +325,14 @@ pub enum Over {
     TakenBack,
     Account,
     Person,
+    SignedOut,
+    Earlier,
     Budget,
     AsksFirst,
     Model,
 }
 
-const OVER: [(Over, &str, &str); 6] = [
+const OVER: [(Over, &str, &str); 8] = [
     (Over::TakenBack, "taken_back", "you took that back"),
     (
         Over::Account,
@@ -338,6 +340,16 @@ const OVER: [(Over, &str, &str); 6] = [
         "an account in your choice was changed",
     ),
     (Over::Person, "person", "another person is signed in"),
+    (
+        Over::SignedOut,
+        "signed_out",
+        "an account in your choice signed out",
+    ),
+    (
+        Over::Earlier,
+        "earlier",
+        "Orchard doesn't know who was signed in when you allowed this",
+    ),
     (
         Over::Budget,
         "budget",

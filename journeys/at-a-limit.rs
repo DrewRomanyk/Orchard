@@ -692,6 +692,7 @@ async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
     let who = BOTH.own.unwrap();
     let now = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("large"),
     };
@@ -862,6 +863,7 @@ async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("best"),
     };
@@ -1350,7 +1352,7 @@ async fn it_is_for_the_person_who_was_signed_in() -> Result<()> {
             let sql = format!("UPDATE runs SET account='{account}' WHERE ending IS NULL");
             desk.by_hand(&sql).await?;
             match asked {
-                true => desk.store.runs_known_as(&worker, who).await?,
+                true => desk.store.runs_known_as(&worker, who, true).await?,
                 false => desk.store.runs_for(&worker, who).await?,
             }
             let ended = desk.chosen().await?.unwrap().ended;
@@ -1604,6 +1606,14 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     let refused = desk.go_on_as(&then[0], BOTH).await?;
     assert_eq!(refused, Err(Refusal::Handoff(Blocked::Paused)));
     let number = desk.sees(&task).await?.number;
+    let page = desk
+        .store
+        .after_pause("home", &desk.project, number, &[], 0)
+        .await?;
+    assert!(matches!(
+        page.starts.get(&worker.phase),
+        Some((_, orchard_store::StartAfterPause::Limit))
+    ));
     done(desk.store.go_on(tap(), &desk.project, number, &[]).await?);
     assert_eq!(desk.go_on().await?.len(), 1);
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);
@@ -1933,7 +1943,10 @@ async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
     let next = if manual {
         done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
     } else if news {
-        desk.store.continue_awaited(&second, there).await?.unwrap()
+        desk.store
+            .continue_awaited(&second, there, Some("drew"))
+            .await?
+            .unwrap()
     } else {
         desk.store
             .start_approved("home", &second.phase, "base", there, Some("drew"))
@@ -2009,6 +2022,7 @@ async fn approve_after(
 ) -> Result<()> {
     use orchard_store::{Approve, ByItself};
     let starts = ByItself {
+        agents: &[],
         account: start.account,
         phases: &[(worker.phase.clone(), worker.generation)],
         policy: start.policy,
@@ -2100,6 +2114,7 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            agents: &[],
             checks_accept: None,
             request_checks: false,
             account: order.account,
@@ -2782,7 +2797,10 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     heavy_recovers(&desk, "codex").await?;
     assert!(listed(&desk, "codex", &run.worker.phase).await?);
     let ready = desk.store.to_continue("home").await?;
-    let start = desk.store.continue_awaited(&run.worker, order()).await?;
+    let start = desk
+        .store
+        .continue_awaited(&run.worker, order(), Some("team"))
+        .await?;
     assert_eq!(
         (ready.len(), start),
         (0, Err(Refusal::Handoff(Blocked::Denied)))
@@ -2793,7 +2811,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     assert!(
         desk.store
-            .continue_awaited(&run.worker, order())
+            .continue_awaited(&run.worker, order(), Some("team"))
             .await?
             .is_ok()
     );
@@ -3067,5 +3085,207 @@ async fn a_reset_read_for_one_worker_says_nothing_about_its_replacement() -> Res
     assert_eq!(second.worker.generation, first.generation + 1);
     let now = desk.store.task("home", &task).await?.unwrap();
     assert_eq!(waits.ask(&now.summary.phases[0]), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_a_reset_keeps_the_chosen_sign_in() -> Result<()> {
+    use orchard_store::SignIn;
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    let found = desk.store.to_go_on("home").await?.remove(0);
+    desk.store
+        .observed_person("home", "codex", SignIn::Out)
+        .await?;
+    assert!(desk.store.to_go_on("home").await?.is_empty());
+    assert!(desk.go_on_as(&found, BOTH).await?.is_err());
+    desk.store
+        .observed_person("home", "codex", SignIn::In(Some("drew".into())))
+        .await?;
+    assert_eq!(desk.go_on().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_a_reset_can_use_the_name_given_when_asked() -> Result<()> {
+    use orchard_store::SignIn;
+    for same in [true, false] {
+        let desk = desk().await?;
+        let mut choice = reset();
+        choice.person = None;
+        choice.onto_person = None;
+        done(desk.choose(Some(choice)).await?);
+        let task = desk.ready("One").await?;
+        let worker = done(desk.start(&task, 0).await?).worker;
+        large(&desk, &worker).await?;
+        desk.hits(&worker, desk.soon().await?).await?;
+        desk.time_goes_by().await?;
+        let found = desk.store.to_go_on("home").await?.remove(0);
+        desk.store
+            .observed_person("home", "codex", SignIn::Out)
+            .await?;
+        assert!(desk.go_on_as(&found, BOTH).await?.is_err());
+        desk.store
+            .observed_person("home", "codex", SignIn::In(None))
+            .await?;
+        let again = desk.store.to_go_on("home").await?.remove(0);
+        let known = if same {
+            BOTH
+        } else {
+            KnownAs {
+                own: Some("kim"),
+                onto: Some("kim"),
+            }
+        };
+        let result = desk.go_on_as(&again, known).await?;
+        if same {
+            assert_eq!(result.unwrap().worker.generation, 2);
+        } else {
+            assert_eq!(result, Err(Refusal::Handoff(Blocked::AskOwner)));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_choice_says_what_is_known_about_the_sign_in() -> Result<()> {
+    for earlier in [true, false] {
+        let mut desk = desk().await?;
+        let mut choice = reset();
+        choice.person = None;
+        choice.onto_person = None;
+        choice.known = KnownAs::default();
+        done(desk.choose(Some(choice)).await?);
+        let expected = if earlier {
+            sqlx::raw_sql(
+                "ALTER TABLE runs DROP COLUMN sign_outs;
+                 ALTER TABLE limit_choices DROP COLUMN sign_in_end;
+                 PRAGMA user_version=105;",
+            )
+            .execute(&desk.raw)
+            .await?;
+            desk.restart().await?;
+            "Orchard doesn't know who was signed in when you allowed this"
+        } else {
+            desk.store
+                .observed_person("home", "codex", orchard_store::SignIn::Out)
+                .await?;
+            "an account in your choice signed out"
+        };
+        let ended = desk.chosen().await?.unwrap().ended.unwrap();
+        assert_eq!(ended.words(), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_standing_choice_also_checks_the_name_on_the_run() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.store.runs_known_as(&worker, "drew", true).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    for (name, expected) in [
+        (Some("drew"), 1),
+        (Some("kim"), 0),
+        (None, 0),
+        (Some("drew"), 1),
+    ] {
+        desk.store.observed_name("home", "codex", name).await?;
+        assert_eq!(
+            desk.store.to_go_on("home").await?.len(),
+            expected,
+            "{name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn both_sign_ins_must_last_until_the_choice_is_saved() -> Result<()> {
+    use orchard_store::SignIn;
+    for account in ["codex", "google"] {
+        let desk = desk().await?;
+        let store = &desk.store;
+        let accounts = ["codex", "google"];
+        let request = tap();
+        let choose = |tap| {
+            store.choose_at_limit(tap, "codex", StartsShown::default(), Some(backup("google")))
+        };
+        let before = store.sign_ins("home", &accounts).await?;
+        store.observed_person("home", account, SignIn::Out).await?;
+        let out = store.sign_ins("home", &accounts).await?;
+        let refused = Tapped::Refused(Refusal::SignedOut);
+        assert_eq!(choose(request.checking(&out)).await?, refused);
+        store
+            .observed_person("home", account, SignIn::In(None))
+            .await?;
+        assert_eq!(choose(request.checking(&before)).await?, refused);
+        assert!(desk.chosen().await?.is_none());
+        let again = store.sign_ins("home", &accounts).await?;
+        store.observed_person("home", "claude", SignIn::Out).await?;
+        done(choose(request.checking(&again)).await?);
+        store.observed_person("home", account, SignIn::Out).await?;
+        assert!(matches!(
+            choose(request.checking(&again)).await?,
+            Tapped::Repeat(_)
+        ));
+    }
+    Ok(())
+}
+
+/// A run waits for its reset in a paused project, and its account is signed out for a while.
+#[tokio::test]
+async fn resume_names_a_limit_wait_even_while_the_account_is_signed_out() -> Result<()> {
+    use orchard_store::SignIn;
+    for out in [false, true] {
+        let desk = desk().await?;
+        done(desk.choose(Some(reset())).await?);
+        let task = desk.ready("One").await?;
+        let worker = desk.starts_as(&task, "drew").await?;
+        done(
+            (desk.store)
+                .pause(tap(), &desk.project, 0, Running::MayFinish)
+                .await?,
+        );
+        desk.hits(&worker, desk.soon().await?).await?;
+        desk.time_goes_by().await?;
+        if out {
+            desk.store
+                .observed_person("home", "codex", SignIn::Out)
+                .await?;
+        }
+        let listed = desk
+            .store
+            .goes_on_after_pause("home", &desk.project)
+            .await?
+            .len();
+        let page = desk
+            .store
+            .after_pause("home", &desk.project, 1, &[], 0)
+            .await?;
+        done(desk.store.go_on(tap(), &desk.project, 1, &[]).await?);
+        let before = desk.go_on().await?.len();
+        if out {
+            desk.store
+                .observed_person("home", "codex", SignIn::In(Some("drew".into())))
+                .await?;
+        }
+        let after = desk.go_on().await?.len();
+        assert_eq!(
+            (listed, before, after),
+            if out { (0, 0, 1) } else { (1, 1, 0) }
+        );
+        assert_eq!(page.starts.len(), 1);
+        assert!(
+            matches!(page.starts.get(&worker.phase), Some((id, orchard_store::StartAfterPause::Limit)) if id == &task)
+        );
+    }
     Ok(())
 }

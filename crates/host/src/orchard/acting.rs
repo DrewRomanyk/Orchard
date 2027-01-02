@@ -28,11 +28,11 @@ use crate::{secret, types::*};
 
 /// One yes, on its way to the program.
 pub(super) enum Last {
+    Review(Box<(store::PendingReview, store::ActionWords)>),
     Rule(Arc<store::PreparedAction>),
-    /// By a rule, for a program that asks nothing before it writes.
-    Began(Box<store::OfKind>),
+    Confirmed(Box<super::confirmed::Order>),
     Tap(Box<store::OfKind>),
-    Rollout,
+    Rollout(store::FlagPass),
     /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
     /// tap began.
     End(String, store::DeleteNow),
@@ -75,7 +75,7 @@ pub(super) struct Asked {
     pub id: Option<String>,
     pub theirs: String,
     pub version: String,
-    /// The action of the kind that its program gets.
+    /// The action of the artifact type that its program gets.
     pub runs: String,
     pub did_it: bool,
     /// See [`Effective::only_asks`].
@@ -170,18 +170,11 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Blocked, why));
             }
         }
-        let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
-            Some(previous) => {
-                self.store
-                    .retry_of_draft(SPACE, artifact, &new.action, previous)
-                    .await?
-            }
-            None => false,
-        };
-        if new.proposal.is_some() || draft {
-            action
-                .check_credit(&given, posting_name(&there).as_deref())
-                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        if (new.proposal.is_some() || new.again_of.is_some() || new.retry_of.is_some())
+            && let Err(why) = action.check_credit(&given, posting_name(&there).as_deref())
+            && self.store.needs_credit(SPACE, sent_yes).await?
+        {
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
@@ -299,10 +292,12 @@ impl Orchard {
         artifact: &str,
         asked: Asked,
     ) -> Reply<Finished> {
+        let confirmed = matches!(asked.last, Last::Confirmed(_));
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
+        let immediate = !known.kind.asks_before.contains(&asked.runs);
         let (old, only_asks, merges) = (asked.id.clone(), asked.only_asks, asked.merges);
         let host = tokio::runtime::Handle::current();
         let orchard = self.clone();
@@ -310,7 +305,7 @@ impl Orchard {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
             let asks_nothing = asked.merges && !kind.asks_before.contains(&asked.runs);
-            let begun = id.clone();
+            let begun = std::sync::OnceLock::new();
             // The last thing before it starts, because a token, a line of others and its files can take a while.
             let may_start = || {
                 (ask.may_start)()?;
@@ -321,10 +316,14 @@ impl Orchard {
                 if orchard.is_closing() {
                     return Err("Orchard is stopping.".into());
                 }
-                let may = match (&asked.last, begun.as_deref()) {
-                    (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
+                let may = match (&asked.last, asked.id.as_deref()) {
+                    (Last::Tap(of_kind), Some(id)) => host.block_on(
                         orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, None),
                     ),
+                    (Last::Rule(plan), _) => host.block_on(orchard.store.may_still_merge(
+                        SPACE, begun.get().map(String::as_str).ok_or("Missing merge.")?,
+                        &asked.operation, plan.kind(), Some(plan),
+                    )),
                     _ => Ok(Err("Missing merge.")),
                 };
                 may.map_err(|_| "The last check failed.")?.map_err(String::from)
@@ -349,9 +348,19 @@ impl Orchard {
                                 .block_on(orchard.store.send_prepared(SPACE, plan, now()))
                                 .map_err(|_| "Orchard could not save the decision.".to_owned())?;
                             decision = Decision::Saved;
-                            id = Some(saved?);
+                            let saved = saved?;
+                            id = Some(begun.get_or_init(|| saved).clone());
                             fault::point("a rule began");
                         }
+                        Last::Review(plan) => {
+                            let answer=store::ReviewAnswer{
+                                input:&asked.input,settings:&asked.settings,operation:&asked.operation,words:&plan.1,
+                            };
+                            let saved=host.block_on(orchard.store.send_review_answer(SPACE,&plan.0,answer,now()))
+                                .map_err(|_| "Orchard could not save the answer.".to_owned())?;
+                            id=Some(saved.ok_or("The review or its permission changed.")?);
+                        }
+                        Last::Confirmed(_) => {}
                         Last::Tap(of_kind) => {
                             if !host
                                 .block_on(orchard.store.send_tapped(
@@ -368,9 +377,9 @@ impl Orchard {
                                 );
                             }
                         }
-                        Last::Rollout => {
+                        Last::Rollout(pass) => {
                             let id = id.as_deref().ok_or("Missing move.")?;
-                            let may = orchard.store.may_still_move(SPACE, id, now());
+                            let may = orchard.store.may_still_move(SPACE, id, *pass, now());
                             let may = host.block_on(may);
                             if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
                                 return Err("Something changed before it could be sent.".into());
@@ -382,7 +391,7 @@ impl Orchard {
                                 return Err("Something changed before it could be sent.".into());
                             }
                         }
-                        Last::Began(_) | Last::Already => {
+                        Last::Already => {
                             return Err("No pending approval.".into());
                         }
                     }
@@ -390,6 +399,19 @@ impl Orchard {
                 }
                 if send && asked.merges {
                     fault::point("a merge asks to send");
+                    if let Last::Confirmed(order) = &asked.last {
+                        let id = id.as_deref().ok_or("Missing confirmation.")?;
+                        if orchard.is_closing() {
+                            return Err("Orchard is stopping.".into());
+                        }
+                        let checking = order.step(&asked.operation);
+                        let may = orchard.store.send_confirmed(SPACE, id, &checking);
+                        if !host.block_on(may).map_err(|_| "The last check failed.")? {
+                            return Err("The confirmation no longer allows this action.".into());
+                        }
+                        fault::point("a merge was sent");
+                        return Ok(());
+                    }
                     let (of_kind, plan) = match &asked.last {
                         Last::Rule(plan) => (plan.kind(), Some(plan.as_ref())),
                         Last::Tap(kind) => (kind.as_ref(), None),
@@ -405,10 +427,10 @@ impl Orchard {
                 }
                 Ok(())
             };
-            // A kind that never asks can write as soon as it starts.
-            if matches!(asked.last, Last::Rollout)
-                && !kind.asks_before.contains(&asked.runs)
-                && let Err(why) = decide(true)
+            // An artifact type that never asks can write as soon as it starts.
+            if matches!(asked.last, Last::Rollout(_) | Last::Rule(_))
+                && immediate
+                && let Err(why) = decide(false)
             {
                 return (id, Acted::Refused(why), decision, false);
             }
@@ -427,6 +449,10 @@ impl Orchard {
                 },
                 &asked.of(),
                 asked.account.as_deref(),
+                match &asked.last {
+                    Last::Confirmed(order) => Some(&order.read.comparison),
+                    _ => None,
+                },
                 &mut decide,
             ),
             };
@@ -442,15 +468,29 @@ impl Orchard {
             };
             (id, end, decision, refused)
         });
-        let (mut id, acted, decision, refused) = ran
-            .await
-            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
+        let result = ran.await;
+        if immediate
+            && !merges
+            && let (Some(plan), Err(why)) = (&pending, &result)
+            && !self.is_closing()
+        {
+            // A refusal to run these files used to be recorded before the last check moved to launch.
+            self.store
+                .rule_did_not_start(SPACE, plan, now(), why, true)
+                .await?;
+            return Ok(Finished::Undecided);
+        }
+        let (mut id, acted, decision, refused) =
+            result.unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
         if let Acted::Held(why, _) = &acted {
             let receipt = id.as_deref().map(|id| (id, why.as_str()));
             self.store
                 .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
                 .await?;
         } else if merges
+            // Stopped requests resume. A failed one-off confirmation must
+            // instead keep its refusal unless the Host itself was stopping.
+            && (!confirmed || self.is_closing())
             && !refused
             && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
         {
@@ -498,7 +538,9 @@ impl Orchard {
                 }
                 (Decision::Failed, _) => return Ok(Finished::Undecided),
                 (Decision::NotAsked, Acted::AccountChanged(why)) => {
-                    self.store.account_changed(SPACE, &plan, now(), why).await?;
+                    self.store
+                        .rule_did_not_start(SPACE, &plan, now(), why, false)
+                        .await?;
                     return Ok(Finished::Undecided);
                 }
                 // A refusal before the question uses a try, unless local authority ended first.
@@ -510,7 +552,7 @@ impl Orchard {
         let Some(id) = id else {
             return Ok(Finished::Overtaken);
         };
-        fault::point("a kind did it");
+        fault::point("an artifact type did it");
         self.keep_end(&id, acted, only_asks)
             .await
             .map(Finished::Sent)
@@ -539,12 +581,14 @@ impl Orchard {
             version,
             entry,
             made,
+            direct,
             ..
         } = &acted
         {
             end.version = version.as_deref();
             end.entry = entry.as_deref();
             end.made = made.as_ref().map(|made| MadeArtifact {
+                direct: *direct,
                 theirs: &made.id,
                 place: made.place.as_deref(),
                 title: &made.title,
@@ -556,7 +600,7 @@ impl Orchard {
         Ok(kept.and_then(|kept| kept.made))
     }
 
-    /// The last Host ended while these ran. If their kind can say whether they happened, it is asked
+    /// The last Host ended while these ran. If their artifact type can say whether they happened, it is asked
     /// once, which changes nothing outside.
     pub(super) async fn settle_cut_off(&self) -> Reply<()> {
         let why = "Orchard ended before its program had answered.";
@@ -575,7 +619,7 @@ impl Orchard {
             else {
                 continue;
             };
-            // Another version of the kind can mean something else with the same words.
+            // Another version of the artifact type can mean something else with the same words.
             if known.digest != one.digest || !action.did_it {
                 continue;
             }
@@ -646,7 +690,7 @@ impl Orchard {
     }
 }
 
-/// Each with what the owner can still do about it, in the words of its kind.
+/// Each with what the owner can still do about it, in the words of its artifact type.
 pub(super) fn actions_here(
     known: Option<&Arc<Known>>,
     there: &store::ArtifactView,
@@ -672,7 +716,7 @@ pub(super) fn actions_here(
     shown.collect()
 }
 
-/// The words of the kind for exactly this one, as the owner reads them before the yes.
+/// The words of the artifact type for exactly this one, as the owner reads them before the yes.
 pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>) -> ActionWords {
     let inputs = action.all_inputs();
     let filled = |text: &str| filled(text, &inputs, input);
@@ -687,7 +731,7 @@ pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>)
     }
 }
 
-/// Whether anybody can do it, such as after the kind lost what it needs.
+/// Whether anybody can do it, such as after the artifact type lost what it needs.
 pub(super) fn can_happen(action: &Effective) -> Reply<()> {
     match &action.rests {
         None => Ok(()),
@@ -858,4 +902,40 @@ pub(super) fn by(by: store::ActionBy) -> ActionBy {
         store::ActionBy::Kind => ActionBy::Kind,
         store::ActionBy::Rule => ActionBy::Rule,
     }
+}
+
+#[test]
+fn each_artifact_handoff_has_a_place_decision() {
+    use std::collections::BTreeSet;
+    // Labels are ordinary actions. Tap and End carry the owner's own decision.
+    let flags = include_str!("rollouts.rs");
+    assert_eq!(flags.matches("FlagPass::OffTap").count(), 2);
+    assert!(flags.contains("if let Did::Now(pass) = did"));
+    assert!(flags.contains("let sent = self.move_with(rollout, None, pass)"));
+    let acting = include_str!("acting.rs");
+    let variants = acting
+        .split_once("enum Last {")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let names = variants
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with(char::is_uppercase))
+        .map(|s| s.split(['(', ',']).next().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "Tap",
+            "Rule",
+            "Confirmed",
+            "Review",
+            "Rollout",
+            "End",
+            "Already"
+        ])
+    );
 }

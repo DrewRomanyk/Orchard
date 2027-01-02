@@ -4,7 +4,8 @@
 use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor, lead::Skip};
 use orchard_store::{AccountView, Asks, LeadStarted, LeadView, ToOffer, Worker};
 
-use super::{Orchard, Reply, SPACE, asks::For, fault, limits::LookedAt, runner, runs::Why};
+use super::{Orchard, Reply, SPACE, asks::For, fault, limits::LookedAt, lock, runner, runs::Why};
+use crate::types::{Changed, Problem};
 
 /// Where there is no account.
 pub(super) fn allows_nothing() -> RoutePolicy {
@@ -46,8 +47,26 @@ impl Orchard {
         if self.is_closing() {
             return;
         }
-        if let Err(refusal) = self.try_wake_lead(project).await {
-            eprintln!("The Lead of {project} was not started: {}", refusal.message);
+        let blocked = match self.try_wake_lead(project).await {
+            Err(refusal) if refusal.error == Problem::Busy => Some(refusal.message),
+            Err(refusal) => {
+                eprintln!("The Lead of {project} was not started: {}", refusal.message);
+                None
+            }
+            Ok(()) => None,
+        };
+        let changed = {
+            let mut waits = lock(&self.lead_model_waits);
+            match blocked {
+                Some(why) => waits.insert(project.into(), why.clone()) != Some(why),
+                None => waits.remove(project).is_some(),
+            }
+        };
+        if changed && let Some(outside) = self.outside.get() {
+            outside.feed.changed(Changed {
+                projects: vec![project.into()],
+                ..Changed::default()
+            });
         }
         self.changed();
     }
@@ -134,7 +153,7 @@ impl Orchard {
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
-            self.launch_with(handed.worker, account.id, who, room);
+            self.launch_with(handed.worker, account.id, who, room, None);
         }
         Ok(())
     }
@@ -211,17 +230,29 @@ impl Orchard {
         asks: &Asks,
     ) -> Reply<(Result<bool, Skip>, LookedAt)> {
         // Before the tool, so that it is not asked for nothing again and again.
-        if self.is_known_to_have(account, asks).await.is_err() {
-            return Ok((Err(Skip::NotOffered), None));
+        let offered = |why: crate::types::Refusal| {
+            if why.error == Problem::Busy {
+                Err(why)
+            } else {
+                Ok(Err(Skip::NotOffered))
+            }
+        };
+        if let Err(why) = self.is_known_to_have(account, asks).await {
+            return Ok((offered(why)?, None));
         }
         if self.ask_before_start(&account.id).await.is_err() {
             return Ok((Ok(false), None));
         }
+        self.name_when_asked(&account.id).await?;
         let Ok(looked) = self.leaves_the_rest(account).await else {
             return Ok((Err(Skip::KeepsRest), None));
         };
         let can = self.can_ask(account, asks, For::Start).await;
-        Ok((can.map(|_| true).map_err(|_| Skip::NotOffered), looked))
+        let ready = match can {
+            Ok(()) => Ok(true),
+            Err(why) => offered(why)?,
+        };
+        Ok((ready, looked))
     }
 
     /// Before a tap that starts the Lead.
@@ -264,6 +295,7 @@ impl Orchard {
         match standing.is_for {
             RunFor::Lead { project } => self.wake_lead(&project).await,
             RunFor::Logs { rollout } => self.move_and_say(&rollout).await,
+            RunFor::ReviewRequest { .. } => self.changed(),
             RunFor::Task { .. } | RunFor::Thread => {}
         }
     }

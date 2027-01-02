@@ -145,8 +145,13 @@ pub(crate) async fn place(
             .as_ref()
             .expect("there is a change below")
             .merge(&task, &line);
-        let same = matches!(merge, Merge::Accepted(commit) if built_on.as_deref() == Some(commit));
-        let place = Place::of(out, Some(!direct || merge.settled()), Some(same));
+        let same = match merge {
+            // An indirect dependency was already brought along by a known merge above it.
+            Merge::Unread if direct => None,
+            Merge::Accepted(commit) => Some(built_on.as_deref() == Some(commit)),
+            Merge::Open | Merge::Unread | Merge::Otherwise(_) => Some(false),
+        };
+        let place = Place::of(out, Some(!direct || merge.settled()), same);
         places.push((place, title.unwrap_or_default()));
         if let Merge::Accepted(commit) = merge
             && visited.insert(line.clone())
@@ -165,7 +170,8 @@ pub(crate) async fn place(
         Place::OnOpen => 0,
         Place::Out => 1,
         Place::OnAnother => 2,
-        Place::Free => 3,
+        Place::Unread => 3,
+        Place::Free => 4,
     };
     let first = places.into_iter().min_by_key(|(place, _)| order(*place));
     Ok(first.unwrap_or_default())
@@ -237,6 +243,8 @@ pub struct Named {
     pub merged: Vec<String>,
     /// Those of `lines` that an earlier version left out and on which somebody works again.
     pub back: Vec<String>,
+    /// The steps already accepted in a returning change, which have no row on the page while it is out.
+    pub accepted: BTreeMap<String, Vec<String>>,
     /// What each of `out` leaves outside. Orchard closes nothing there.
     pub stay: Vec<(String, Stays)>,
     /// The lines for which it ends what the owner went on without, because they are still to do.
@@ -298,6 +306,7 @@ pub(crate) async fn named(
             goes_on: None,
             merged: vec![],
             back: vec![],
+            accepted: BTreeMap::new(),
             stay: vec![],
             ends: rows.into_iter().map(|(id, ..)| id).collect(),
         }));
@@ -335,6 +344,18 @@ pub(crate) async fn named(
             .collect(),
         false => still.clone().collect::<Vec<_>>(),
     };
+    let back: Vec<_> = still
+        .filter(|one| one.is_out)
+        .map(|one| own(one.id))
+        .collect();
+    let mut accepted = BTreeMap::new();
+    for id in &back {
+        let steps = sqlx::query_scalar(
+            "SELECT p.name FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            WHERE p.space=? AND p.line=? AND r.decision='accepted' AND r.superseded=0 ORDER BY p.position",
+        ).bind(space).bind(id).fetch_all(&mut *tx).await?;
+        accepted.insert(id.clone(), steps);
+    }
     Ok(Ok(Named {
         lines: becomes.lines.iter().map(|id| id.map(own)).collect(),
         out: becomes.out.iter().map(|id| own(id)).collect(),
@@ -342,9 +363,8 @@ pub(crate) async fn named(
         merged: (kept().filter(|one| one.is_merged))
             .map(|one| own(one.id))
             .collect(),
-        back: (still.filter(|one| one.is_out))
-            .map(|one| own(one.id))
-            .collect(),
+        back,
+        accepted,
         stay,
         ends: ends.into_iter().map(|one| own(one.id)).collect(),
         changes,
@@ -352,9 +372,17 @@ pub(crate) async fn named(
 }
 
 impl Store {
-    /// Pull requests sent or linked to steps, including a second kind's entry for the same pull request.
+    /// Pull requests sent or linked to steps, including a second artifact type's entry for the same pull request.
     pub async fn linked_changes(
         &self,
+        space: &str,
+        requests: &[&str],
+    ) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        Self::linked_changes_in(&mut *self.0.acquire().await?, space, requests).await
+    }
+
+    pub(crate) async fn linked_changes_in(
+        tx: &mut SqliteConnection,
         space: &str,
         requests: &[&str],
     ) -> Result<BTreeMap<String, BTreeSet<String>>> {
@@ -368,7 +396,7 @@ impl Store {
             )
             .bind(space)
             .bind(json(&requests))
-            .fetch_all(&self.0)
+            .fetch_all(tx)
             .await?;
             for (artifact, line) in rows {
                 found.entry(artifact).or_default().insert(line);
@@ -377,7 +405,7 @@ impl Store {
         Ok(found)
     }
 
-    /// The pull requests of only the other changes of its task, under each kind that knows them. They are not for
+    /// The pull requests of only the other changes of its task, under each artifact type that knows them. They are not for
     /// whoever works on this step. One that designs is of no change, so all of them are for it.
     pub async fn of_other_changes(&self, space: &str, phase: &str) -> Result<BTreeSet<String>> {
         let all: Vec<String> = sqlx::query_scalar(
@@ -427,10 +455,26 @@ pub(crate) async fn as_shown(
         && set(&now.out) == set(shown.out)
         && set(&now.merged) == set(shown.merged)
         && set(&now.stay) == set(shown.stay);
+    let (ended, skipped) = ending(tx, space, of.0, &now, left_out.is_some()).await?;
+    let seen = shown.left_out.iter().cloned();
+    let seen = seen.chain(left_out.map(Into::into)).collect();
+    Ok(match same && ended == seen {
+        true => Ok((now, skipped)),
+        false => Err(Refusal::Outdated),
+    })
+}
+
+pub(crate) async fn ending(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    now: &Named,
+    single: bool,
+) -> Result<(BTreeSet<String>, Vec<String>)> {
     let ends = now.ends.iter();
     // The page of a task with one change shows it whatever became of that.
-    let only = left_out.is_some() && now.ends.is_empty();
-    let only = only.then(|| format!("{}-1", of.0));
+    let only = single && now.ends.is_empty();
+    let only = only.then(|| format!("{}-1", task));
     let mut ended = BTreeSet::new();
     let mut skipped = Vec::new();
     for line in ends.chain(&only) {
@@ -441,12 +485,7 @@ pub(crate) async fn as_shown(
             }
         }
     }
-    let seen = shown.left_out.iter().cloned();
-    let seen = seen.chain(left_out.map(Into::into)).collect();
-    Ok(match same && ended == seen {
-        true => Ok((now, skipped)),
-        false => Err(Refusal::Outdated),
-    })
+    Ok((ended, skipped))
 }
 
 /// Writes them down with the approval `publication`. Gives the changes that are new or come back, which
@@ -553,10 +592,10 @@ async fn copy_steps(tx: &mut SqliteConnection, space: &str, task: &str, line: &s
         let id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
-                review,part_of,shares_agent,line,place)
+                review,part_of,shares_agent,parallel,line,place)
             SELECT space,?1,project,task,
                 (SELECT max(position)+1 FROM phases WHERE space=?2 AND task=p.task),
-                name,purpose,proof,read_only,skills,review,part_of,shares_agent,?3,place
+                name,purpose,proof,read_only,skills,review,part_of,shares_agent,parallel,?3,place
             FROM phases p WHERE space=?2 AND id=?4",
         )
         .bind(&id)

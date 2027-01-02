@@ -39,7 +39,7 @@ const STAYS: i64 = 7 * 24 * 60 * 60_000;
 const MOST_SHOWN: i64 = 200;
 const MOST_NEWS: i64 = 100;
 
-/// What the store has to know of a kind, as it is for one artifact.
+/// What the store has to know of an artifact type, as it is for one artifact.
 #[derive(Clone, Debug, Default)]
 pub struct OfKind {
     pub review: bool,
@@ -51,7 +51,7 @@ pub struct OfKind {
     pub checks: Option<ChecksOf>,
     /// What it says about a merge, if it can merge something.
     pub merge: Option<MergeOf>,
-    /// The fields that each action of the kind says it changes itself.
+    /// The fields that each action of the artifact type says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
     pub acts: BTreeMap<String, CanAct>,
@@ -67,10 +67,12 @@ pub struct OfKind {
 
 #[derive(Clone, Debug)]
 pub struct CanAct {
-    /// Stands for the files of the kind and everything that the owner changed about this action. A yes
+    pub accepts_words: bool,
+    pub effect: orchard_core::effective::Effect,
+    /// Stands for the files of the artifact type and everything that the owner changed about this action. A yes
     /// to it is one to exactly that.
     pub digest: String,
-    /// The action of the kind that its program gets.
+    /// The action of the artifact type that its program gets.
     pub runs: String,
     /// The inputs that nobody says, because the owner fixed them.
     pub fixed: Values,
@@ -88,7 +90,7 @@ impl OfKind {
         self.acts.get(action)?.later.as_ref()
     }
 
-    /// Whether this action of the kind ends a draft, so only the owner's own tap does it.
+    /// Whether this action of the artifact type ends a draft, so only the owner's own tap does it.
     pub(crate) fn ends_draft(&self, runs: &str) -> bool {
         (self.draft.as_ref()).is_some_and(|draft| draft.ends == runs)
     }
@@ -109,7 +111,7 @@ pub struct OfEvent {
     pub suggests: How,
 }
 
-/// What the program of a kind said about one artifact.
+/// What the program of an artifact type said about one artifact.
 #[derive(Clone, Copy, Debug)]
 pub enum Seen<'a> {
     Reading(&'a Look),
@@ -138,7 +140,7 @@ pub struct ArtifactView {
     pub details: Option<String>,
     pub id: String,
     pub kind: String,
-    /// The ID that its kind gave it.
+    /// The ID that its artifact type gave it.
     pub theirs: String,
     pub title: String,
     pub link: Option<String>,
@@ -154,9 +156,9 @@ pub struct ArtifactView {
     pub fields: Values,
     /// There are older entries that nobody read.
     pub more: bool,
-    /// For the panel of its kind, as JSON.
+    /// For the panel of its artifact type, as JSON.
     pub data: String,
-    /// The files of its kind at that reading.
+    /// The files of its artifact type at that reading.
     pub digest: String,
     pub changed_at: i64,
     pub read_at: Option<i64>,
@@ -167,13 +169,13 @@ pub struct ArtifactView {
     /// Why the last look could not read it, or how its source says that it is gone.
     pub why: Option<String>,
     pub why_since: Option<i64>,
-    /// Since when its readings are compared anew, because the files of its kind changed.
+    /// Since when its readings are compared anew, because the files of its artifact type changed.
     pub began_again: Option<i64>,
     /// News since the owner had it on screen.
     pub unseen: i64,
     /// Where it is, and whether that counts.
     pub place: Where,
-    /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
+    /// Whether it contains the changes of the tasks that it is linked to. `None` if its artifact type cannot tell. If the
     /// last look could not read it, nobody can tell.
     pub contains: Option<Vec<Contained>>,
     /// What Orchard keeps about whether it is or was a draft.
@@ -396,6 +398,8 @@ impl Store {
                     WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
                     AND waiting.done IS NULL AND r.ended='done'
                     AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))
+                OR EXISTS (SELECT 1 FROM merge_yes y WHERE y.space=a.space
+                    AND y.artifact=a.id AND y.ended IS NULL)
                 OR EXISTS (SELECT 1 FROM merge_failures f WHERE f.space=a.space
                     AND f.artifact=a.id AND f.version=a.version AND f.next_at IS NOT NULL)
                 OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND EXISTS (SELECT 1 FROM action_rules r
@@ -475,7 +479,8 @@ impl Store {
     ) -> Result<bool> {
         let mut tx = self.write().await?;
         let changed = sqlx::query(
-            "UPDATE artifacts SET access_denied=1
+            "UPDATE artifacts SET access_denied=1, why='Access denied.',
+                why_since=CAST(unixepoch('subsec')*1000 AS INTEGER)
             WHERE space=?1 AND id=?2 AND reading=?3 AND digest=?4
             AND asked_at IS ?5 AND read_at IS ?6 AND why IS NULL AND NOT gone
             AND place_before IS NULL AND NOT access_denied
@@ -1138,7 +1143,7 @@ async fn action_of(
     }))
 }
 
-async fn views(
+pub(crate) async fn views(
     tx: &mut SqliteConnection,
     space: &str,
     id: Option<&str>,
@@ -1218,6 +1223,38 @@ async fn views(
         Ok(view)
     };
     rows.iter().map(view).collect()
+}
+
+/// A move suspends every automatic action, including ones identical in both places.
+/// A type that has never reported a place has no move to confirm.
+pub fn place_rest(at: &Where) -> Option<&'static str> {
+    at.before.as_ref()?;
+    Some(if at.place.is_some() {
+        "Confirm where it is first."
+    } else {
+        "Rules wait until the place is back."
+    })
+}
+
+pub(crate) async fn place_rest_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Option<&'static str>> {
+    Ok(place_rest(&place_in(tx, space, artifact).await?))
+}
+
+pub(crate) async fn place_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Where> {
+    let row = sqlx::query("SELECT place, place_before FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(tx)
+        .await?;
+    place_of(&row)
 }
 
 pub(crate) fn place_of(row: &SqliteRow) -> Result<Where> {

@@ -3,7 +3,7 @@ import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WIS
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import { read } from "./paths.ts";
-import type { Artifact, ArtifactSummary, Command, LogLine, Project, Refusal, Session } from "./types.ts";
+import type { Artifact, ArtifactSummary, Command, LogLine, LookAtRule, Project, Refusal, RuleLook, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -129,11 +129,11 @@ const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/(find|[^/]+
 /** What one line of a log holds never changes. */
 const isLine = (path: string) => /\/log\/\d+$/.test(path);
 
-/** It waits for the program of a kind, which has a minute, and then maybe for the next look. */
-const runsKind = (path: string) => /^\/api\/artifacts(\/[^/]+\/(act|look))?$/.test(path);
+/** It waits for the program of an artifact type, which has a minute, and then maybe for the next look. */
+const runsKind = (path: string) => path.endsWith("/decide-changes") || /^\/api\/artifacts(\/[^/]+\/(act|look|confirm-merge|review-merge))?$/.test(path);
 
 /** The Host may have to ask a tool first, and that one can hang. */
-const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
+const asksTool = (path: string) => path.startsWith("/api/step-plan?") || /^\/api\/accounts\/[^/]+\/models$/.test(path);
 
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on
@@ -654,6 +654,20 @@ export class Host {
     if (this.#whose?.demo === demo && !this.#stays) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
     for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
+  }
+
+  /** A read with the proposed words in the body. It never enters the queue of changes. */
+  async previewRule(path: string, body: Omit<LookAtRule, "requestId">, signal: AbortSignal): Promise<RuleLook> {
+    const life = this.#life;
+    const answer = await this.#ask("POST", path, { ...body, requestId: this.#newId() }, AbortSignal.any([life.signal, signal, AbortSignal.timeout(15000)]));
+    if (!answer.ok) {
+      const refusal = await refusalOf(answer);
+      if (refusal.error === "signed_out" && this.#life === life) this.#lost();
+      throw new Error(refusal.message);
+    }
+    const result = this.#understood(path, await answer.json());
+    if (!result.value || life !== this.#life) throw new Error("Read the rule again.");
+    return result.value as RuleLook;
   }
 
   /**

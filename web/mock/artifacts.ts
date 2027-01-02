@@ -7,7 +7,7 @@ import { actsMore } from "../src/ui/words.ts";
 import { at as differentAt, unsureAt, look, placesOf } from "./different.ts";
 import { asPanel } from "./panel.ts";
 
-// Stands in for the store, the Host and two kinds with their programs: a pull request and a feature flag.
+// Stands in for the store, the Host and two artifact types with their programs: a pull request and a feature flag.
 
 const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const file = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
@@ -18,7 +18,7 @@ const HERE = "https://github.example/orchard/orchard/pull/482";
 
 interface Step { title: string; shows?: string; reached: T.Condition[][] }
 
-/** What stands in the `kind.json` of a kind, as far as the mock reads it. */
+/** What stands in the `artifact-type.json` of an artifact type, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
   name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; contains?: boolean; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
@@ -30,9 +30,9 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
 }
 /** An action about which the owner changed nothing. */
 const PLAIN = { shown: "", fixed: [], starts: [], from: {}, choices: [] };
-const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
+const manifest = (name: string) => JSON.parse(file(`../../artifact-types/${name}/artifact-type.json`)) as Manifest;
 
-/** How the kind of pull requests opens one. That is no action of `Kind.actions`, because those are for what is there. */
+/** How the artifact type of pull requests opens one. That is no action of `Kind.actions`, because those are for what is there. */
 function creates(): T.KindAction {
   const { input, title, says, changes, risk, seenByOthers, canBeUndone } = manifest("pull-request").creates!;
   const plain = { values: [], valueTitles: {}, optional: false, entries: [] };
@@ -40,11 +40,11 @@ function creates(): T.KindAction {
 }
 const withCreate = (kind: T.Kind): T.Kind => (kind.creates ? { ...kind, actions: [...kind.actions, creates()] } : kind);
 
-/** One of the kinds that come with Orchard, from its own file. */
+/** One of the artifact types that come with Orchard, from its own file. */
 function own(name: string): T.Kind {
   const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions = [], command, token, moments = [], place, parts, creates, contains, draft, name: id } = manifest(name);
   return {
-    id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: `orchard/${name}` in PANELS, changed: [], people: [], everyone: false, contains: contains === true,
+    id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/artifact-types/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: `orchard/${name}` in PANELS, changed: [], people: [], everyone: false, contains: contains === true,
     agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example, starts }) => ({ says, example, starts })), entries, settings: [], ...(place && { place }), ...(parts && { parts }), ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
@@ -55,7 +55,7 @@ function own(name: string): T.Kind {
 function kinds(): T.Kind[] {
   return [own("pull-request"), own("flag-file"), {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
-    folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
+    folder: "/Users/you/.orchard/artifact-types/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, contains: false, changed: [], people: [], everyone: false, uses: [], settings: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204", starts: ["https://tracker.example.com/"] }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ ...PLAIN, shown: "k-ticket-1", canAsk: false, name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
@@ -63,7 +63,7 @@ function kinds(): T.Kind[] {
 }
 
 const OWN = ["pull-request", "flag-file", "deployment"];
-/** Its way, as its kind says it. The mock knows no way of a kind of somebody else. */
+/** Its way, as its artifact type says it. The mock knows no way of an artifact type of somebody else. */
 const STEPS = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).steps ?? []]));
 function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" | "fields" | "reading">): T.ArtifactStep[] {
   const steps = reading === 0 ? [] : STEPS[kindId] ?? [];
@@ -72,12 +72,12 @@ function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" |
   return steps.map((step) => ({ title: step.title, reached: over || is(step), ...(step.shows !== undefined && { shows: step.shows }) }));
 }
 
-/** How a kind says that one of its artifacts is a draft, and which action ends that. */
+/** How an artifact type says that one of its artifacts is a draft, and which action ends that. */
 const DRAFTS = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).draft]));
 
 const TONES = Object.fromEntries(OWN.map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
 
-/** The fields of a reading, in the order and with the words of its kind. */
+/** The fields of a reading, in the order and with the words of its artifact type. */
 const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
   [...kinds(), own("deployment")].find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
     const draft = DRAFTS[kindId];
@@ -196,7 +196,7 @@ function deployment(): Kept {
   };
 }
 
-const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "../../kinds/flag-file/panel.html" };
+const PANELS: Record<string, string> = { [PULL]: "../../artifact-types/pull-request/panel.html", [FLAG]: "../../artifact-types/flag-file/panel.html" };
 
 const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (request !== undefined && requestNeedsYou(request));
 
@@ -215,12 +215,13 @@ export class Artifacts {
   readonly folders = new Map<string, T.Kind>();
   /** Empty, so that the story of the tests is about its tasks. */
   readonly all = new Map<string, Kept>();
+  readonly mergeReviews = new Map<string, T.MergeReview>();
   /** By project. */
   readonly #rules = new Map<string, T.ActionRule[]>();
   #number = 0;
   /** Their open addresses. Nobody can guess one, and each is good for one artifact. */
   readonly #panels = new Map<string, string>();
-  /** What the panel of a kind is instead, for a test. */
+  /** What the panel of an artifact type is instead, for a test. */
   readonly files = new Map<string, string>();
   /** How an action ends the next time. */
   ends: { state: "did" | "asked" | "refused" | "unsure"; says: string } | undefined;
@@ -245,7 +246,7 @@ export class Artifacts {
     return this;
   }
 
-  /** Where the work of that task runs. Its kind is there only with it. */
+  /** Where the work of that task runs. Its artifact type is there only with it. */
   deploys(): Kept {
     if (!this.kinds.some(({ id }) => id === PLACE)) this.kinds.push(own("deployment"));
     const one = deployment();
@@ -305,7 +306,7 @@ export class Artifacts {
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
       // Once the task is over, only what failed or went away again still needs a person.
       const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? ["request.failed", "change.left"].includes(news.event) : !passes(news));
-      return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
+      return { linkId: link.id, ...(link.access && { proposal: link.access }), artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
     }));
   }
   /** News that nobody needs any more, or that the owner sent. */
@@ -318,7 +319,7 @@ export class Artifacts {
     this.#rules.set(project, this.rules(project).rules.filter(({ who }) => who !== "lead"));
   }
 
-  /** The kind with what is different for the owner where this one is. */
+  /** The artifact type with what is different for the owner where this one is. */
   #here(one: Kept) {
     const kind = this.kind(one.kindId);
     const text = kind.override?.text;
@@ -414,7 +415,7 @@ export class Artifacts {
     return text === undefined ? undefined : asPanel(text);
   }
 
-  /** Whether a kind says already with what it found where that is. */
+  /** Whether an artifact type says already with what it found where that is. */
   knowsPlace = true;
   /** Where the first reading of a new one says it is, if that is somewhere else. */
   readAt: string | undefined;
@@ -475,7 +476,11 @@ export class Artifacts {
       return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
-    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
+    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title)).map((act) => ({
+      ...act, taskId, decision: wanted === "by_itself"
+        ? `${act.title} can then happen by itself, by your rule, also right away.`
+        : `By your rule, the ${wanted === "worker" ? "worker" : "Lead"} may then do “${act.title}” without asking you.`,
+    }));
   }
 
   /** Refuses a tap whose page named less than what can happen by itself now. */
@@ -509,17 +514,17 @@ export class Artifacts {
     return one.id;
   }
 
-  /** How its kind opens one there, with what is different for the owner. Nothing if `gh` does. */
+  /** How its artifact type opens one there, with what is different for the owner. Nothing if `gh` does. */
   opening({ opens, host, repository }: T.Upstream): T.KindAction | undefined {
     const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
     if (!one?.creates || (opens ?? PULL) !== PULL) return undefined;
     const place = `${host}/${repository}`;
     const here = differentAt(withCreate(one), one.override?.text, place).actions.find(({ name }) => name === "create");
-    if (!here) throw this.#refuse("blocked", `You hid “${creates().title}” of the kind ${one.title} for ${place}, so nobody can use it there. GitHub's program gh can open it instead, if you choose that in the project's settings under “On GitHub” and look again at what would be sent.`);
+    if (!here) throw this.#refuse("blocked", `You hid “${creates().title}” of the artifact type ${one.title} for ${place}, so nobody can use it there. GitHub's program gh can open it instead, if you choose that in the project's settings under “On GitHub” and look again at what would be sent.`);
     return here;
   }
 
-  /** The kind of a pull request that Orchard opens, if it may run. */
+  /** The artifact type of a pull request that Orchard opens, if it may run. */
   becomes(upstream: T.Upstream, taskId: string, project?: string): T.Becomes | undefined {
     const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
     if (!one) return undefined;
@@ -528,7 +533,7 @@ export class Artifacts {
     return { kindId: one.id, title: one.title, opens: how !== undefined, ...(how && { shown: how.shown }), byItself: this.#then(taskId, one, [here], undefined, project) };
   }
 
-  /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */
+  /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its artifact type. */
   opened(taskId: string, { repository, number, address, branch, base, draft, title, commit }: T.SentPullRequest, confirmed: boolean): string {
     const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
@@ -654,7 +659,7 @@ export class Artifacts {
       if (!id) {
         const { folder } = body as T.BringKind;
         const copy = this.folders.get(folder);
-        if (!copy) throw this.#refuse("invalid", `Nothing was copied. ${folder}/kind.json is missing.`);
+        if (!copy) throw this.#refuse("invalid", `Nothing was copied. ${folder}/artifact-type.json is missing.`);
         const there = this.kinds.find((each) => each.id === copy.id);
         const next = { ...copy, copiedFrom: folder };
         if (there?.agreedAt === undefined) this.kinds = [...this.kinds.filter((each) => each !== there), next];
@@ -687,7 +692,7 @@ export class Artifacts {
           return { problems, changes, atOnce: tasks.map((taskId) => ({ taskId, title: this.titleOf(taskId) })) };
         }
         if (after !== (one.override?.number ?? 0)) throw this.#refuse("outdated", "What is different for you has changed since the page showed it.");
-        if (files !== one.shown) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
+        if (files !== one.shown) throw this.#refuse("outdated", "The files of its artifact type changed since the page showed them.");
         if (more === "remove" || text === undefined) delete one.override;
         else {
           const { problems, changes } = look(withCreate(one), text);
@@ -728,7 +733,7 @@ export class Artifacts {
         const { actions, fields } = there ? this.#here(there) : differentAt(this.kind(kindId), this.kind(kindId).override?.text);
         const action = this.#found(actions.find((each) => each.name === name));
         if (who !== undefined && who !== "owner" && action.onlyYou) throw this.#refuse("blocked", `“${action.title}” is always your own tap, because your rules act there from then on.`);
-        if (action.shown !== shown) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
+        if (action.shown !== shown) throw this.#refuse("outdated", "The files of its artifact type changed since the page showed them.");
         const next = rules.filter((rule) => !mine(rule));
         const scope: Scope = artifactId !== undefined ? "one" : taskId !== undefined ? "task" : "project";
         const ready = [...action.always, ...action.choices.find((one) => one.name === when)?.conditions ?? []];
@@ -747,7 +752,13 @@ export class Artifacts {
     if (kind === "links") {
       const one = this.#found([...this.all.values()].find((each) => each.links.some((link) => link.id === id)));
       const link = one.links.find((each) => each.id === id)!;
-      if (part === "news") {
+      if (part === "access") {
+        const { number, action, allow, shown } = body as T.SetTaskAccess;
+        if (!link.access || link.number !== number || link.access.shown !== shown || (action !== "comment" && action !== "change") || link.access[action] !== !allow) throw this.#refuse("outdated", "This has changed since the page showed it.");
+        link.access[action] = allow;
+        link.access.shown = randomUUID();
+        link.number++;
+      } else if (part === "news") {
         const { news, send } = body as T.HandleNews;
         for (const n of news) this.settled.add(send ? `${id} sent ${n}` : `${id} ${n}`);
       } else {
@@ -776,6 +787,15 @@ export class Artifacts {
       return action;
     }
     const one = this.get(id);
+    if (part === "rule") {
+      const { actions, fields } = this.#here(one);
+      const proposed = body as T.LookAtRule;
+      const action = actions.find(({ name }) => name === proposed.action)!;
+      const ready = action.choices.find(({ name }) => name === proposed.when);
+      const conditions = [...action.always, ...(ready?.conditions ?? []).filter((one) => !action.always.some((fixed) => JSON.stringify(fixed) === JSON.stringify(one))), ...proposed.conditions];
+      const rule = ruleSaid({ fields }, action, { ...proposed, scope: proposed.scope as Scope, conditions }, one.place);
+      return { decision: "", rule: [rule, proposed.who !== "owner" && action.unprotected].filter(Boolean).join(" ") };
+    }
     if (part === "act") {
       const { action, input, version, shown, proposal, byItself } = body as T.ActOnArtifact;
       const { kind: of, actions } = this.#here(one);
@@ -784,7 +804,7 @@ export class Artifacts {
       const hold = action === "merge" ? this.#hold(one) : undefined;
       const stops = hold && whyHeld(hold);
       if (stops !== undefined) throw this.#refuse("blocked", stops);
-      if (shown !== its.shown || !of.agreedAt) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
+      if (shown !== its.shown || !of.agreedAt) throw this.#refuse("outdated", "The files of its artifact type changed since the page showed them.");
       const no = wrong(its.input, input, one.entries);
       if (no) throw this.#refuse("invalid", no);
       const draft = proposal === undefined ? undefined : one.actions.find((each) => each.id === proposal);
@@ -808,6 +828,16 @@ export class Artifacts {
       delete one.held;
     }
     else if (part === "hold") one.held = one.held?.on === undefined && one.held || { number: ++this.#number, by: this.owner, at: at(0) };
+    else if (part === "confirm-merge") {
+      const review = this.mergeReviews.get(id);
+      if (!review?.shown || review.shown !== (body as T.ConfirmMerge).shown || one.version !== review.head || one.mergeOffer?.waiting) throw this.#refuse("outdated", "This change needs another review.");
+      one.mergeOffer = { taskId: review.taskId, number: review.number, waiting: "Waiting for checks.", withdraw: ++this.#number };
+    }
+    else if (part === "withdraw-merge") {
+      const { taskId, number } = body as T.WithdrawMerge;
+      if (one.mergeOffer?.withdraw !== number || one.mergeOffer.taskId !== taskId) throw this.#refuse("outdated", "The confirmation has changed.");
+      one.mergeOffer = { taskId, number: one.mergeOffer.number };
+    }
     else if (part === "after-draft") {
       const { version, again, byItself } = body as T.YesAfterDraft;
       if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");
@@ -835,5 +865,5 @@ export class Artifacts {
   allKinds = (): T.Kinds => ({ refused: this.refused, missing: [], attached: this.kinds.map((kind) => {
     const { actions, fields } = differentAt(kind, kind.override?.text);
     return { ...kind, actions, fields, uses: this.#uses(kind) };
-  }), folder: "/Users/you/.orchard/kinds" });
+  }), folder: "/Users/you/.orchard/artifact-types" });
 }

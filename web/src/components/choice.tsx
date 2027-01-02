@@ -33,6 +33,11 @@ export function Choice({ group, checked, disabled = false, onChoose, title, chil
   );
 }
 
+/** The same mark for a checkbox whose tap needs the Host's answer before it changes. */
+export function TickMark({ checked }: { checked: boolean }) {
+  return <span aria-hidden="true" data-checked={checked} className={`${MARK} rounded-sm before:rounded-[2px] data-[checked=true]:before:block`} />;
+}
+
 /** One thing to confirm. `about` is the ID of what says more about it. */
 export function Tick({ checked, disabled = false, about, onTick, children }: { checked: boolean; disabled?: boolean; about?: string; onTick: (yes: boolean) => void; children: ReactNode }) {
   return (

@@ -5,6 +5,44 @@ import { linesOf } from "./pullRequestView.ts";
 
 // What the owner sees and decides about the review of a change. Both views of it draw only what is worked out here.
 
+export function members(task: Task, review: ChangeReview): ChangeReview[] {
+  if (!review.reviewerIds) return [review];
+  return review.reviewerIds.flatMap((id) => task.changeReviews?.filter((one) => one.phaseId === id && one.commit === review.commit) ?? []);
+}
+
+/** Only the first result present for the commit carries the table. Its draft belongs to all of those results. */
+export function reviewBy(task: Task, phaseId: string): (ChangeReview & { results?: string[] }) | undefined {
+  const review = task.changeReviews?.find((one) => one.phaseId === phaseId);
+  if (!review?.reviewerIds) return review;
+  const all = members(task, review);
+  if (all[0]?.phaseId !== phaseId) return undefined;
+  const name = (one: ChangeReview) => task.phaseDetails.find((step) => step.id === one.phaseId)?.name ?? one.phaseId;
+  const attributed = (field: "gaps" | "outside") => all.flatMap((one) => one[field].map((text) => name(one) + " · " + text));
+  const complete = all.length === review.reviewerIds.length && all.every((one) => one.complete);
+  return {
+    ...review, results: all.map((one) => one.resultId), complete,
+    word: all.some((one) => one.word === "findings") ? "findings" : "clear",
+    scope: all.some((one) => one.scope === "outside") ? "outside" : complete && all.every((one) => one.scope === "inside") ? "inside" : "unknown",
+    findings: all.flatMap((one) => one.findings), gaps: attributed("gaps"), outside: attributed("outside"),
+  };
+}
+
+/** The table counts across reviews. Each reviewer and the builder know a finding by its result and local number. */
+export function sendTogether({ results, round }: { results: { id: string; size: number }[]; round: number | undefined }, commit: string, chosen: FindingChosen[]) {
+  let offset = 0;
+  const split = results.map(({ id, size }) => {
+    const selected = chosen.filter(({ finding }) => finding > offset && finding <= offset + size);
+    const local = selected.map((one) => ({ ...one, finding: one.finding - offset }));
+    offset += size;
+    return { reviewId: id, chosen: local };
+  });
+  const findings = { ...split[0]!, ...(split.length > 1 && { others: split.slice(1) }), ...(round !== undefined && { round }) };
+  const note = split.length === 1 ? noteOf({ commit }, chosen) : split
+    .filter((one) => one.chosen.some(goes))
+    .map((one) => one.reviewId + " · " + noteOf({ commit }, one.chosen)).join("\n\n");
+  return { findings, note };
+}
+
 /** A finding with the number that the owner and the agents know it by. */
 export interface Numbered { number: number; finding: ChangeFinding }
 
@@ -40,7 +78,7 @@ export type Draft = Record<number, { choice?: FindingChoice; words?: string }>;
  * It begins like an answer to a worker, because it is one, so it outlives an update of Orchard. It belongs to the result that
  * it would send back: once that went, also from another window or without an answer, the next one begins with nothing chosen.
  */
-export const draftOf = ({ resultId }: Pick<ChangeReview, "resultId">, way: Way) => `answer review ${resultId}${way.is === "off" ? "" : ` of ${way.result.id}`}`;
+export const draftOf = ({ resultId, results }: Pick<ChangeReview, "resultId"> & { results?: string[] }, way: Way) => `answer review ${results ? JSON.stringify(results) : resultId}${way.is === "off" ? "" : ` of ${way.result.id}`}`;
 
 /** Nothing is chosen where the owner has to read an answer first. */
 export interface Choice { number: number; choice: FindingChoice | undefined; words: string }
@@ -89,7 +127,9 @@ export function noteOf({ commit }: Pick<ChangeReview, "commit">, sent: FindingCh
 export function wentOnSince(task: Task, phaseId: string, commit: string): (Phase & { save: NonNullable<Phase["save"]> }) | undefined {
   const at = task.phaseDetails.findIndex(({ id }) => id === phaseId);
   const reviewer = task.phaseDetails[at];
-  const work = task.phaseDetails.slice(0, Math.max(at, 0)).findLast((one) => !isReviewer(task, one) && one.save);
+  const change = task.changes?.find((one) => one.phaseIds.includes(phaseId));
+  const work = task.phaseDetails.slice(0, Math.max(at, 0)).findLast((one) =>
+    (!change || change.phaseIds.includes(one.id)) && !isReviewer(task, one) && one.save);
   if (!reviewer || !work?.save || work.save.commit === commit) return undefined;
   // One that also saved something itself looked at that, unless the work went on since.
   const own = reviewer.save?.commit === commit && work.save.at <= reviewer.save.at;
@@ -102,7 +142,8 @@ export type Way =
   | { is: "off"; why: string; to?: string };
 
 /** A result that waits goes back, and one that the owner accepted is opened again. */
-export function wayTo(task: Task, { madeBy }: Pick<ChangeReview, "madeBy">): Way {
+export function wayTo(task: Task, { madeBy, complete }: Pick<ChangeReview, "madeBy" | "complete">): Way {
+  if (complete === false) return { is: "off", why: "Wait for every reviewer of this commit." };
   const phase = task.phaseDetails.find(({ id }) => id === madeBy);
   if (task.stage === "dropped") return { is: "off", why: "This task is dropped." };
   if (!phase) return { is: "off", why: "No agent of this task made the change." };

@@ -35,6 +35,7 @@ impl Start<'_> {
         by: MergeBy,
         now: i64,
     ) -> Result<Result<String, Refusal>> {
+        let confirmed = matches!(by, MergeBy::Confirmed);
         if let Some(no) = merge_gate(
             tx,
             (self.space, self.artifact),
@@ -46,16 +47,21 @@ impl Start<'_> {
         {
             return Ok(Err(no));
         }
-        self.save(tx, now).await
+        self.save(tx, now, confirmed).await
     }
 
-    async fn save(self, tx: &mut SqliteConnection, now: i64) -> Result<Result<String, Refusal>> {
+    async fn save(
+        self,
+        tx: &mut SqliteConnection,
+        now: i64,
+        confirmed: bool,
+    ) -> Result<Result<String, Refusal>> {
         let input = values_json(self.input);
         let does = what_it_is(self.kind, self.action, self.input)
             .into_iter()
             .map(Action::name)
             .collect::<Vec<_>>();
-        let merge_send = does.contains(&Action::Merge.name()).then_some("waiting");
+        let merge_send = (confirmed || does.contains(&Action::Merge.name())).then_some("waiting");
         let (task, rule) = self.rule.unzip();
         let kind = self.kind.1;
         let id = if let Some(draft) = self.proposal {

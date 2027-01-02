@@ -6,6 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, Place, Wait, When } from "../ui/parts.tsx";
+import { agentFor } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -144,7 +145,7 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
         <p className="text-muted-foreground">by you, <When at={paused.at} /></p>
       </div>
       {/* The list from before the pause can still be here. What it leaves out is no news to the owner. */}
-      <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} starts={pausing.starts} goesOn={pausing.goesOn} />}</Wait>
+      <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} {...pausing} />}</Wait>
       <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
         {running.length > 0 && <p>Still at work: <InOneLine parts={running.map((worker) => ({ key: oneWorker(worker), is: <Worker of={worker} /> }))} />.</p>}
         {goOn.length > 0 && <p>Goes on all the same: <InOneLine parts={goOn.map(({ id, title }) => ({ key: id, is: <a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a> }))} />.</p>}
@@ -182,24 +183,51 @@ function Starts({ list }: { list: Then[] }) {
 }
 
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
-function Ends({ project, paused, starts, goesOn }: { project: Project; paused: Paused } & Pick<Pausing, "starts" | "goesOn">) {
+function Ends({ project, paused, starts, goesOn, sendings = [], actions = [], stoppedRepairs = [] }: { project: Project; paused: Paused } & Pausing) {
   const change = useChange(PLACE);
   // The lists name the accounts, so no tap before those are here.
   const accounts = useAccounts().value;
-  const shown = useShown(accounts && { pause: paused.number, starts, goesOn }, {
-    pause: "the pause", ...newStarts,
+  const shown = useShown(accounts && { pause: paused.number, starts, goesOn, sendings, actions, stoppedRepairs }, {
+    pause: "the pause", ...newStarts, sendings: "what Orchard will try to send", actions: "what can go ahead without you",
+    stoppedRepairs: "which repairs need you",
   });
   const agents = atOnce({ starts, goesOn });
+  const any = starts.length + goesOn.length + sendings.length + actions.length > 0;
   return (
     <>
+      {stoppedRepairs.length > 0 && <>
+        <h3 className="font-semibold">Needs you</h3>
+        <ul className="pl-4.5">
+          {stoppedRepairs.map(({ taskId, title, why }) => (
+            <li key={JSON.stringify([taskId, why])}>
+              <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>{" — "}<Inert text={why} />
+            </li>
+          ))}
+        </ul>
+      </>}
+      {any && <h3 className="font-semibold">May go on after Resume</h3>}
       <ThatStarts starts={starts} goesOn={goesOn} />
+      {sendings.length > 0 && <ul className="pl-4.5">
+        {sendings.map(({ shown, taskId, title, repository, branch, onto }) => (
+          <li key={shown.id}>
+            Orchard may try again to {onto === undefined ? "open a pull request" : `update pull request #${onto}`} for <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a> from <Inert text={branch} /> in <Inert text={repository} />.
+          </li>
+        ))}
+      </ul>}
+      {actions.length > 0 && <ul className="pl-4.5">
+        {actions.map(({ id, about, taskId, title, says }) => (
+          <li key={JSON.stringify([taskId, id, about])}>
+            <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>{" — "}<Inert text={says} />
+          </li>
+        ))}
+      </ul>}
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
           pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
         }, { say: `${project.name} resumed`, focus: MORE })}>
         Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
       </Act>
-      {agents === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
+      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{any ? "No agents start right then. Approved work can start when it’s ready." : "Nothing starts then."}</p>}
     </>
   );
 }
@@ -253,7 +281,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   useHandsOver(box, AFTER_PACE);
   const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
   const starts = task.startsItself?.holds && task.startsItself.phaseIds.length > 0 ? task.startsItself : undefined;
-  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => ({ name, accountId: task.startsItself?.accountId }));
+  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ id, name }) => ({ name, accountId: task.startsItself && agentFor(task.startsItself, id).accountId }));
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
@@ -272,7 +300,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
       {held
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <On accounts={accounts} id={accountId} />{stuck && ", once it can"}.</Fragment>)}
-            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.accountId} /> once it is ready.</>}
+            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={agentFor(starts, starts.phaseIds[0]).accountId} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <On accounts={accounts} id={accountId} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map(({ name, accountId }) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try{accountId !== undefined && <> with <On accounts={accounts} id={accountId} /></>}.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>

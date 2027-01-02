@@ -17,7 +17,7 @@ use switch::*;
 /// The example with an input that names a remark, and two remarks in the file.
 fn remarked() -> Outside {
     let outside = Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         let input = "\"startsWith\": \"percent\" }";
         let about = r#""startsWith": "percent" }, { "name": "about", "title": "Because of", "type": "text", "optional": true, "entries": ["remark"] }"#;
         text.replacen(input, about, 1)
@@ -116,6 +116,7 @@ fn an_agent_names_one_that_it_read_and_a_rule_looks_whether_it_is_still_there() 
     let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "worker",
         "conditions": [], "input": [], "shown": shown(&host)["shown"], "number": 0});
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    allow_changes(&host, &artifact, &task);
     assert_eq!(propose(&json!("r1"), "25").unwrap()["state"], "did");
     // Nobody has looked since, so only the look right before it can notice.
     let there = ask(

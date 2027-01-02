@@ -452,6 +452,10 @@ mod tests {
             "{why}"
         );
         for fits in [
+            one(
+                "askMe",
+                json!([{"step":"Implement","actions":["answer","merge"]}]),
+            ),
             one("flag", "team/new-export".into()),
             wait(json!({"on": "t1", "why": "w"})),
             wait(json!({"onNew": "button", "step": "merging", "why": "w"})),
@@ -461,6 +465,15 @@ mod tests {
             assert_eq!(fits, Ok(()));
         }
         for refused in [
+            one("askMe", json!([{"step":"Implement","actions":["publish"]}])),
+            one(
+                "askMe",
+                json!([{"step":"Implement","actions":["merge","merge"]}]),
+            ),
+            one(
+                "askMe",
+                json!([{"step":"Review","actions":["start"],"review":false}]),
+            ),
             one("flag", Value::Null),
             one("flag", "new export".into()),
             one("priority", "asap".into()),
@@ -473,6 +486,43 @@ mod tests {
         ] {
             assert!(refused.is_err());
         }
+    }
+
+    #[test]
+    fn twenty_tasks_can_suggest_twelve_agents_each_with_long_step_names() {
+        let schema = contract("proposal/tasks.schema.json");
+        let names: Vec<_> = (0..20)
+            .map(|i| format!("{}{i:02}", "𐌀".repeat(78)))
+            .collect();
+        let agents: Vec<_> = names
+            .iter()
+            .take(12)
+            .map(|step| {
+                json!({
+                    "step": step, "account": "a".repeat(128), "model": "m".repeat(128)
+                })
+            })
+            .collect();
+        let tasks: Vec<_> = (0..20)
+            .map(|i| {
+                json!({
+                    "key": format!("task-{i}"), "title": names[i], "outcome": "A change.",
+                    "workflow": "engineering/long", "waits": [],
+                    "design": { "text": "a".repeat(20_000), "accept": true },
+                    "starts": { "account": "b".repeat(128), "phases": names, "agents": agents }
+                })
+            })
+            .collect();
+        let mut call = json!({"why": "Work", "tasks": tasks});
+        assert_eq!(check(&schema, &call), Ok(()));
+        let size = serde_json::to_vec(&call).unwrap().len() + 4096;
+        assert!(size + 64 * 1024 < crate::bridge::LONGEST_MESSAGE, "{size}");
+        let extra = json!({ "step": names[12], "account": "a", "model": "m" });
+        call["tasks"][0]["starts"]["agents"]
+            .as_array_mut()
+            .unwrap()
+            .push(extra);
+        assert!(check(&schema, &call).unwrap_err().contains("at most 12"));
     }
 
     /// The largest value that `schema` in the contract `root` allows, with `sign` bytes for each character.

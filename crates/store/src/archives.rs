@@ -529,7 +529,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     let rests = resting_outside(tx, space).await?;
     let ids: String = sqlx::query_scalar(
         "WITH own(id) AS (SELECT id FROM tasks WHERE space=?1 AND project=?2),
-        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own
+        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own OR review_task IN own
             OR rollout IN (SELECT id FROM rollouts WHERE space=?1 AND task IN own)))
         SELECT json_group_array(id) FROM (SELECT ?2 AS id UNION SELECT id FROM own
             UNION SELECT id FROM steps
@@ -543,6 +543,11 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .fetch_one(&mut *tx)
     .await?;
     crate::limits::keep(tx, space, &ids).await?;
+    sqlx::query("DELETE FROM workflow_versions WHERE space=? AND scope=?")
+        .bind(space)
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )

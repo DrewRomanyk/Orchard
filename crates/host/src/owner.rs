@@ -77,6 +77,13 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Switches {
+    #[serde(default)]
+    off: String,
+    choices: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Accepting {
     result: Option<String>,
     change: Option<String>,
@@ -178,6 +185,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/kinds/{kind}/people", choose_person),
         tap!("/api/kinds/{kind}/override", set_override),
         tap!("/api/kinds/{kind}/override/remove", remove_override),
+        tap!("/api/artifacts/{id}/rule", look_at_rule),
         tap!("/api/kinds/{kind}/override/look", look_at_override),
         show!("/api/artifacts", artifacts),
         read(
@@ -213,6 +221,10 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/artifacts/{id}/look", look_again),
         tap!("/api/artifacts/{id}/place", confirm_place),
         tap!("/api/artifacts/{id}/after-draft", yes_after_draft),
+        show!("/api/artifacts/{id}/review-merge", merge_review, id),
+        tap!("/api/tasks/{id}/decide-changes", decide_changes),
+        tap!("/api/artifacts/{id}/confirm-merge", confirm_merge),
+        tap!("/api/artifacts/{id}/withdraw-merge", withdraw_merge),
         tap!("/api/artifacts/{id}/hold", hold_merge),
         tap!("/api/artifacts/{id}/hold/end", end_hold),
         tap!("/api/artifacts/{id}/act", act),
@@ -223,6 +235,13 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/rollouts/{id}/end", end_flag),
         tap!("/api/links/{id}", change_link),
+        change(
+            "/api/links/earlier",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.allow_earlier(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/links/{id}/access", set_task_access),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),
@@ -257,6 +276,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        read(
+            "/api/tasks/{id}/approval-plan",
+            async |State(app): Host<D>, Path(id): Given, Query(switches): Query<Switches>| {
+                app.desk
+                    .approval_plan(&id, &switches.off, switches.choices.as_deref())
+                    .await
+                    .map(Json)
+            },
+        ),
         show!("/api/tasks/{id}/waits", could_wait, id),
         show!("/api/task-names/{id}", task_named, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
@@ -304,6 +332,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/accounts", accounts),
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
+        read(
+            "/api/step-plan",
+            async |State(app): Host<D>, Query(choice): Query<StepChoice>| {
+                app.desk.step_plan(choice).await.map(Json)
+            },
+        ),
         show!("/api/accounts/{id}/left", what_is_left, id),
         show!("/api/packs", packs),
         read(
@@ -314,6 +348,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         show!("/api/bundles", bundles),
         show!("/api/left-runs", left_runs),
+        show!("/api/workflow-copies", workflow_copies),
+        tap!("/api/workflow-copies/{id}", save_workflow),
         show!("/api/workflow-uses", workflow_uses),
         read(
             "/api/repository",
@@ -500,6 +536,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/start-by-itself", start_by_itself),
         tap!("/api/tasks/{id}/ask-first", ask_first),
         tap!("/api/tasks/{id}/end-drafts", end_drafts),
+        tap!("/api/tasks/{id}/leave-repair", leave_repair),
         tap!("/api/tasks/{id}/checks", renew_checks),
         tap!("/api/phases/{id}/start", start),
         tap!("/api/phases/{id}/continue", resume),

@@ -21,6 +21,7 @@ use crate::{
 /// How a phase stands with the tries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TriesView {
+    pub waiting: Option<String>,
     /// Of the yes that holds and names this phase, see [`crate::StartsView`]. Otherwise both are 0.
     pub allowed: i64,
     pub used: i64,
@@ -113,7 +114,11 @@ async fn covered(
     phase: &str,
 ) -> Result<Option<(Beforehand, PhaseFacts)>> {
     let one = read(tx, space, Some(task)).await?.remove(task);
-    let Some(one) = one.filter(|one| one.may_try().is_some()) else {
+    let Some(one) = one.filter(|one| {
+        one.may_try().is_some()
+            && one.decision(orchard_core::beforehand::Moment::Retry)
+                == orchard_core::beforehand::Decision::Start
+    }) else {
         return Ok(None);
     };
     Ok(PhaseFacts::read(tx, space, phase)
@@ -150,6 +155,7 @@ async fn next_of(
     };
     let row = sqlx::query(
         "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
+        EXISTS(SELECT 1 FROM review_repairs fix WHERE fix.space=f.space AND fix.phase=f.phase AND fix.generation=f.generation) AS repair,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
             AND l.task=p.task AND l.line=p.line AND l.position>p.position AND l.read_only=0
             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
@@ -167,7 +173,10 @@ async fn next_of(
     .await?;
     // The owner opened earlier work again since. Or it ran for somebody else than the yes names, or
     // nobody knows for whom.
-    if row.try_get("undone")? || row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
+    if row.try_get("repair")?
+        || row.try_get("undone")?
+        || row.try_get::<Option<String>, _>("signed_in")? != one.on(phase).signed_in
+    {
         return Ok(Next::Nothing);
     }
     let files: Option<String> = row.try_get("files")?;
@@ -345,13 +354,28 @@ pub(crate) async fn view(
             .map(|named| (one, named.used))
     });
     Ok(match holds {
-        Some((one, used)) => TriesView {
-            allowed: one.tries,
-            used,
-            next: next_of(tx, space, one, phase, status).await?,
-            all,
-        },
+        Some((one, used)) => {
+            let next = next_of(tx, space, one, phase, status).await?;
+            let waiting = match next {
+                Next::Again(_) | Next::Later => {
+                    one.waiting(orchard_core::beforehand::Moment::Retry, "the retry")
+                }
+                _ => None,
+            };
+            TriesView {
+                allowed: one.tries,
+                used,
+                next: if waiting.is_some() {
+                    Next::Nothing
+                } else {
+                    next
+                },
+                waiting,
+                all,
+            }
+        }
         None => TriesView {
+            waiting: None,
             allowed: 0,
             used: 0,
             next: Next::Nothing,

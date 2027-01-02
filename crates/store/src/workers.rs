@@ -834,6 +834,7 @@ async fn still_stand(
             JOIN phases q ON q.space=r.space AND q.id=r.phase
             JOIN phases p ON p.space=q.space AND p.task=q.task AND p.line IS q.line
                 AND p.position>q.position
+            AND (p.parallel=0 OR p.part_of IS NOT q.part_of)
             WHERE p.space=? AND p.id=? AND r.id=? AND r.decision='accepted' AND r.superseded=0)",
         )
         .bind(space)
@@ -931,6 +932,38 @@ pub(crate) enum Next {
     Refused(Refusal),
 }
 
+pub(crate) async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+        WHERE r.space=? AND r.phase=? AND r.generation=? AND ",
+        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+        ")"
+    ))
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(tx)
+    .await
+}
+
+impl Store {
+    /// A worker can have waited for room since the decision to start it.
+    pub async fn sign_in_change(&self, worker: &Worker) -> Result<Option<crate::CheckSignIn>> {
+        let row = sqlx::query(concat!(
+            "SELECT a.name AS check_account, ",
+            crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+            " AS sign_in_change FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+            WHERE r.space=? AND r.phase=? AND r.generation=?"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await?;
+        crate::CheckSignIn::read(&row)
+    }
+}
+
 pub(crate) async fn hand_over(
     tx: &mut SqliteConnection,
     old: &Worker,
@@ -976,8 +1009,20 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
+    // An approval has its own choice for this step. News and a limit continue the old run.
+    if matches!(asker, Asker::News) && !same_sign_in(tx, old).await? {
+        return Ok(Next::Refused(Refusal::Outdated));
+    }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
+    use crate::review_requests::Carry;
+    let repair = match crate::review_requests::carry_repair(tx, old, order).await? {
+        Carry::Blocked(_) if automatic => return Ok(Next::Refused(Refusal::Outdated)),
+        Carry::Blocked(seq) => Carry::Owner(seq),
+        Carry::Repair(seq) if asker == Asker::Answer => Carry::Owner(seq),
+        other => other,
+    };
     let handed = follow(tx, old, facts, order, automatic).await?;
+    crate::review_requests::carried(tx, old, repair).await?;
     // These continue the same work. An approval can start new work even with news ready.
     if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {
         crate::limits::continued(tx, old).await?;
@@ -1056,8 +1101,12 @@ pub(crate) async fn insert_worker(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO runs(space,phase,generation,account,publication,base,asked_model,asked_effort)
-        VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO runs(space,phase,generation,account,publication,base,asked_model,asked_effort,sign_outs,allowed_as)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,(SELECT sign_outs FROM accounts WHERE space=?1 AND id=?4),
+            CASE WHEN ?9 THEN (SELECT coalesce(j.lead_known_as,l.known_as) FROM phases p
+                LEFT JOIN projects j ON j.space=p.space AND j.id=p.project AND j.lead_account=?4
+                LEFT JOIN log_readers l ON l.space=p.space AND l.phase=p.id AND l.account=?4
+                WHERE p.space=?1 AND p.id=?2 AND p.task IS NULL) END)",
     )
     .bind(space)
     .bind(phase)
@@ -1067,6 +1116,7 @@ pub(crate) async fn insert_worker(
     .bind(&handed.files)
     .bind(&order.asks.model)
     .bind(&order.asks.effort)
+    .bind(automatic)
     .execute(&mut *tx)
     .await?;
     waits_no_more(tx, space, phase, !automatic).await?;

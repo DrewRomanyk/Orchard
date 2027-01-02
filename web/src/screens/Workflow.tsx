@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { together, type Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundles, Pack, Project, WhoAccepts, Workflow, WorkflowUse } from "../api/types.ts";
+import type { WorkflowCopy as Copy, SaveWorkflow, Bundles, Pack, Project, WhoAccepts, Workflow, WorkflowUse } from "../api/types.ts";
 import { ArrowDown, ArrowLeft, ArrowRight } from "../components/icons.tsx";
 import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { whatScrolls } from "../talk/follow.ts";
@@ -10,14 +10,20 @@ import { plain } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { acceptsPanel, agentOf, designsIn, flowPanel, goesAgainFor, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
+import { Act, Place, Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
-import { cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
-import { useRead, useReads } from "../ui/use.ts";
-import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
+import { go, cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { useChange, useRead, useReads } from "../ui/use.ts";
+import { count, list, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
 import { Folder, Off, SkillText, Source, wordsOf } from "./Packs.tsx";
+import { Button } from "../components/button.tsx";
+import { Choices, Choice } from "../components/choice.tsx";
+import { useShown } from "../ui/shown.ts";
+import { Changes } from "./Accepts.tsx";
+import { WorkflowCopy } from "./WorkflowCopy.tsx";
+import { BUILD, copyFor, withCopies } from "./workflowDraft.ts";
 import { MOST } from "./Tries.tsx";
 
 const QUIET = "text-sm text-muted-foreground";
@@ -38,7 +44,7 @@ function known(id: string, packs: Pack[], bundles: Bundles): Known | undefined {
   return pack && { flow: pack.workflows.find((flow) => flow.id === id)!, pack, words: wordsOf(pack, bundles) };
 }
 
-const usePacks = () => together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
+const usePacks = () => together({ copies: useRead(paths.read.workflowCopies), packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
 
 /** Without a frame a stranger's name for something stands in quotes, or it could pass for a sentence of Orchard's. */
 const named = (words: string | undefined, name: string) => (words === undefined ? name : quoted(name));
@@ -49,11 +55,14 @@ const Framed = ({ by, children }: { by: string | undefined; children: ReactNode 
 
 /** One workflow: what a task of it goes through, from the left to the right. */
 export function WorkflowPage({ id }: { id: string }) {
+  const scope = usePlace().query.get("scope") ?? "all";
   return (
     <WaitPage of={usePacks()} name="workflow">
-      {({ packs, bundles }) => {
+      {({ packs, bundles, copies }) => {
         const one = known(id, packs, bundles);
-        return one ? <FlowDetail {...one} bundles={bundles} /> : (
+        const copy = id === BUILD ? copyFor(copies, scope) : undefined;
+        if (copy && (!one || copy.blocked || copy.target !== one.flow.fingerprint)) return <Unavailable copy={copy} copies={copies} scope={scope} />;
+        return one ? <FlowDetail key={scope} {...one} copies={copies} copy={copy} scope={scope} bundles={bundles} /> : (
           <Missing title="This workflow does not exist" why="No pack has it any more. A task that began with it keeps it.">
             <p><a href={ALL}>All workflows</a></p>
           </Missing>
@@ -63,8 +72,39 @@ export function WorkflowPage({ id }: { id: string }) {
   );
 }
 
-function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }) {
-  const who = useWhoAccepts(flow);
+function sharedScope(projects: Project[], copies: Copy[]) {
+  const own = new Set(copies.map((one) => one.scope));
+  const names = projects.filter(({ id }) => own.has(id)).map(({ name }) => name);
+  return names.length ? `All projects except ${list(names)}` : "All projects";
+}
+
+function Scope({ projects, scope, copies }: { projects: Project[]; scope: string; copies: Copy[] }) {
+  const place = usePlace();
+  const choose = (id?: string) => go(href(place.path, { scope: id }));
+  return (
+    <fieldset><legend className={HEAD}>Use for</legend>
+      <Choices className="max-w-96">
+        <Choice group="scope" title={<Inert text={sharedScope(projects, copies)} />} checked={scope === "all"} onChoose={() => choose()} />
+        {projects.map((one) => <Choice key={one.id} group="scope" title={<><ProjectName of={one} />{copies.some((copy) => copy.scope === one.id) && " · Own copy"}</>} checked={scope === one.id} onChoose={() => choose(one.id)} />)}
+      </Choices>
+    </fieldset>
+  );
+}
+
+function Unavailable({ copy, scope, copies }: { copy: Copy; scope: string; copies: Copy[] }) {
+  const projects = useRead(paths.read.projects);
+  return <section className="grid gap-4 p-4">
+    <a href={ALL}>All workflows</a><Title name={copy.flow.name}><Inert text={copy.flow.name} /></Title>
+    <Wait of={projects} what="projects">{(all) => <Scope projects={all} scope={scope} copies={copies} />}</Wait>
+    <p>Version {copy.revision} · <Inert text={copy.blocked ?? "The supplied workflow changed. Reload to compare it again."} /></p>
+    {copy.flow.phases.map((step) => <div key={step.name}><h2 className={HEAD}><Inert text={step.name} /></h2><p><Inert text={step.purpose} /></p><p>Done when · <Inert text={step.proof} /></p></div>)}
+  </section>;
+}
+
+function FlowDetail({ flow: supplied, pack, bundles, words, copy, copies, scope }: Known & { bundles: Bundles; copies: Copy[]; copy: Copy | undefined; scope: string }) {
+  const flow = copy?.flow ?? supplied;
+  const who = useWhoAccepts(flow, scope);
+  const [editing, edit] = useState(false);
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -76,18 +116,49 @@ function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }
       <Framed by={words}>
         <p className="max-w-(--col-reading)"><Inert text={flow.description} /></p>
       </Framed>
-      <Lanes {...{ flow, pack, words, who }} />
+      {flow.id === BUILD && <Wait of={who.projects} what="projects">{(projects) => {
+        const project = projects.find((one) => one.id === scope);
+        const shared = sharedScope(projects, copies);
+        return <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
+          <Scope projects={projects} scope={scope} copies={copies} />
+          <p>{copy ? <><Inert text={copy.scope === "all" ? shared : "Project copy"} /> · Version {copy.revision}</> : "Supplied version"} · Approved tasks keep their workflow.</p>
+          {scope !== "all" && !project ? <p>Choose an available project.</p> : editing ?
+            <WorkflowCopy {...{ flow, project, copy, shared }} close={() => edit(false)} /> :
+            <div><Button onClick={() => edit(true)}>Edit a copy</Button></div>}
+          {copy && copy.target && copy.target === supplied.fingerprint && !editing && (scope === "all" || project) && (
+            <More key={flow.fingerprint + copy.target} title={copy.source === copy.target ? "Compare with the supplied version" : "Compare with the new supplied version"}>
+              {() => <Restore copy={copy} scope={scope} compared={copy.target!} applies={project?.name ?? shared} />}
+            </More>
+          )}
+        </section>;
+      }}</Wait>}
+      {!editing && <Lanes {...{ flow, pack, words, who }} />}
       <WhoAcceptsIt {...{ flow, words, who }} />
-      <HowToChange pack={pack} />
+      {flow.id !== BUILD && <HowToChange pack={pack} />}
     </div>
   );
+}
+
+function Restore({ copy, scope, compared, applies }: { copy: Copy; scope: string; compared: string; applies: string }) {
+  const restore = useChange();
+  const shown = useShown({ scope, applies, base: copy.flow.fingerprint, compared, restore: compared }, {
+    scope: "the project", applies: "which projects use it", base: "the workflow", compared: "the supplied version", restore: "the supplied version",
+  });
+  return <div className="grid gap-3">
+    <Changes all={copy.changes} />
+    <p><Inert text={applies} /> · Restoring saves another version. Choose who accepts again for new tasks.</p>
+    <Place id={restore.place} />
+    <Act change={restore} shown={shown} onAct={({ scope, applies: _, ...body }) => void restore.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
+      shows: paths.read.workflowCopies, say: "Supplied version restored for future tasks.",
+    })}>Restore supplied version</Act>
+  </div>;
 }
 
 /** Says nothing until the Host counted them. */
 function Uses({ id }: { id: string }) {
   const { value } = useRead(paths.read.workflowUses);
   if (!value) return null;
-  return <p>{usesSay(value.find(({ workflow }) => workflow === id))}</p>;
+  return <p>{id === BUILD && "All projects and versions · "}{usesSay(value.find(({ workflow }) => workflow === id))}</p>;
 }
 
 export function usesSay(use: WorkflowUse | undefined): string {
@@ -227,10 +298,11 @@ function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPa
 
 function Below({ part, name, ...one }: Known & { part: FlowPart; name: string }) {
   const { query } = usePlace();
+  const { value: copies } = useRead(paths.read.workflowCopies);
   if (useRoomForPanel() || query.get("panel") !== flowPanel(one.flow.id, part)) return null;
   return (
     <section aria-label={name} className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-4 rounded-md border border-border bg-background p-3">
-      <PartBody {...one} part={part} />
+      <PartBody {...one} part={part} kept={one.flow.id === BUILD && copies ? copyFor(copies, query.get("scope") ?? "all") : undefined} />
     </section>
   );
 }
@@ -255,29 +327,31 @@ function nameOf(flow: Workflow, part: FlowPart): string | undefined {
 /** One part of a workflow beside its page. */
 export function FlowPanel({ of }: { of: string }) {
   const at = readFlowPanel(of);
+  const scope = usePlace().query.get("scope") ?? "all";
   return (
     <Wait of={usePacks()} what="the workflow">
-      {({ packs, bundles }) => {
-        const one = at && known(at.id, packs, bundles);
+      {({ packs, bundles, copies }) => {
+        const one = at && known(at.id, withCopies(packs, copies, scope), bundles);
+        const kept = at?.id === BUILD ? copyFor(copies, scope) : undefined;
         const name = one && nameOf(one.flow, at.part);
         if (!one || name === undefined) return <><PanelTitle name="Workflow">Workflow</PanelTitle><p className="p-4 text-muted-foreground">{GONE}</p></>;
         return <>
           <PanelTitle name={plain(name)}><Inert text={name} /></PanelTitle>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 py-4"><PartBody {...one} part={at.part} /></div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 py-4"><PartBody {...one} part={at.part} kept={kept} /></div>
         </>;
       }}
     </Wait>
   );
 }
 
-function PartBody({ flow, pack, words, part }: Known & { part: FlowPart }) {
+function PartBody({ flow, pack, words, part, kept }: Known & { part: FlowPart; kept: Copy | undefined }) {
   if (part.is === "design") return <BriefBody flow={flow} words={words} />;
   if (part.is === "phase") {
     const phase = phasesOfFlow(flow).find(({ word }) => word === part.name);
     return phase && <PhaseBody phase={phase} words={words} />;
   }
   const found = stepsOfFlow(flow).find(({ one }) => one.step.name === part.name);
-  return found && <StepBody {...found} {...{ flow, pack, words }} />;
+  return found && <StepBody {...found} {...{ flow, pack, words, kept }} />;
 }
 
 function Has({ name, children }: { name: string; children: ReactNode }) {
@@ -313,7 +387,7 @@ const WHEN = {
 };
 const HOW_OFTEN = `You choose how often, up to ${MOST} times for all steps together.`;
 
-function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase; one: FlowStep }) {
+function StepBody({ flow, pack, words, phase, one, kept }: Known & { phase: FlowPhase; one: FlowStep; kept: Copy | undefined }) {
   const { step, off } = one;
   const { from, maybe } = agentOf(phase, one);
   const again = goesAgainFor(flow, step.name);
@@ -322,12 +396,17 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
     {phase.off && <p className={QUIET}>Its phase <Inert text={named(words, phase.word)} /> is off until you switch it on for a task.{off && " This step needs both."}</p>}
     <Framed by={words}>
       <Has name="What it asks of the agent"><p><Inert text={step.purpose} /></p></Has>
+      {step.actions && <Has name="Actions">{step.actions.map((row) => <p key={row.action}>{row.title} · {row.workflow}</p>)}</Has>}
       <Has name="Done when"><p><Inert text={step.proof} /></p></Has>
       {step.designs && !step.review && <Has name="A new design starts from this text"><Doc text={flow.designTemplate} top={4} /></Has>}
       {step.skills.length > 0 && (
         <Has name="Skills it gets">
-          {step.skills.map((name) => (pack.skills.some((skill) => skill.name === name)
-            ? <More key={name} title={<Inert text={name} />}>{() => <SkillText pack={pack.name} name={name} />}</More> : <p key={name}><Inert text={name} /></p>))}
+          {step.skills.map((name) => {
+            const old = kept?.changes.find(({ place }) => place[0] === "skills" && place[1] === name && place[2] === "text")?.was;
+            if (old) return <More key={name} title={<Inert text={name} />}>{() => <Doc text={old} top={4} />}</More>;
+            return pack.skills.some((skill) => skill.name === name)
+              ? <More key={name} title={<Inert text={name} />}>{() => <SkillText pack={pack.name} name={name} />}</More> : <p key={name}><Inert text={name} /></p>;
+          })}
         </Has>
       )}
     </Framed>
@@ -356,13 +435,14 @@ interface Who {
   byLead: Set<string> | undefined;
 }
 
-function useWhoAccepts(flow: Workflow): Who {
+function useWhoAccepts(flow: Workflow, scope: string): Who {
   const own = isOfPullRequest(flow);
   const projects = useRead(paths.read.projects);
   const all = useReads(own ? [] : (projects.value ?? []).map(({ id }) => paths.read.accepts(id)));
-  const each = projects.value?.map(({ lead }, i) => {
+  const each = projects.value?.map(({ lead, id }, i) => {
+    if (flow.id === BUILD && scope !== "all" && scope !== id) return [];
     const accepts = all[i]?.value;
-    const setting = accepts?.settings.find(({ workflow }) => workflow === flow.id);
+    const setting = accepts?.settings.find(({ workflow, fingerprint }) => workflow === flow.id && (workflow !== BUILD || fingerprint === flow.fingerprint));
     return accepts && (setting && !accepts.onlyByTap && stateOf(setting, lead) === "counts" ? setting.phases.filter(isForLead).map(({ phase }) => phase) : []);
   });
   const byLead = own ? [] : each?.every((one) => one !== undefined) ? each.flat() : undefined;
@@ -371,7 +451,6 @@ function useWhoAccepts(flow: Workflow): Who {
 
 const whoseYes = ({ byLead }: Who, step: string) => (!byLead ? "a yes" : byLead.has(step) ? "you or a Lead" : "you");
 
-/** The only thing about a workflow that one can change so far. It is a choice for each project. */
 function WhoAcceptsIt({ flow, words, who: { projects, all } }: Omit<Shown, "pack">) {
   return (
     <Section name="Who accepts results">

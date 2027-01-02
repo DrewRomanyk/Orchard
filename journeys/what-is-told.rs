@@ -9,6 +9,7 @@ mod github;
 mod opening;
 mod places;
 mod program;
+mod reviewed;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 mod shop;
@@ -429,6 +430,209 @@ fn a_result_waits_for_its_turn_to_be_written() {
     });
     orchard.until_status(&task, BUILD, "result");
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
+}
+
+fn review_group(place: &Place, tries: i64) -> (Orchard, String) {
+    let pack = place.path("packs/together");
+    let flow = pack.join("workflows/change");
+    fs::create_dir_all(&flow).unwrap();
+    let about = json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
+        "skills":[], "workflows":["change"]});
+    fs::write(pack.join("pack.json"), about.to_string()).unwrap();
+    let names = ["Code", "Tests", "Docs"];
+    let reviews = names.map(|name| {
+        json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.",
+        "skills":[], "readOnly":true, "review":true})
+    });
+    let workflow = json!({"version":"1.0.0","name":"Change","description":"One change.",
+        "phases":[{"name":"Build","steps":[{"name":BUILD,"purpose":"Build it.","proof":"A file.",
+        "skills":[],"readOnly":false}]},{"name":"Review","parallel":true,"steps":reviews}]});
+    fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    place.script("default", "hang\n");
+    place.script(
+        "implement",
+        r#"
+write bells.txt Loud
+call finish_phase {"summary":"Built","gaps":[]}
+finish
+== run 2
+call get_brief {}
+call take_messages {}
+write bells.txt Quiet
+call save_progress {"note":"Changed the bell","handled":"$ids"}
+call finish_phase {"summary":"Fixed","gaps":[]}
+finish
+"#,
+    );
+    let orchard = Orchard::start(place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(place, &json!([]));
+    let id = orchard.draft_task(&project, "Quiet hours", "together/change", DESIGN);
+    let task = orchard.task(&id);
+    let mut approve = approval(&task);
+    let mut start = starts_itself(&orchard, &task, BUILD);
+    let steps = task["offSteps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3);
+    for step in steps {
+        start["phases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"phaseId":step["id"],"generation":0}));
+    }
+    start["tries"] = tries.into();
+    approve["startsItself"] = start;
+    approve["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
+    orchard.until_status(&id, BUILD, "result");
+    orchard.accept(&id, BUILD, false);
+    (orchard, id)
+}
+
+#[test]
+fn when_the_host_dies_each_reviewer_remains_missing_until_another_start() {
+    let place = Place::lasting();
+    let (orchard, task) = review_group(&place, 0);
+    let names = ["Code", "Tests", "Docs"];
+    for name in names {
+        orchard.until_status(&task, name, "working");
+    }
+    orchard.stop_with("-KILL");
+    let orchard = Orchard::start(&place);
+    for name in names {
+        let view = orchard.until_status(&task, name, "stopped");
+        let step = phase(&view, name);
+        assert_eq!(step["run"]["generation"], 1, "{step:#}");
+        assert!(step.get("result").is_none(), "{step:#}");
+    }
+    for name in names {
+        orchard.resume(&task, name);
+        let view = orchard.until_status(&task, name, "working");
+        let step = phase(&view, name);
+        assert_eq!(step["run"]["generation"], 2, "{step:#}");
+        assert_eq!(step["baseCommit"], phase(&view, BUILD)["result"]["commit"]);
+    }
+    orchard.stop();
+}
+
+#[test]
+fn two_clear_reviews_do_not_make_up_for_one_at_its_limit() {
+    let place = Place::lasting();
+    for name in ["code", "tests"] {
+        place.script(name, "call get_brief {}\nsay Reading the commit\nhang\n");
+    }
+    place.script(
+        "docs",
+        "call get_brief {}\nsay Reading the commit\nhear\nlimit 3600\n",
+    );
+    let (orchard, task) = review_group(&place, 1);
+    // A limit before launch holds the entire account. Here all three workers are already reading.
+    for name in ["Code", "Tests", "Docs"] {
+        orchard.until(&task, name, |step| {
+            step["status"] == "working" && orchard.log_text(step).contains("Reading the commit")
+        });
+    }
+    let (path, mut body) = note(&orchard.task(&task), "Docs", "Check the example too.");
+    body["steer"] = true.into();
+    orchard.tap(&path, &body);
+    // The note it did not get to read still waits for the owner to continue.
+    let view = orchard.until_status(&task, "Docs", "continue");
+    let missing = phase(&view, "Docs");
+    assert_eq!(waiting(missing).len(), 1, "{missing:#}");
+    assert_eq!(missing["run"]["atLimit"], true, "{missing:#}");
+    assert!(missing.get("afterLimit").is_none(), "{missing:#}");
+    for name in ["Code", "Tests"] {
+        let view = orchard.until_status(&task, name, "working");
+        let clear = json!({"summary":"Checked.","review":"clear","scope":"inside","gaps":[]});
+        call(&place, phase(&view, name), "finish_phase", &clear).unwrap();
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, false);
+    }
+    let view = orchard.task(&task);
+    let reviews = view["changeReviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2);
+    for one in reviews {
+        assert_eq!(one["complete"], false, "{one:#}");
+        assert!(one.get("round").is_none(), "{one:#}");
+    }
+    assert_eq!(phase(&view, "Docs")["run"]["generation"], 1);
+    assert!(phase(&view, "Docs").get("result").is_none());
+    orchard.stop();
+}
+
+#[test]
+fn a_group_reads_one_commit_and_each_reviewer_gets_only_its_own_findings_again() {
+    let place = Place::lasting();
+    let (orchard, task) = review_group(&place, 1);
+    let names = ["Code", "Tests", "Docs"];
+    let mut built = Value::Null;
+    let mut old = vec![];
+    for generation in 1..=2 {
+        for name in names {
+            orchard.until_status(&task, name, "working");
+        }
+        let view = orchard.task(&task);
+        let commit = &phase(&view, BUILD)["result"]["commit"];
+        assert!(commit.is_string() && commit != &built);
+        for name in names {
+            let step = phase(&view, name);
+            assert_eq!(step["run"]["generation"], generation);
+            let read = call(&place, step, "get_brief", &json!({})).unwrap();
+            assert_eq!(&read["baseCommit"], commit, "{read:#}");
+            for peer in names {
+                if peer != name {
+                    assert!(
+                        !read.to_string().contains(&format!("Word of {peer}")),
+                        "{read:#}"
+                    );
+                }
+            }
+            if generation == 2 {
+                assert_eq!(read["earlierReview"]["reviewer"], name, "{read:#}");
+                assert_eq!(read["earlierReview"]["summary"], format!("Word of {name}"));
+                assert!(read["repair"].is_object(), "{read:#}");
+            }
+            let mut finish = json!({"summary":format!("Word of {name}"),"review":"clear","scope":"inside","gaps":[]});
+            if generation == 1 && name == "Tests" {
+                finish["review"] = "findings".into();
+                finish["findings"] = json!([{"weight":"matters","text":"Too loud.","evidence":"The bells still ring."}]);
+            }
+            call(&place, step, "finish_phase", &finish).unwrap();
+            orchard.until_status(&task, name, "result");
+            orchard.accept(&task, name, false);
+        }
+        if generation == 2 {
+            break;
+        }
+        built = commit.clone();
+        let done = orchard.task(&task);
+        let reviews = done["changeReviews"].as_array().unwrap();
+        assert_eq!(reviews.len(), 3);
+        assert!(
+            reviews
+                .iter()
+                .all(|r| r["complete"] == true && r["commit"] == built)
+        );
+        let build = phase(&done, BUILD);
+        let mut saves = vec![];
+        for name in names {
+            let step = phase(&done, name);
+            old.push(step["result"]["id"].clone());
+            saves.push(json!({"phaseId":step["id"],"number":step["save"]["number"]}));
+        }
+        let again = json!({"resultId":build["result"]["id"],"publication":1,"undoes":old,"closes":[],"saves":saves,
+            "note":"Follow the finding.","findings":{"reviewId":old[1],"round":reviews[0]["round"],
+            "chosen":[{"finding":1,"choice":"follow","words":""}],
+            "others":[{"reviewId":old[0],"chosen":[]},{"reviewId":old[2],"chosen":[]}]}});
+        orchard.tap(&at(build, "reopen"), &again);
+        orchard.until_status(&task, BUILD, "continue");
+        orchard.resume(&task, BUILD);
+        let repaired = orchard.until_status(&task, BUILD, "result");
+        let log = orchard.log_text(phase(&repaired, BUILD));
+        assert!(log.contains("Too loud.") && log.contains("Tests"), "{log}");
+        orchard.accept(&task, BUILD, false);
+    }
+    orchard.stop();
 }
 
 /// A reviewer that predates the question about the design still has to give its word.
@@ -1490,15 +1694,32 @@ fn a_brief_holds_the_earlier_results_that_the_workflow_names() {
 
 /// Every row of every table.
 fn everything(place: &Place) -> Vec<String> {
-    let tables = place.rows("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
-    let rows = tables.iter().flat_map(|table| {
-        let columns = format!("SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')");
-        let columns = place.rows(&columns).join("||' '||");
-        place.rows(&format!(
-            "SELECT '{table} '||{columns} FROM \"{table}\" ORDER BY 1"
-        ))
-    });
-    rows.collect()
+    // One connection per snapshot. Opening one per query would also start a new
+    // Tokio runtime twice for every table, on every check for late writes.
+    place.in_database(async |database| {
+        let tables: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+        let mut rows = Vec::new();
+        for table in tables {
+            let columns =
+                format!("SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')");
+            let columns: Vec<String> = sqlx::query_scalar(&columns)
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+            let columns = columns.join("||' '||");
+            let query = format!("SELECT '{table} '||{columns} FROM \"{table}\" ORDER BY 1");
+            let data: Vec<String> = sqlx::query_scalar(&query)
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+            rows.extend(data);
+        }
+        rows
+    })
 }
 
 /// An agent tool may replace the conversation by a summary, and the brief with it. So a worker
@@ -1813,7 +2034,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .and_then(|right| right.get(0)?.get("command"))
         .is_some();
     let one = match field {
+        "picks" => {
+            let mut other = right.unwrap().clone();
+            other[0]["merge"] = json!(true);
+            return vec![other];
+        }
+        "commandWarning" => json!("another version"),
         "acceptUnder" => json!(99),
+        "behind" => json!("another flag"),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {
             json!({ "name": "Another", "command": ["true"] })
@@ -1821,6 +2049,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
         "endsYes" => json!(true),
+        "checksShown" => return vec![json!([{ "name": "Another", "command": ["true"] }])],
+        "choices" => {
+            return vec![json!([{ "phaseId": "p99", "accountId": STAND_IN, "source": "task" }])];
+        }
+        "agents" => {
+            return vec![
+                json!([{ "phaseId": "p99", "accountId": STAND_IN, "signedIn": STAND_IN }]),
+            ];
+        }
         "afterHold" if right.is_none_or(Value::is_null) => return vec![json!("A different rule.")],
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
@@ -1833,6 +2070,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "named": [], "out": [], "leftOut": ["l99"] }),
             ];
         }
+        "reviews" => {
+            return vec![json!({"phaseId":"p99","accountId":STAND_IN,
+                "reviewers":["github.com/102"],"starts":1,"rounds":1,"answer":false})];
+        }
+        "access" => return vec![json!([{"linkId":"k99","shown":"another","change":true}])],
         "wish" | "no" => json!("c99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
@@ -2147,6 +2389,58 @@ fn tap_a_review(taps: &mut Taps, place: &Place, project: &str) {
     taps.tap("POST /api/projects/:id/reviews", &path, &start);
 }
 
+fn tap_a_confirmed_merge(left: &mut Vec<taps::Tap>) {
+    let (desk, orchard, task, at, _) = reviewed::reviewed_change();
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    orchard.tap(&format!("{at}/hold"), &json!({}));
+    let shown = orchard.get(&format!("{at}/review-merge"));
+    let line = desk
+        .place
+        .rows(&format!("SELECT id FROM lines WHERE task='{task}'"));
+    let list = format!("/api/tasks/{task}/decide-changes");
+    let picks = json!([{"line":line[0],"artifact":at.trim_start_matches("/api/artifacts/"),
+        "head":shown["head"],"review":shown["shown"],"merge":false,"withoutChecks":false}]);
+    let preview = orchard.tap(&list, &json!({"picks":picks,"shown":"preview"}));
+    assert!(preview["shown"].is_string(), "{preview}");
+    assert_eq!(
+        orchard.get(&format!("{at}/review-merge"))["accepted"],
+        false
+    );
+    let receipt = taps.tap(
+        "POST /api/tasks/:id/decide-changes",
+        &list,
+        &json!({"picks":picks,"shown":preview["shown"]}),
+    );
+    assert_eq!(receipt["rows"], preview["rows"]);
+    let shown = orchard.get(&format!("{at}/review-merge"));
+    assert_eq!(shown["accepted"], true);
+    assert!(desk.place.rows("SELECT number FROM merge_yes").is_empty());
+    let page = taps.tap(
+        "POST /api/artifacts/:id/confirm-merge",
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    let number = &page["mergeOffer"]["withdraw"];
+    assert!(number.is_number(), "{page}");
+    let end = taps.tap(
+        "POST /api/artifacts/:id/withdraw-merge",
+        &format!("{at}/withdraw-merge"),
+        &json!({"taskId":task,"number":number}),
+    );
+    assert!(end["mergeOffer"]["withdraw"].is_null());
+    *left = taps.left;
+    orchard.stop();
+    assert_eq!(
+        desk.place.rows("SELECT ended FROM merge_yes"),
+        ["withdrawn"]
+    );
+    assert_eq!(desk.merges(), 0);
+}
+
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
 struct Taps<'a> {
     orchard: &'a Orchard,
@@ -2161,10 +2455,20 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
+            if route == "POST /api/links/earlier" && field == "links" {
+                // The rest of the list still counts. This one must come back as skipped.
+                let mut stale = body.clone();
+                stale["links"][0]["shown"] = "another".into();
+                let answer = self.orchard.tap(path, &stale);
+                assert_eq!(answer["skipped"], json!([body["links"][0]["linkId"]]));
+                continue;
+            }
             let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
             let all = match (&*field, route.ends_with("/proposals/accept")) {
                 // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
                 ("optional", false) => vec![another],
+                ("limits", false) => vec![json!("another")],
+                ("limits", true) => vec![json!(["another"])],
                 ("review", _) => vec![json!("r99")],
                 ("design", _) if route.ends_with("/reopen") => vec![json!({ "revision": 99 })],
                 ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
@@ -2172,6 +2476,9 @@ impl Taps<'_> {
             };
             for wrong in all {
                 let mut old = body.clone();
+                if field == "checksShown" {
+                    old["checksAccept"] = true.into();
+                }
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),
                     wrong => old[&field] = wrong.clone(),
@@ -2393,7 +2700,7 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
-/// Only a kind can open something without a tap, so this has a project whose kind does that.
+/// Only an artifact type can open something without a tap, so this has a project whose artifact type does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
     let orchard = Orchard::start(&desk.place);
@@ -2510,6 +2817,7 @@ fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
         switch::look(&orchard, &menu);
         let up = json!({"publication": approval(&shown)["publication"]});
         orchard.tap(&format!("{at}/take-up"), &up);
+        switch::allow_changes(&orchard, &menu, &task);
         let rests = switch::until("asked", || {
             orchard.get(&it)["rulesRest"].as_array()?.first().cloned()
         });
@@ -2527,10 +2835,10 @@ fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
-/// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
+/// Artifact types, artifacts and rules, with a program that sometimes does not know what it did.
 fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let outside = switch::Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         let mut kind: Value = serde_json::from_str(&text).unwrap();
         kind["place"] = json!({ "title": "Shop", "example": "cafe" });
         let base = kind["actions"][0].clone();
@@ -2659,6 +2967,25 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    let link = &other["links"][0];
+    let earlier =
+        json!({"links":[{"linkId":link["id"],"shown":link["access"]["shown"],"allow":true}]});
+    let skipped = taps.tap("POST /api/links/earlier", "/api/links/earlier", &earlier);
+    assert_eq!(skipped["skipped"], json!([link["id"]]));
+    let fresh = orchard.get(&switch::at(&other, ""));
+    let link = &fresh["links"][0];
+    assert_eq!(link["access"]["change"], false);
+    let permit = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true});
+    let path = format!("/api/links/{}/access", text(&link["id"]));
+    let granted = taps.tap("POST /api/links/:id/access", &path, &permit);
+    assert_eq!(granted["links"][0]["access"]["change"], true);
+    let preview = json!({"taskId":other["links"][0]["taskId"],"action":"set_percent","shown":files,
+        "scope":"one","who":"worker","conditions":[],"input":[]});
+    taps.tap(
+        "POST /api/artifacts/:id/rule",
+        &switch::at(&other, "/rule"),
+        &preview,
+    );
     outside.change("other", |switch| switch["place"] = "bakery".into());
     let moved = switch::look(&orchard, &other);
     assert_eq!(moved["placeBefore"], "cafe");
@@ -2766,7 +3093,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     // Orchard replaces only its own copies, so this one has another name.
     let mine = outside.place.path("mine");
     fs::create_dir(&mine).unwrap();
-    for file in ["kind.json", "main.mjs"] {
+    for file in ["artifact-type.json", "main.mjs"] {
         let text = fs::read_to_string(outside.kind(file)).unwrap();
         fs::write(
             mine.join(file),
@@ -3500,6 +3827,42 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
 }
 
+// These cases already have separate Hosts. Partition the same table so that
+// a new route still has to be exercised, whichever journey it belongs to.
+fn task_and_outside_taps() -> (Vec<taps::Tap>, Vec<taps::Tap>) {
+    taps::table().into_iter().partition(|tap| {
+        !matches!(
+            tap.route.split('/').nth(2),
+            Some("artifacts" | "actions" | "links" | "kinds" | "rollouts")
+        ) && !matches!(
+            tap.route.as_str(),
+            "POST /api/projects/:id/may-create"
+                | "POST /api/projects/:id/rules"
+                | "POST /api/projects/:id/rules/end"
+                | "POST /api/tasks/:id/wish/put-away"
+                | "POST /api/tasks/:id/wish/let-rule-count"
+                | "POST /api/tasks/:id/end-drafts"
+                | "POST /api/tasks/:id/log-readers"
+                | "POST /api/tasks/:id/rollouts"
+                | "POST /api/tasks/:id/decide-changes"
+                | "POST /api/tasks/:id/let-rules-act"
+                | "POST /api/initiatives/:id/let-rules-act"
+        )
+    })
+}
+
+#[test]
+fn every_outside_tap_is_for_the_screen_it_was_made_on() {
+    let (_, mut left) = task_and_outside_taps();
+    tap_who_may_open(&mut left);
+    tap_a_flag(&mut left);
+    tap_things_outside(&mut left);
+    tap_a_confirmed_merge(&mut left);
+    tap_what_came_back(&mut left);
+    let left: Vec<_> = left.iter().map(|tap| &tap.route).collect();
+    assert!(left.is_empty(), "nobody tapped {left:?}");
+}
+
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of
 /// those fields is wrong once, on a task that goes through every tap.
 #[test]
@@ -3536,9 +3899,15 @@ finish
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
-        left: taps::table(),
+        left: task_and_outside_taps().0,
         sent: vec![],
     };
+    let source = orchard.fingerprint(BUILD_A_CHANGE);
+    taps.tap(
+        "POST /api/workflow-copies/:id",
+        "/api/workflow-copies/all",
+        &json!({"base":source,"compared":source,"restore":source}),
+    );
     let work = paid_by_use(&orchard);
     assert_eq!(older["id"], work["id"]);
     let path = format!("/api/accounts/{}/starts", text(&work["id"]));
@@ -3881,15 +4250,14 @@ finish
     end_work(&mut taps, &project, &id);
     tap_a_first_lead(&mut taps.left);
     tap_the_storage(&mut taps.left);
-    tap_who_may_open(&mut taps.left);
-    tap_a_flag(&mut taps.left);
-    tap_things_outside(&mut taps.left);
-    tap_what_came_back(&mut taps.left);
     tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
-    // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
-    let others = |tap: &&taps::Tap| !tap.route.ends_with("/interrupt");
+    // The repair needs a real review service in review-loop's
+    // leaving_a_repair_offers_the_earlier_result_for_an_owner_decision.
+    // Interrupts are in an_interrupt_is_for_the_screen_it_was_made_on.
+    let others =
+        |tap: &&taps::Tap| !tap.route.ends_with("/interrupt") && tap.route != taps::LEAVE_REPAIR;
     let left: Vec<_> = taps
         .left
         .iter()
@@ -5060,11 +5428,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = place.data().join("private/orchard.db");
     let store = runtime.block_on(Store::open(&database)).unwrap();
-    let tap = |request| Tap {
-        space: "home",
-        owner: "Drew",
-        request,
-    };
+    let tap = |request| Tap::new("home", "Drew", request);
     let aim = Aim {
         name: "Move to the new version",
         goal: "Nobody loses data.",
@@ -5942,4 +6306,90 @@ fn an_older_small_change_keeps_its_workflow_and_its_words() {
     let approved = orchard.tap(&path, &approval(&old));
     assert_eq!(phase(&approved, BUILD)["status"], "ready");
     assert_eq!(approved["design"]["latest"]["text"], text);
+}
+
+#[test]
+fn the_plan_the_list_and_the_tap_use_the_same_workflow_copy() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    host.add_lead(&project);
+    host.tap(&format!("/api/projects/{project}/lead/messages"),&json!({
+        "text":"Make a bell.","accountId":STAND_IN,"signedIn":STAND_IN,"generation":0,"working":false,"newest":0
+    }));
+    let lead = lead_at_work(&place);
+    let supplied = host.fingerprint(BUILD_A_CHANGE);
+    let plan = || {
+        let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+        plan["workflows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == BUILD_A_CHANGE)
+            .unwrap()["fingerprint"]
+            .clone()
+    };
+    let body = |fingerprint: &Value| {
+        json!({"why":"One task.","tasks":[{
+            "key":"bell","title":"Bell","outcome":"It rings.","workflow":BUILD_A_CHANGE,"fingerprint":fingerprint,"waits":[],"brief":{"text":"## Outcome\n\nIt rings.","accept":true}
+        }]})
+    };
+    let send = |fingerprint: &Value| call(&place, &lead, "propose_tasks", &body(fingerprint));
+    let mut before = body(&plan());
+    assert!(
+        before["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fingerprint")
+            .unwrap()
+            .is_null()
+    );
+    let retry = || told_as(&place, &lead, "propose_tasks", &before, "keep-this-list");
+    let reply = retry().unwrap();
+    let shared = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":supplied,"compared":supplied,"restore":supplied}),
+    );
+    assert_eq!(retry().unwrap(), reply);
+    assert!(
+        call(&place, &lead, "propose_tasks", &before)
+            .unwrap_err()
+            .contains("read_plan")
+    );
+    let path = format!("/api/projects/{project}/proposals");
+    let lists = host.get(&path);
+    assert_eq!(lists.as_array().unwrap().len(), 1);
+    assert!(text(&lists[0]["tasks"][0]["workflow"]["stale"]).contains("new list"));
+
+    let save = format!("/api/workflow-copies/{project}");
+    let restored = host.tap(
+        &save,
+        &json!({"base":shared[0]["flow"]["fingerprint"],"compared":supplied,"restore":supplied}),
+    );
+    let first = plan();
+    assert_eq!(first, restored[1]["flow"]["fingerprint"]);
+    let accept = format!("{path}/accept");
+    let yes = |number: &Value| json!({"proposal":number,"base":"main","flags":[],"starts":[],"startsFrom":host.starts_from(&json!({"projectId":project}))});
+    let old = send(&first).unwrap();
+    assert_eq!(
+        host.get(&path)[0]["tasks"][0]["workflow"]["version"],
+        "This project · Version 1"
+    );
+    host.tap(
+        &save,
+        &json!({"base":first,"compared":supplied,"restore":supplied}),
+    );
+    assert!(send(&first).unwrap_err().contains("read_plan"));
+    let stale = host.get(&path)[0]["tasks"][0]["workflow"]["stale"].clone();
+    assert!(text(&stale).contains("new list"));
+    assert!(
+        host.refused(&accept, &yes(&old["proposal"]))
+            .1
+            .contains(text(&stale))
+    );
+    let second = plan();
+    let new = send(&second).unwrap();
+    host.tap(&accept, &yes(&new["proposal"]));
+    assert_eq!(place.rows("SELECT snapshot FROM tasks INTERSECT SELECT snapshot FROM workflow_versions WHERE revision=2").len(),1);
 }

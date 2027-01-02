@@ -247,6 +247,7 @@ pub(crate) struct Phase {
     /// The change that it builds. `None` if an agent designs in it.
     line: Option<String>,
     name: String,
+    parallel: Option<String>,
     accepted: Option<String>,
     left_out: bool,
     /// A worker was here. Of a phase that is the task's step now, this is what
@@ -362,7 +363,7 @@ pub(crate) struct Known {
     results: Vec<Option<String>>,
     /// The other changes, on which nobody works, with the same.
     left_out: Vec<(String, Option<String>)>,
-    pub rollout: Option<f64>,
+    pub rollout: Option<crate::rollouts::Reach>,
     ends: Ends,
 }
 
@@ -467,6 +468,25 @@ impl Known {
         }
     }
 
+    fn waits_for_acceptance(&self, position: u32, line: &Option<String>) -> Option<&str> {
+        let current = self
+            .phases
+            .iter()
+            .find(|step| step.number == position && step.line == *line)?;
+        let before = self.phases.iter().rev().find(|step| {
+            step.number < position
+                && step.line == *line
+                && (current.parallel.is_none() || step.parallel != current.parallel)
+        })?;
+        if let Some(group) = &before.parallel {
+            let pending = self.phases.iter().any(|step| {
+                step.line == *line && step.parallel == before.parallel && !self.is_over(step)
+            });
+            return pending.then_some(group);
+        }
+        (!self.is_over(before)).then_some(&before.name)
+    }
+
     fn is_over(&self, phase: &Phase) -> bool {
         phase.accepted.is_some() || phase.designs && self.approved()
     }
@@ -565,7 +585,7 @@ pub(crate) struct Ends {
 }
 
 /// The task, the place in the workflow, the name, the accepted result, whether it was left out, whether a
-/// worker was there and the change that it builds.
+/// worker was there, its reviewer group and the change that it builds.
 pub(crate) type PhaseRow = (
     String,
     u32,
@@ -573,6 +593,7 @@ pub(crate) type PhaseRow = (
     Option<String>,
     bool,
     bool,
+    Option<String>,
     Option<String>,
 );
 
@@ -591,7 +612,8 @@ impl Board {
             "SELECT p.task, coalesce(p.place,p.position), p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
                 WHERE o.space=p.space AND o.task=p.task AND o.line=p.line AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id), p.line
+                WHERE w.space=p.space AND w.phase=p.id),
+            CASE WHEN p.parallel THEN p.part_of END, p.line
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
             WHERE p.space=? AND p.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps_off x
@@ -676,11 +698,12 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, number, name, accepted, left_out, begun, line) in phases {
+        for (task, number, name, accepted, left_out, begun, parallel, line) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 number,
                 line,
                 name,
+                parallel,
                 accepted,
                 left_out,
                 begun,
@@ -852,18 +875,18 @@ impl Board {
         };
         let current = crate::rollouts::current(tx, space, &board).await?;
         for task in &mut board.tasks {
-            task.rollout = current.get(&task.id).copied().flatten();
+            task.rollout = current.get(&task.id).copied();
             for heard in &mut task.heard {
                 let word = &mut heard.view;
                 if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
                 {
-                    word.fresh &= task.rollout.is_some_and(|share| {
+                    word.fresh &= task.rollout.is_some_and(|reach| {
                         let reached = match word.point {
-                            Point::FlagEveryone => orchard_core::rollout::is(share, 100.0),
-                            Point::FlagSome => share > 0.0,
+                            Point::FlagEveryone => reach.everyone.report(),
+                            Point::FlagSome => reach.share.map(|share| share > 0.0),
                             _ => return false,
                         };
-                        reached == word.reached
+                        reached == Some(word.reached)
                     });
                 }
             }
@@ -1159,6 +1182,8 @@ impl<'a> Look<'a> {
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
+        let (first, agent, retry) = one.upcoming().next()?;
+        let waiting = one.ended.is_none() && one.lost.is_some();
         let Named {
             place: position,
             line: next_line,
@@ -1174,66 +1199,144 @@ impl<'a> Look<'a> {
                     None => "Orchard does not send it back by itself any more",
                 };
                 let mut says = format!("{what}, because {}.", why.words());
+                if (why == Ended::Account || !one.agents.is_empty())
+                    && let Some(lost) = &one.lost
+                    && let Some(step) = one.phases.iter().chain(&one.begun).find(|s| &s.id == lost)
+                    && matches!(why, Ended::Account | Ended::SignedIn | Ended::Budget)
+                {
+                    let name = known.name_of(Step::Phase(step.place));
+                    let account = &one.on(lost).name;
+                    let reason = match why {
+                        Ended::Account => "account changed",
+                        Ended::Budget => "budget changed",
+                        _ => "sign-in changed",
+                    };
+                    says = format!("{name} stopped automatic starts. The {account} {reason}.");
+                }
                 if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
                     says += &format!(" {phase} has already started. Stop it there.");
                 }
                 says
             }
+            None if waiting => {
+                let lost = one.lost.as_deref().unwrap();
+                let step = one
+                    .upcoming()
+                    .find(|(step, ..)| step.id == lost)
+                    .map(|(step, ..)| known.name_of(Step::Phase(step.place)));
+                one.waiting(
+                    orchard_core::beforehand::Moment::Start,
+                    step.unwrap_or("the start"),
+                )?
+            }
             None => {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
                 let holding = holding(&list, Step::Phase(position), reads);
-                // Only what the same change does before it.
-                let mut before = known.phases.iter().rev();
-                let before =
-                    before.find(|phase| phase.number < position && phase.line == *next_line);
-                let before = before.filter(|phase| !known.is_over(phase));
-                let before = before.map(|phase| &*phase.name);
-                let phases = one.phases.iter();
-                let mut steps = phases.map(|at| known.name_of(Step::Phase(at.place)));
+                let before = known.waits_for_acceptance(position, next_line);
                 let title = |id: &String| self.title(id);
-                let starts = steps.next().map(|step| {
-                    // The changes have the same steps, and each name is said once.
-                    let mut later: Vec<_> = Vec::new();
-                    for one in steps.filter(|one| *one != step) {
-                        if !later.contains(&one) {
-                            later.push(one);
+                let mixed = retry && !one.agents.is_empty();
+                let starts = next
+                    .filter(|step| !mixed || one.on(&step.id).may_spend)
+                    .map(|step| {
+                        let mut later = Vec::new();
+                        for name in one
+                            .phases
+                            .iter()
+                            .skip(1)
+                            .map(|at| known.name_of(Step::Phase(at.place)))
+                        {
+                            if name != step.name && !later.contains(&name) {
+                                later.push(name);
+                            }
                         }
+                        wait::starts(
+                            known.name_of(Step::Phase(step.place)),
+                            &one.on(&step.id).name,
+                            before,
+                            &holding,
+                            if one.agents.is_empty() { &later } else { &[] },
+                            title,
+                        )
+                    });
+                let mut parts = Vec::new();
+                if mixed && agent.may_spend {
+                    let name = known.name_of(Step::Phase(first.place));
+                    parts.push(format!("If {name} fails, {} tries again.", agent.name));
+                }
+                parts.extend(starts);
+                parts.extend(one.says_checks());
+                if mixed {
+                    for (step, on, _) in one.upcoming().filter(|(_, on, _)| !on.may_spend) {
+                        let name = known.name_of(Step::Phase(step.place));
+                        parts.push(format!(
+                            "{name} waits until you decide what {} may spend.",
+                            on.name
+                        ));
                     }
-                    wait::starts(step, &one.name, before, &holding, &later, title)
-                });
-                let parts: Vec<_> = (starts.into_iter())
-                    .chain(one.says_checks())
-                    .chain(one.says_tries())
-                    .chain(one.says_request_checks())
-                    .collect();
+                } else {
+                    parts.extend(one.says_tries());
+                }
+                parts.extend(one.says_request_checks());
                 let mut says = parts.join(" ");
                 let its: BTreeSet<_> = one.phases.iter().map(|at| &at.line).collect();
                 if its.len() > 1 {
                     says += &format!(" So it is for {} changes, one after the other.", its.len());
                 }
-                if one.signed_in.is_none() {
-                    says += &format!(" {}", runs_as(&one.name));
+                if agent.signed_in.is_none() {
+                    says += &format!(" {}", runs_as(&agent.name));
                 }
                 if known.held {
                     says += " But the project is paused. Nothing starts before it goes on.";
                 }
-                match one.may_spend {
+                match agent.may_spend || (retry && !one.agents.is_empty()) {
                     true => says,
                     false => format!(
                         "{says} But first decide what {} may spend. Until then nothing starts.",
-                        one.name
+                        agent.name
                     ),
                 }
             }
         };
         Some(StartsView {
+            waiting,
+            upcoming: one
+                .upcoming()
+                .map(|(phase, agent, again)| crate::beforehand::Upcoming {
+                    phase: phase.id.clone(),
+                    again,
+                    may_spend: agent.may_spend,
+                    agent: crate::Agent {
+                        account: agent.account.clone(),
+                        asks: agent.asks.clone(),
+                    },
+                })
+                .collect(),
             number: one.number,
-            account: one.account.clone(),
+            account: one.default.account.clone(),
+            same_models: one
+                .agents
+                .iter()
+                .filter(|(_, a)| a.same_model)
+                .map(|(phase, _)| phase.clone())
+                .collect(),
+            agents: one
+                .agents
+                .iter()
+                .map(|(phase, a)| {
+                    (
+                        phase.clone(),
+                        crate::Agent {
+                            account: a.account.clone(),
+                            asks: a.asks.clone(),
+                        },
+                    )
+                })
+                .collect(),
             by: one.by.clone(),
             at: one.at,
             phases: one.phases.iter().map(|phase| phase.id.clone()).collect(),
-            asks: one.asks.clone(),
+            asks: one.default.asks.clone(),
             ended: one.ended,
             tries: one.tries,
             used,

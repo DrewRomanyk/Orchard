@@ -26,7 +26,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 - **Only the last phases, all of them together, and only if each just reads.** Then the accepted files are the same either way.
 - **It is no accepted result,** and it is said wherever it counts: beside the phase, in the news, and in the text of a pull request. It never holds as `independent_review`.
-- **It ends** when that result is reopened or a design is approved again. The owner can also bring the phases back until the work was sent or merged.
+- **It ends** when any accepted step of that change is reopened or a design is approved again. The owner can also bring the phases back until the work was sent or merged.
 - **Only the owner can do it.** No Lead, worker or workflow has a word for it.
 
 ## The workflow suggests, the project counts
@@ -89,7 +89,7 @@ Only a cancellation can be replaced across different job names. For the same com
 - **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
 - **Work without a pull request waits for none.**
 
-The [rule](../../crates/core/src/request_checks.rs) and the [step](../../crates/store/src/request_checks.rs) have [a test](../../journeys/request-checks.rs) for each line. The kind says [how its checks stand](../../contracts/artifact/README.md#its-checks).
+The [rule](../../crates/core/src/request_checks.rs) and the [step](../../crates/store/src/request_checks.rs) have [a test](../../journeys/request-checks.rs) for each line. The artifact type says [how its checks stand](../../contracts/artifact/README.md#its-checks).
 
 ## Conditions
 
@@ -145,6 +145,10 @@ The owner reads the findings beside the code and chooses for each: follow, set a
 - **The Lead did not steer it.** If it answered a question of the review or wrote to it, or if Orchard cannot tell where a part of it came from, the owner decides.
 
 The three may use the same model. This keeps out a reviewer that the Lead talked into something, and not a mistake that all of them make.
+
+### Several reviews of one commit
+
+For [reviews together](003-dispatch.md#reviews-of-one-change-together), `independent_review` needs a clear, independent word from **each** reviewer in the approval, on that commit. A missing word leaves the question open. One finding outweighs any number of clear words. Two people who report the same gap each keep their own line. The owner can send findings back together only after the last word arrives. A repair needs every review again.
 
 ## What always goes to the owner
 

@@ -187,12 +187,22 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 22] = [
+const ALLOWED: [Allowed; 27] = [
+    Allowed {
+        table: "task_limits",
+        columns: &["changed", "revision"],
+        ends: "UPDATE task_limits SET changed='An older copy was restored.', revision=lower(hex(randomblob(16)))",
+    },
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
         columns: &["ended"],
         ends: "UPDATE limit_choices SET ended='taken_back' WHERE ended IS NULL",
+    },
+    Allowed {
+        table: "review_rights",
+        columns: &["ended"],
+        ends: "UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
     },
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
@@ -204,6 +214,16 @@ const ALLOWED: [Allowed; 22] = [
         table: "interrupts",
         columns: &["started", "ended"],
         ends: "UPDATE interrupts SET ended='gone_back' WHERE started IS NULL AND ended IS NULL",
+    },
+    Allowed {
+        table: "link_access",
+        columns: &[],
+        ends: "DELETE FROM link_access",
+    },
+    Allowed {
+        table: "earlier_publications",
+        columns: &[],
+        ends: "DELETE FROM earlier_publications",
     },
     // Also those that open something new. What one of them began needs that it still counts.
     Allowed {
@@ -227,7 +247,7 @@ const ALLOWED: [Allowed; 22] = [
         ends: "UPDATE logs_go_to SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
-    // It can have a rule in it, and that would count again with the next yes to the kind.
+    // It can have a rule in it, and that would count again with the next yes to the artifact type.
     Allowed {
         table: "kind_overrides",
         columns: &["ended_by", "ended_at"],
@@ -316,6 +336,11 @@ const ALLOWED: [Allowed; 22] = [
         table: "draft_yeses",
         columns: &["ended"],
         ends: "UPDATE draft_yeses SET ended='older_copy' WHERE ended IS NULL",
+    },
+    Allowed {
+        table: "merge_yes",
+        columns: &["ended"],
+        ends: "UPDATE merge_yes SET ended='older_copy' WHERE ended IS NULL",
     },
     // Later runs of the newer data went on in them, and nobody can take that out again.
     Allowed {
@@ -522,7 +547,24 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 21] = [
+    const COUNTS: [(&str, &str); 26] = [
+        (
+            "INSERT INTO review_rights(space,task,publication,builder,revision,pause,starts_with,draft,kind_yes,reviewers,since,starts,rounds,answer,owner,at)
+            VALUES ('s','t',1,'p',1,0,1,1,1,'[\"writer\"]',0,1,1,0,'owner',1)",
+            "SELECT count(*) FROM review_rights WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO task_limits(space,task,workflow) VALUES ('s','t','[]')",
+            "SELECT count(*) FROM task_limits WHERE changed IS NULL",
+        ),
+        (
+            "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
+            "SELECT count(*) FROM link_access",
+        ),
+        (
+            "INSERT INTO earlier_publications(space,link,through,kind_number) VALUES ('s','l',1,1)",
+            "SELECT count(*) FROM earlier_publications",
+        ),
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)
@@ -629,7 +671,99 @@ mod tests {
             VALUES ('s','a','v',0,'owner','Drew','[]',1)",
             "SELECT count(*) FROM draft_yeses WHERE ended IS NULL",
         ),
+        (
+            "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
+                evidence,terms,comparison,who,at)
+            VALUES ('s','t','w','a','r',1,'head','main','files','checked','squash','{}','owner',1)",
+            "SELECT count(*) FROM merge_yes WHERE ended IS NULL",
+        ),
     ];
+
+    #[tokio::test]
+    async fn an_existing_draft_yes_never_becomes_a_merge_confirmation() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await?.close().await;
+        let mut data = there(&file).foreign_keys(false).connect().await?;
+        sqlx::raw_sql(
+            "DROP TRIGGER IF EXISTS merge_yes_left_queue;
+            DROP TRIGGER IF EXISTS merge_yes_reopened;
+            DROP TRIGGER IF EXISTS merge_yes_new_design;
+            DROP TRIGGER IF EXISTS merge_yes_dropped;
+            DROP TRIGGER IF EXISTS merge_yes_new_sending;
+            DROP TRIGGER IF EXISTS merge_yes_new_head;
+            DROP TABLE IF EXISTS merge_yes;
+            INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,at)
+            VALUES ('s','a','v',0,'owner','owner','[]',1);
+            PRAGMA user_version=98;",
+        )
+        .execute(&mut data)
+        .await?;
+        data.close().await?;
+        let store = Store::open(&file).await?;
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM draft_yeses), (SELECT count(*) FROM merge_yes)",
+        )
+        .fetch_one(&store.0)
+        .await?;
+        assert_eq!(counts, (1, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_merge_confirmation_is_for_one_sending_and_ends_when_work_reopens() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await?.close().await;
+        let mut db = there(&file).foreign_keys(false).connect().await?;
+        let add =
+            "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
+            evidence,terms,comparison,who,at)
+            VALUES ('s','t',?1,?2,?3,1,'head','main','files','checked','squash','{}','owner',1)";
+        for (sent, artifact, result, fits) in [
+            ("one", "a", "r1", true),
+            ("two", "a", "r2", false),
+            ("one", "b", "r1", false),
+            ("two", "b", "r2", true),
+        ] {
+            let kept = sqlx::query(add)
+                .bind(sent)
+                .bind(artifact)
+                .bind(result)
+                .execute(&mut db)
+                .await;
+            assert_eq!(kept.is_ok(), fits, "{sent} {artifact} {kept:?}");
+        }
+        let open = "SELECT sending FROM merge_yes WHERE ended IS NULL ORDER BY sending";
+        let current = sqlx::query_scalar::<_, String>(open)
+            .fetch_all(&mut db)
+            .await?;
+        assert_eq!(current, ["one", "two"]);
+        sqlx::raw_sql(
+            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps)
+            VALUES ('s','r1','p',1,1,'files',1,'','[]');
+            UPDATE results SET superseded=1 WHERE id='r1';",
+        )
+        .execute(&mut db)
+        .await?;
+        let current = sqlx::query_scalar::<_, String>(open)
+            .fetch_all(&mut db)
+            .await?;
+        assert_eq!(current, ["two"]);
+        sqlx::query(
+            "INSERT INTO publications(space,task,number,revision,by)
+            VALUES ('s','t',2,2,'owner')",
+        )
+        .execute(&mut db)
+        .await?;
+        assert!(
+            sqlx::query_scalar::<_, String>(open)
+                .fetch_all(&mut db)
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    }
 
     async fn counting(data: &mut SqliteConnection) -> Vec<(&'static str, i64)> {
         let mut all = vec![];
@@ -750,6 +884,9 @@ mod tests {
             "ALTER TABLE phases RENAME COLUMN line TO of_later",
             // Its triggers asked for no change either.
             "DROP TRIGGER draft_yes_sent_back",
+            "DROP TRIGGER access_accepted",
+            "DROP TRIGGER access_skipped",
+            "DROP TRIGGER access_done",
         ];
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";

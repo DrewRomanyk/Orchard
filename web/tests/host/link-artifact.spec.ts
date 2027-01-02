@@ -27,13 +27,37 @@ async function openTask(page: Page, name: string) {
   return main;
 }
 
+test.describe("A published change", () => {
+  test.use({ prepared: false, demo: true });
+  test.describe.configure({ timeout: 180_000 });
+
+  test("a task keeps open and resolved reviews apart", async ({ page, orchard }) => {
+    await orchard.open();
+    const projects = await orchard.ask<{ id: string; name: string }[]>("/api/projects");
+    const project = projects.find(({ name }) => name === "ridgeline-web")!;
+    const tasks = await orchard.ask<{ id: string; title: string }[]>(`/api/projects/${project.id}/tasks`);
+    const task = tasks.find(({ title }) => title === "Send a reminder the evening before a class")!;
+    await page.goto(`${orchard.url}#/tasks/${task.id}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
+    const pull = page.getByRole("main").getByRole("region", { name: /#212/ });
+    await pull.locator("summary").getByText("2 review conversations", { exact: true }).click();
+    const open = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Open", exact: true }) });
+    await expect(open).toContainText("mira");
+    await expect(open).toContainText("src/reminders.js:2");
+    await expect(open).toContainText("early enough to cancel?");
+    const resolved = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Resolved", exact: true }) });
+    await expect(resolved).toContainText("It stays.");
+    await expect(pull).not.toContainText("answered through Orchard");
+  });
+});
+
 test("guided choice links an already-read flag on a real Host without asking outside, and a worker rule added while paused blocks a standing card until read", async ({ page, context, start }) => {
-  // Without the proxy, because a kind's panel comes only from the Host's own port.
+  // Without the proxy, because an artifact type's panel comes only from the Host's own port.
   const { url, repo, link } = await start();
   const flagFile = writeFlags(repo);
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/kinds`);
+  await page.goto(`${url}#/artifact-types`);
   await page.getByRole("link", { name: /Local flagd flag/ }).click();
   await page.getByRole("button", { name: "Let Orchard run “Local flagd flag”" }).click();
 
@@ -63,7 +87,7 @@ test("guided choice links an already-read flag on a real Host without asking out
   const secondMain = await openTask(page, "Cancel a booking up to two hours before");
   findCalls.length = 0;
   await more(page, "Add an artifact…");
-  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag/ }).click();
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag.*1 known in this project/ }).click();
   const knownFlags = box.getByRole("list", { name: "Known Flag in this project" });
   await knownFlags.getByRole("button", { name: /menu/ }).click();
   const meaning = box.getByLabel("What linking allows");
@@ -96,7 +120,7 @@ test("guided choice links an already-read flag on a real Host without asking out
   const add = box.getByRole("button", { name: "Add it to this task" });
   await expect(box.getByText("Changed while you were here: what a worker may do.")).toBeVisible();
   await expect(meaning).toContainText("Orchard may read it and show updates here.");
-  await expect(meaning).toContainText("By your rule, the worker may then do “Switch the flag” without asking you.");
+  await expect(meaning).toContainText("The worker needs Change to do “Switch the flag”.");
   await expect(meaning).not.toContainText("Nothing more is allowed");
   await expect(add).toBeDisabled();
   await box.getByRole("button", { name: "I read what changed" }).click();
@@ -118,7 +142,7 @@ test("a place-only override action with worker rights is named truthfully on a r
   const flagFile = writeFlags(repo);
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/kinds`);
+  await page.goto(`${url}#/artifact-types`);
   await page.getByRole("link", { name: /Local flagd flag/ }).click();
   await page.getByRole("button", { name: "Let Orchard run “Local flagd flag”" }).click();
   await page.getByText("Show the file").first().click();
@@ -151,7 +175,7 @@ test("a place-only override action with worker rights is named truthfully on a r
 
   const meaning = box.getByLabel("What linking allows");
   await expect(meaning).toContainText("Orchard may read it and show updates here.");
-  await expect(meaning).toContainText("By your rule, the worker may then do “Turn on menu” without asking you.");
+  await expect(meaning).toContainText("The worker needs Change to do “Turn on menu”.");
   await expect(meaning).not.toContainText("Nothing more is allowed");
   await expect(meaning).not.toContainText("Linking adds no new rights");
 
@@ -169,7 +193,7 @@ test("an older decision stays in reach but a retried attempt stands only in hist
   const flagFile = writeFlags(repo);
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/kinds`);
+  await page.goto(`${url}#/artifact-types`);
   await page.getByRole("link", { name: /Local flagd flag/ }).click();
   await page.getByRole("button", { name: "Let Orchard run “Local flagd flag”" }).click();
   await openTask(page, "Show free places before signing in");
@@ -224,7 +248,7 @@ test("an older decision stays in reach but a retried attempt stands only in hist
 
 test("the same review sections show a proposal outside Git without granting any action", async ({ page, start, wrong }) => {
   const { url, dir, link } = await start();
-  const folder = join(dir, "data/kinds/proposal");
+  const folder = join(dir, "data/artifact-types/proposal");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const source = new URL("../../../contracts/artifact/readings/", import.meta.url);
   const sample = JSON.parse(readFileSync(new URL("outside-git.json", source), "utf8"));
@@ -238,7 +262,7 @@ test("the same review sections show a proposal outside Git without granting any 
   discussion.push({ id: "newest", type: "comment", text: "Read this warning first." });
   parts.discussion.status = "partial";
   writeFileSync(join(folder, "outside-git.json"), JSON.stringify(sample));
-  writeFileSync(join(folder, "kind.json"), JSON.stringify(sample.manifest));
+  writeFileSync(join(folder, "artifact-type.json"), JSON.stringify(sample.manifest));
   copyFileSync(new URL("proposal.mjs", source), join(folder, "proposal.mjs"));
   const writes: string[] = [];
   page.on("request", (request) => {
@@ -246,7 +270,7 @@ test("the same review sections show a proposal outside Git without granting any 
   });
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/kinds`);
+  await page.goto(`${url}#/artifact-types`);
   await page.getByRole("link", { name: /Configuration proposal/ }).click();
   await expect(page.getByText(/diff on request/)).toBeVisible();
   await page.getByRole("button", { name: "Let Orchard run “Configuration proposal”" }).click();

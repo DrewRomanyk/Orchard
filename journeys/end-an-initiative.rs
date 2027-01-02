@@ -196,6 +196,7 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
     done(desk.complete(&over).await?);
     let phase = NewPhase {
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         name: "Implement",
@@ -1027,6 +1028,25 @@ impl Desk {
 
 /// What can still happen while a task is dropped, and why.
 const STILL: &[(&str, &str)] = &[
+    (
+        "begin_review",
+        "only on a live task with the same accepted work",
+    ),
+    (
+        "may_read_reviews",
+        "a dropped task loses the approval to start",
+    ),
+    (
+        "begin_review_repair",
+        "requires live approval and accepted work on an open draft",
+    ),
+    ("reviews_to_read", "no brief after the drop"),
+    ("assess_reviews", "no assessment after the drop"),
+    (
+        "send_review_answer",
+        "a dropped task loses the permission to answer",
+    ),
+    ("refer_review", "only about work that is still open"),
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
@@ -1056,6 +1076,8 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("agreed_before", "only reads a setting receipt"),
+    ("saved_workflow", "only reads a workflow receipt"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("let_rules_act", "refused, see the next test"),
@@ -1079,6 +1101,7 @@ const STILL: &[(&str, &str)] = &[
     ("change_project", "about a project"),
     ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
+    ("save_workflow", "a copy for future tasks only"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
@@ -1111,6 +1134,8 @@ const STILL: &[(&str, &str)] = &[
     ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
+    ("observed_person", "about the sign-in on an account"),
+    ("observed_name", "about the sign-in on an account"),
     ("acted_before", "only reads"),
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
@@ -1225,13 +1250,13 @@ const STILL: &[(&str, &str)] = &[
     ("start_check", "refused, see change-checks.rs"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
-    ("agree_to_kind", "about a kind of artifact"),
-    ("take_back_kind", "about a kind of artifact"),
+    ("agree_to_kind", "about an artifact type"),
+    ("take_back_kind", "about an artifact type"),
     ("set_priority", "only says how important it is"),
     ("sort_home", "about the first page"),
     ("look_at_answers", "only says that the owner looked"),
     ("next_try_waits", "only says that a rule waits"),
-    ("set_override", "about a kind of artifact"),
+    ("set_override", "about an artifact type"),
     ("confirm_place", "about a thing outside, which has no task"),
     (
         "say_yes_after_draft",
@@ -1258,17 +1283,20 @@ const STILL: &[(&str, &str)] = &[
     ("end_rules", "only takes a right away"),
     ("send_prepared", "refused, see ask-and-hear.rs"),
     ("send_tapped", "the owner's own tap about a thing outside"),
-    ("account_changed", "only says why nothing went out"),
+    ("rule_did_not_start", "only says why nothing went out"),
     (
         "merge_interrupted",
         "records why a merge never left and limits further starts",
     ),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
-    ("forget_moments", "about what a kind wants to hear"),
+    (
+        "forget_moments",
+        "about what an artifact type wants to hear",
+    ),
     (
         "begin_moment",
-        "a kind hears that its task was dropped, and nothing older, see below",
+        "an artifact type hears that its task was dropped, and nothing older, see below",
     ),
     ("moment_failed", "about a program outside"),
     ("moment_was_not_told", "about the Host"),
@@ -1397,7 +1425,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
-    // What was sent of it is open, and no kind found that yet.
+    // What was sent of it is open, and no artifact type found that yet.
     let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
         parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,
         line)
@@ -1458,6 +1486,86 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
+    let merge = orchard_store::ReviewAt {
+        task: &half,
+        artifact: &letter.artifact,
+        result: &accepted,
+        sending: "of half",
+        target: &orchard_store::MergeTarget {
+            repository: "tide/timer".into(),
+            number: 7,
+            head: "sent".into(),
+            base: "main".into(),
+            tip: "base".into(),
+            from: "base".into(),
+            difference: "files".into(),
+            method: "merge".into(),
+            queue: false,
+            account: "owner".into(),
+        },
+        kind: &orchard_store::OfKind::default(),
+        places: &[],
+    };
+    {
+        let order = orchard_store::ConfirmedStep {
+            number: 1,
+            step: orchard_core::merging::confirmed::Step::Merge,
+            at: merge,
+            operation: "one",
+        };
+        let words = orchard_store::ActionWords {
+            title: "Merge".into(),
+            changes: String::new(),
+            protects: String::new(),
+            risk: None,
+            acts_as: None,
+            seen_by_others: true,
+            can_be_undone: false,
+        };
+        let begun = store
+            .begin_confirmed("home", &order, Some(&words), 1)
+            .await?;
+        check("begin_confirmed", begun.is_none()).await?;
+        let sent = store.send_confirmed("home", "one", &order).await?;
+        check("send_confirmed", !sent).await?;
+    }
+    let said = store
+        .confirm_merge(tap(), merge, "as shown", async {
+            panic!("a dropped task cannot reach the acceptance preview")
+        })
+        .await?;
+    check("confirm_merge", said == Tapped::Refused(NO)).await?;
+    struct NoRules;
+    impl orchard_store::ListRules for NoRules {
+        fn kind(&self, _: &orchard_store::ArtifactView) -> Option<orchard_store::OfKind> {
+            unreachable!()
+        }
+        fn says(
+            &self,
+            _: &orchard_store::ArtifactView,
+            _: &orchard_store::RuleHere,
+            _: orchard_core::merging::Merging,
+            _: Option<&str>,
+            _: Option<orchard_store::ActionProgress>,
+        ) -> Option<String> {
+            unreachable!()
+        }
+    }
+    let list = orchard_store::ChangeList {
+        task: &half,
+        picks: &[],
+        shown: Some("as shown"),
+    };
+    let receipt = store.list_receipt(tap(), &list).await?;
+    check("list_receipt", receipt == Some(Tapped::Refused(NO))).await?;
+    let said = store
+        .decide_changes(tap(), &list, &BTreeMap::new(), &NoRules, 0)
+        .await?;
+    check("decide_changes", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .withdraw_merge(tap(), &half, &letter.artifact, 1)
+        .await?;
+    check("withdraw_merge", said == Tapped::Refused(NO)).await?;
     let back = Decide {
         touched: None,
         result: &result,
@@ -1500,6 +1608,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         words: "Softer".into(),
     }];
     let sends = Sends {
+        others: &[],
+        round: None,
         findings: Some(("r99", &chosen)),
         goes_on: Some(on),
     };
@@ -1512,6 +1622,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .await?;
     check("revise_design", said == Tapped::Refused(NO)).await?;
     let brief = AcceptBrief {
+        limits: None,
         revision: 1,
         text: None,
         newest: 1,
@@ -1544,9 +1655,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
     let said = store
-        .approve_after(tap(), &undecided, approve, "[]", |_| {
-            std::future::ready(true)
-        })
+        .approve_after(
+            tap(),
+            &undecided,
+            approve,
+            &Default::default(),
+            "[]",
+            |_| std::future::ready(true),
+        )
         .await?;
     check("approve_after", said == Tapped::Refused(NO)).await?;
     let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
@@ -1585,6 +1701,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.bring_back(tap(), &undecided, "l1").await?;
     check("bring_back", said == Tapped::Refused(NO)).await?;
     let said = store
+        .bring_back_with_links(tap(), &undecided, "l1", &Default::default())
+        .await?;
+    check("bring_back_with_links", said == Tapped::Refused(NO)).await?;
+    let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
@@ -1620,8 +1740,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("start_by_itself", said == Tapped::Refused(NO)).await?;
     let said = store.ask_first(tap(), &undecided, 1).await?;
     check("ask_first", said == Tapped::Refused(NO)).await?;
+    let said = store.end_review_reads(tap(), &undecided, 1).await?;
+    check("end_review_reads", said == Tapped::Refused(NO)).await?;
     let said = store.end_drafts(tap(), &undecided, 1).await?;
     check("end_drafts", said == Tapped::Refused(NO)).await?;
+    let said = store.leave_repair(tap(), &undecided, "r1", 2, 1).await?;
+    check("leave_repair", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",
@@ -1639,7 +1763,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("replace", said == Replaced::Refused(NO)).await?;
     assert_eq!(store.to_continue("home").await?, []);
     assert_eq!(store.to_look("home", 0).await?, []);
-    let said = store.continue_awaited(&run, order).await?;
+    let said = store.continue_awaited(&run, order, None).await?;
     check("continue_awaited", said.unwrap_err() == NO).await?;
     let about = About {
         role: "Another",
@@ -1713,6 +1837,30 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("prepare_action", said.is_none()).await?;
     let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
+    let access = orchard_store::AccessChange {
+        link: letter.link.clone(),
+        number: 1,
+        shown: String::new(),
+        action: "comment".into(),
+        allow: true,
+    };
+    let said = store
+        .set_access(tap(), &access, &orchard_store::OfKind::default(), 4)
+        .await?;
+    check("set_access", said == Tapped::Refused(NO)).await?;
+    let earlier = orchard_store::AccessAnswer {
+        link: letter.link.clone(),
+        shown: String::new(),
+        allow: true,
+    };
+    let said = store
+        .allow_earlier(tap(), &[earlier], &Default::default(), 4)
+        .await?;
+    check(
+        "allow_earlier",
+        said == Tapped::Done(vec![letter.link.clone()]),
+    )
+    .await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;
     let said = store.handle_news(tap(), &letter.link, &held, true);
@@ -1787,7 +1935,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     )
     .await?;
 
-    // What a kind did not hear before the drop is over.
+    // What an artifact type did not hear before the drop is over.
     for one in moments {
         let begun = store.begin_moment("home", one.number, i64::MAX / 2).await?;
         check("begin_moment", !begun).await?;
@@ -1807,7 +1955,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let back = sqlx::query(back).bind(deadline).bind(&question);
     back.execute(&desk.raw).await?;
 
-    // A kind still hears of the drop.
+    // An artifact type still hears of the drop.
     let moments = store.moments("home", i64::MAX).await?;
     let names: Vec<_> = moments.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["task_dropped"]);
@@ -1998,6 +2146,20 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
+    // The sending is free now. Lifting a different project's pause must not list it.
+    let elsewhere = new_project(store).await?;
+    done(
+        store
+            .pause(tap(), &elsewhere, 0, orchard_store::Running::MayFinish)
+            .await?,
+    );
+    assert!(
+        store
+            .after_pause("home", &elsewhere, 1, &[], 0)
+            .await?
+            .retries
+            .is_empty()
+    );
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert!(said.is_some(), "they let it, so it goes on");
 

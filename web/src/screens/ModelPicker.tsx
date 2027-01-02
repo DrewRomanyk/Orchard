@@ -39,6 +39,7 @@ interface Picking {
   keeps?: boolean;
   /** What the owner chose here before, or what somebody suggests. */
   before?: { title: string; agents: Agent[] } | undefined;
+  first?: Other;
   others?: Other[];
   /** What else there is to know of the chosen one. */
   children?: ReactNode;
@@ -82,7 +83,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
         first={(by) => (by === "touch" ? null : field.current)}>
         <h2 className="sr-only">{called}</h2>
-        <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={saves !== undefined ? closing(onPick) : onPick} saves={saves} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
+        <Inside {...picking} {...(picking.first && { first: { ...picking.first, onPick: closing(picking.first.onPick) } })} field={field} onPick={closing(onPick)} onEffort={saves !== undefined ? closing(onPick) : onPick} saves={saves} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
       </PopoverContent>
     </Popover>
   );
@@ -126,7 +127,7 @@ function useSaid(accounts: Account[]) {
   };
 }
 
-function Inside({ accounts: known, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field, saves }: Picking & { onEffort: (next: Agent, effort: true) => void; saves: string | undefined; field: React.RefObject<HTMLInputElement | null> }) {
+function Inside({ accounts: known, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, first: top, before, others = [], children, field, saves }: Picking & { onEffort: (next: Agent, effort: true) => void; saves: string | undefined; field: React.RefObject<HTMLInputElement | null> }) {
   // Nothing ever starts again on one of a plugin, so it is named only where it was chosen before.
   const accounts = known.filter(({ id, plugin }) => plugin === undefined || id === chosen?.accountId);
   const favorites = useRead(paths.read.favorites).value;
@@ -191,6 +192,7 @@ function Inside({ accounts: known, chosen, onPick, onEffort, whyNot, alone = fal
           </>
         ) : (
           <>
+            {top && <button type="button" data-row aria-current={top.chosen || undefined} className={cn(ROW, "w-full px-2")} onClick={top.onPick}>{top.title}</button>}
             {marked.length > 0 && <Group name="Favorites">{marked.map((one) => draw({ ...one, id: `favorite ${one.id}` }, "favorites"))}</Group>}
             {earlier.length > 0 && <Group name={before!.title}>{earlier.map(({ agent, row }) => draw(row, "before", agent))}</Group>}
             {/* Above the lists, because one that comes late would push it away under a finger. */}
@@ -209,7 +211,7 @@ function Inside({ accounts: known, chosen, onPick, onEffort, whyNot, alone = fal
             </h3>
             {!shut && <div id={all}>{arrived.filter((one) => there.includes(one.id)).map((one) => {
               const its = rows.filter((row) => row.account.id === one.id), share = sameShare(its.map(said.share));
-              return <Of key={one.id} account={one} why={whyNot(one)} list={said.list(one)} share={share} asking={said.isAsking(one) && waits(one)}>{its.map((row) => draw(row, "all", undefined, share !== undefined))}</Of>;
+              return <Of key={one.id} account={one} why={one.commandWarning ? one.why : whyNot(one)} list={said.list(one)} share={share} asking={said.isAsking(one) && waits(one)}>{its.map((row) => draw(row, "all", undefined, share !== undefined))}</Of>;
             })}</div>}
           </>
         )}

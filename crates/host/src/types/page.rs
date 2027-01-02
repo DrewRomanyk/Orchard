@@ -1,16 +1,14 @@
-//! Writes the contract as TypeScript. After a change of a type, write the page's copy again with
-//! `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`.
+//! Writes the contract as TypeScript for `pnpm --dir web contract`.
 
-use std::{collections::BTreeSet, env, fs};
+use std::{collections::BTreeSet, env, fs, io::Write};
 
 use ts_rs::{Config, TS};
 
 use super::*;
 
-const FILE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../web/src/api/generated.ts"
-);
+#[path = "../../../store/src/threads/limit.rs"]
+mod limit;
+
 const TOP: &str = "\
 // Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
 // says how to write it again.
@@ -139,6 +137,23 @@ fn only_a_1_writes_the_types() {
 
 #[test]
 fn the_page_has_the_types_of_the_host() {
+    let text = typescript();
+    if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
+        // Make Cargo notice source changes even when a checkout preserved old modification times.
+        assert_eq!(
+            option_env!("ORCHARD_TYPES_INPUT"),
+            env::var("ORCHARD_TYPES_INPUT").ok().as_deref()
+        );
+        let file = env::var_os("ORCHARD_TYPES_OUTPUT").expect("Run pnpm --dir web contract");
+        fs::File::create_new(&file)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), text);
+    }
+}
+
+pub(crate) fn typescript() -> String {
     let cfg = Config::new().with_large_int("number");
     let mut all = [
         words(&cfg),
@@ -149,6 +164,7 @@ fn the_page_has_the_types_of_the_host() {
     ]
     .concat();
     all.push(declared::<About>(&cfg));
+    all.push(declared::<EditedStep>(&cfg));
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Again>(&cfg));
@@ -185,7 +201,7 @@ fn the_page_has_the_types_of_the_host() {
     let for_lead = format!(
         "/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */\n\
          export const LONGEST_FOR_LEAD = {};\n",
-        orchard_store::LONGEST_FOR_LEAD
+        limit::FOR_LEAD
     );
     let refusals = [("NOT_READ", NOT_READ), ("NOT_ANSWERED", NOT_ANSWERED)];
     let refusals = refusals.map(|(name, says)| format!("export const {name} = {says:?};\n"));
@@ -195,17 +211,9 @@ fn the_page_has_the_types_of_the_host() {
     );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!(
+    format!(
         "{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\nexport const RUNS_EVERYWHERE = {RUNS_EVERYWHERE:?};\n\n{all}\n{known}"
-    );
-    if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
-        fs::write(FILE, &text).unwrap();
-    }
-    assert!(
-        fs::read_to_string(FILE).unwrap_or_default() == text,
-        "web/src/api/generated.ts is not what the Host has now. The top of {} says how to write it.",
-        file!()
-    );
+    )
 }
 
 /// The page holds whole numbers exactly up to this one, 2^53 - 1.
@@ -213,21 +221,26 @@ const EXACT: u64 = (1 << 53) - 1;
 
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
-const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
+const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits confirmation design draft drafts earlier ended everyHours \
     files finding generation gone had holdsUp id later leftRuns mark merged message more n newest news now number numbers of onlyHere onto openTasks \
-    others override pace pause plan proposal publication pullRequest questions reading removed revision rule run save setting \
-    stayed steering takenBy tasks tries triesUsed unseen used version wording wordings working yes";
+    others override pace pause plan proposal publication pullRequest questions reading removed revision round rule run save setting \
+    stayed steering takenBy tasks tries triesUsed unseen used version withdraw wording wordings working yes";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
 
-/// The program of a kind can say any number here. A reading with a larger one is refused, as
+/// The program of an artifact type can say any number here. A reading with a larger one is refused, as
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "again atLeast atMost is step value was";
 
+/// A conversation count fits in four bytes, including threads omitted from the reading.
 /// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four. A design
-/// with a larger `most` is refused.
-const SMALL: &str = "code even left minutes most percent";
+/// with a larger `most` is refused. Review permission allows at most 10 starts and 3 rounds.
+const SMALL: &str = "code conversationCount even left minutes most percent rounds starts";
+
+/// The Host counts up to 12 changes with 12 steps each, even if every step reviews
+/// and all three retries run (line::MOST, pack::MOST_STEPS and tries::MOST).
+const APPROVAL: &str = "changes reviewers reviewRuns runs";
 
 /// The Host counts only the checks and votes of one reading, at most 200 of each.
 const REVIEW: &str = "failed running passed opposed approved";
@@ -260,7 +273,7 @@ fn no_number_loses_digits_in_the_page() {
         "years for a clock in milliseconds"
     );
 
-    let types = fs::read_to_string(FILE).unwrap();
+    let types = typescript();
     let is_number = |of: &str| {
         let mut words = of.split(|c: char| !c.is_alphanumeric());
         words.any(|word| word == "number")
@@ -276,6 +289,7 @@ fn no_number_loses_digits_in_the_page() {
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
         .chain(REVIEW.split_whitespace())
+        .chain(APPROVAL.split_whitespace())
         .chain(SHOWN.split_whitespace())
         .chain(BYTES.split_whitespace())
         .chain([WRITTEN, MOMENT, CLOCK, BEGAN])

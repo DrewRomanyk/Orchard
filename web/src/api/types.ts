@@ -77,6 +77,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/tasks/:id/approval-plan    ApprovalPlan Steps that can start when the design is approved, with switched-off step IDs in off.
  * GET    /api/tasks/:id/waits              CouldWait   What one more wait would be about now, and the tasks it cannot wait for, with the reason
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
@@ -117,6 +118,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks/:id/may-draft          MayDraft    What the owner can allow with the approval: a draft of the work by itself. Asks GitHub
  * GET    /api/projects/:id/may-draft       MayDraft    The same for each task of a list
  * POST   /api/tasks/:id/end-drafts EndDrafts → Task  Nothing more of it goes there without a tap
+ * POST   /api/tasks/:id/leave-repair LeaveRepair → Task  Offer the earlier result again
  * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
@@ -154,6 +156,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
+ * GET    /api/step-plan?phaseId=x&source=owner&accountId=x StepPlan    Who would start this step, with which model.
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
@@ -169,18 +172,21 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
  * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
+ * GET    /api/workflow-copies              WorkflowCopy[]  Current copies of Build a change
+ * POST   /api/workflow-copies/:id SaveWorkflow → WorkflowCopy[]  A project or all projects
  * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
- * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
+ * POST   /api/kinds              BringKind → Kinds   Copies the folder of an artifact type. It then waits for a yes, and an update waits beside the one in force
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/artifacts/:id/rule LookAtRule → RuleLook   Reads one choice. Keeps nothing
  * POST   /api/kinds/:kind/override/look LookAtOverride → OverrideLook   What this text would change. Keeps nothing
  * POST   /api/kinds/:kind/override SetOverride → Kinds   This is different for the owner from now on
- * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The kind is as its maker made it again
+ * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The artifact type is as its maker made it again
  * POST   /api/kinds/:kind/people ChoosePerson → Kinds   What this person writes goes to agents without a tap, or not any more
  * GET    /api/artifacts                    ArtifactSummary[]   The one that changed last comes first
- * GET    /api/artifacts/find?text=x        Found       Asks the kinds about a pasted link or path, which can take a minute. Keeps nothing
+ * GET    /api/artifacts/find?text=x        Found       Asks the artifact types about a pasted link or path, which can take a minute. Keeps nothing
  * GET    /api/artifacts/would?task=x&kind=x&theirs=x&place=x WouldAct   What the owner's rules let happen by itself at it once it is linked to this task
  * POST   /api/artifacts          LinkArtifact → Artifact   Links it to a task, and reads it for the first time
  * GET    /api/artifacts/:id                Artifact
@@ -189,9 +195,15 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
+ * GET    /api/artifacts/:id/review-merge    MergeReview   Proof and comparison of one open pull request
+ * POST   /api/tasks/:id/decide-changes DecideChanges → ChangeDecisions   Preview or accept selected changes together
+ * POST   /api/artifacts/:id/confirm-merge ConfirmMerge → Artifact   Accepts this work and approves one merge
+ * POST   /api/artifacts/:id/withdraw-merge WithdrawMerge → Artifact   Ends this pending confirmation
  * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
  * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
+ * POST   /api/links/earlier      AllowEarlier → AccessResult
+ * POST   /api/links/:id/access   SetTaskAccess → Artifact
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact
  * POST   /api/links/:id/news     HandleNews → Artifact   Held news goes to the next agent, or to nobody

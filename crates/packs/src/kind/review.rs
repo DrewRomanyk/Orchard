@@ -280,6 +280,7 @@ mod tests {
         Kind::of(
             serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
             Folder::open(folder.path()).unwrap(),
+            (FILE, value.to_string()),
         )
     }
 

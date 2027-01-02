@@ -59,11 +59,7 @@ fn tap() -> Tap<'static> {
 }
 
 fn named(request: &str) -> Tap<'_> {
-    Tap {
-        space: "home",
-        owner: "drew",
-        request,
-    }
+    Tap::new("home", "drew", request)
 }
 
 #[track_caller]
@@ -353,6 +349,7 @@ impl Team {
             read_only: false,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],
@@ -1441,7 +1438,8 @@ async fn evidence_of_number_55_stays_and_new_one_can_show_a_file() -> Result<()>
 #[tokio::test]
 async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {
     evidence_stays_from(
-        "DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN tries;
+        "DROP TABLE went_on; ALTER TABLE beforehand_phases DROP COLUMN review_rounds;
+        ALTER TABLE beforehand DROP COLUMN tries;
         ALTER TABLE runs DROP COLUMN reason; PRAGMA user_version = 54;",
     )
     .await
@@ -1703,6 +1701,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             read_only: true,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &["review".into()],

@@ -6,7 +6,8 @@
     "id": "p-3",
     "name": "Watch",
     "partOf": "Rollout",
-    "readOnly": true
+    "readOnly": true,
+    "sharesAgent": true
   },
   {
     "after": 2,

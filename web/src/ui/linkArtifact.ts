@@ -1,8 +1,8 @@
 import type { ArtifactSummary, FoundArtifact, Kind, Project, Task, Upstream, WouldAct } from "../api/types.ts";
 import { thingWord } from "./kinds.ts";
-import { list } from "./words.ts";
+import { actsThen } from "./words.ts";
 
-// Pure rules for linking an artifact: recognizing a kind locally from an address alone, choosing among what
+// Pure rules for linking an artifact: recognizing an artifact type locally from an address alone, choosing among what
 // Orchard already read for this project, and turning the Host's `WouldAct` answer into plain words.
 
 const LONGEST_ADDRESS = 1000;
@@ -27,7 +27,7 @@ export type AddressMatch =
   | { state: "uncertain"; kinds: Kind[] }
   | { state: "none"; kinds: [] };
 
-/** The short name shared with chips (`ui/kinds.ts`), so one kind never gets two names. */
+/** The short name shared with chips (`ui/kinds.ts`), so one artifact type never gets two names. */
 export const shortKindName = (kind: Pick<Kind, "icon" | "title">): string => thingWord({ icon: kind.icon, kind: kind.title });
 
 /** Mirrors `Kind::may_know` in `crates/packs/src/kind.rs`. */
@@ -176,9 +176,9 @@ const orderKinds = (all: Kind[]): Kind[] => [
 ];
 
 /**
- * Classifies `address` purely locally against the kinds this Orchard has, with no outside calls.
- * When a custom kind uses a generic prefix (such as `https://`) and the host differs from its example,
- * returns `"uncertain"` instead of claiming nothing fits, because the Host will still ask that kind.
+ * Classifies `address` purely locally against the artifact types this Orchard has, with no outside calls.
+ * When a custom artifact type uses a generic prefix (such as `https://`) and the host differs from its example,
+ * returns `"uncertain"` instead of claiming nothing fits, because the Host will still ask that artifact type.
  */
 export function classifyAddress(address: string, kinds: Kind[]): AddressMatch {
   const text = address.trim();
@@ -200,7 +200,7 @@ export function classifyAddress(address: string, kinds: Kind[]): AddressMatch {
   return { state: "none", kinds: [] };
 }
 
-/** Definite local kind matches for `address`, enabled kinds first. */
+/** Definite local kind matches for `address`, enabled artifact types first. */
 export function matchKinds(address: string, kinds: Kind[]): Kind[] {
   const result = classifyAddress(address, kinds);
   return result.state === "matched" ? result.kinds : [];
@@ -262,12 +262,6 @@ export const asFound = (one: ArtifactSummary): FoundArtifact => ({
   artifactId: one.id,
 });
 
-function agentLine(who: "the Lead" | "the worker", actions: WouldAct["lead"]): string | undefined {
-  const titles = [...new Set(actions.filter((one) => !one.asks).map((one) => one.title))];
-  if (titles.length === 0) return undefined;
-  return `By your ${titles.length === 1 ? "rule" : "rules"}, ${who} may then do ${list(titles.map((title) => `“${title}”`))} without asking you.`;
-}
-
 /**
  * Plain statement of what linking allows, derived solely from the Host's `WouldAct` answer.
  * Never claims nothing more is allowed when any automatic, Lead, or worker rule counts once linked.
@@ -284,11 +278,7 @@ export function linkMeaning({ kind, would }: {
       agentNotes: [],
     };
   }
-  const agentNotes = [agentLine("the Lead", would.lead), agentLine("the worker", would.worker)].filter((one): one is string => one !== undefined);
-  const agents = [...would.lead, ...would.worker];
-  if (agents.some((one) => one.asksToMerge)) agentNotes.push("Orchard asks you before a merge.");
-  const asks = [...new Set(agents.filter((one) => one.asks).map((one) => one.title))];
-  if (asks.length) agentNotes.push(`Orchard asks you before ${list(asks.map((title) => `“${title}”`))}.`);
+  const agentNotes = [actsThen(would.lead), actsThen(would.worker)].filter(Boolean);
   return {
     summary: would.endsYes ? "Linking changes the rules you approved. They need your approval again." : "Orchard may read it and show updates here.",
     agentNotes,

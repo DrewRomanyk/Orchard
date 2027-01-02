@@ -18,8 +18,8 @@ use orchard_core::{
     pace::{self, Pace},
 };
 use orchard_runner::{
-    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, LeftOf, OnlyGateway, Reader,
-    Route, RunFolder, StandIn, WhyNot,
+    Adapter, Antigravity, Claude, Codex, CommandCheck, Goal, GuardCommand, Launch, LeftOf,
+    OnlyGateway, Reader, Route, RunFolder, StandIn, WhyNot,
 };
 use orchard_store::{AccountView, Reach};
 
@@ -86,10 +86,14 @@ pub enum Ask {
     Often,
     /// If it said nothing definite the last time, and it is time to ask again.
     Due,
+    /// An approved start waits for this account to return, even without a page open.
+    Waiting,
     /// In any case. If somebody else is asking it already, that answer can be from before the owner
     /// signed in another way. So it is asked again after that one.
     Now,
 }
+
+type Observation = (bool, Option<orchard_store::SignIn>);
 
 /// What a tool said about itself.
 #[derive(Clone, Default)]
@@ -104,12 +108,28 @@ struct Known {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Definite {
+    commands: Option<Warning>,
     /// `None` if it can be used.
     why_not: Option<String>,
     at: String,
     version: Option<String>,
     /// Who is signed in, as a hash. `None` if the tool does not say.
     who: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Warning {
+    why: &'static str,
+    mark: String,
+}
+
+impl Warning {
+    fn new(id: &str, version: Option<&str>, why: &'static str) -> Self {
+        Self {
+            why,
+            mark: hash(&format!("{id:?} {version:?} {why}")),
+        }
+    }
 }
 
 /// What a tool said about its models.
@@ -226,6 +246,8 @@ struct Tool {
     named: Vec<String>,
     /// Held while the tool is asked, so that never happens twice at a time.
     asking: Mutex<()>,
+    // Serialize each observation through its commit, including a retry of a failed write.
+    observation: tokio::sync::Mutex<Option<orchard_store::SignIn>>,
     answer: Mutex<Known>,
     /// Held while the tool is asked for them.
     listed: Mutex<Option<Listed>>,
@@ -287,7 +309,11 @@ impl Bill {
         let (server, passing) = (&self.server, false);
         let Some(route) = &self.route else {
             let text = no_place(server);
-            return Some(WhyNot { text, passing });
+            return Some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         };
         let has_proxy = matches!(route, Route::Proxy { .. });
         let Some(Holder {
@@ -297,7 +323,11 @@ impl Bill {
         }) = holder
         else {
             let text = format!("Nothing starts on this account. {NOT_HELD}");
-            return has_proxy.then_some(WhyNot { text, passing });
+            return has_proxy.then_some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         };
         let port = port.get().copied().unwrap_or_default();
         if let Some(why) = OnlyGateway::never(server, route, port) {
@@ -308,7 +338,11 @@ impl Bill {
                 }
             };
             let text = format!("Nothing starts on this account. {why}. {next}");
-            return Some(WhyNot { text, passing });
+            return Some(WhyNot {
+                signed_out: false,
+                text,
+                passing,
+            });
         }
         if let Some(mut why) = OnlyGateway::why_not_there(server, route, LOOKS) {
             if !why.passing {
@@ -322,7 +356,11 @@ impl Bill {
         let text = format!(
             "Nothing starts on this account, because Orchard has to keep its tool to {server}. {why}"
         );
-        Some(WhyNot { text, passing })
+        Some(WhyNot {
+            signed_out: false,
+            text,
+            passing,
+        })
     }
 }
 
@@ -459,6 +497,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -473,6 +512,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -489,6 +529,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -590,32 +631,72 @@ impl Tools {
         })
     }
 
-    /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
-    /// the answer. `at` is this moment. Blocks.
-    pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
-        self.find(id)
-            .is_some_and(|tool| tool.ask(when, at, self.holder.as_ref()))
+    /// The change and the sign-in that went with it, from one answer. Another call can
+    /// replace that answer as soon as the tool returns.
+    pub fn observe(&self, id: &str, when: Ask, at: &str) -> Observation {
+        self.find(id).map_or((false, None), |tool| {
+            tool.ask(when, at, self.holder.as_ref())
+        })
+    }
+
+    #[cfg(test)]
+    fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
+        self.observe(id, when, at).0
     }
 
     /// Why this account cannot be used now, in plain words. A good answer counts until there is
     /// another definite one, because a tool can be slow for a moment.
     pub fn why_not(&self, id: &str) -> Option<String> {
-        self.known(id, |known| match (&known.definite, &known.miss) {
-            (Some(definite), _) => definite.why_not.clone(),
-            (None, Some(miss)) => Some(format!("{}. Orchard asks again by itself.", miss.why)),
-            (None, None) => Some("Orchard is still asking this tool whether it is ready.".into()),
-        })
+        let (problem, warning) = self.readiness(id, false);
+        problem.or_else(|| warning.map(|one| one.why.into()))
     }
 
-    /// Why no worker can start on this account now. A good answer is not enough for that once the
-    /// tool said nothing definite since. Whoever starts one asks first, see
-    /// [`super::Orchard::ask_before_start`].
-    pub fn why_not_start(&self, id: &str) -> Option<String> {
-        let missed = self.known(id, |known| {
-            let why = &known.miss.as_ref()?.why;
-            Some(format!("{why}. That can pass, so try again."))
+    fn readiness(&self, id: &str, starting: bool) -> (Option<String>, Option<Warning>) {
+        let mut warning = None;
+        let problem = self.known(id, |known| match (&known.definite, &known.miss) {
+            (_, Some(miss)) if starting => {
+                Some(format!("{}. That can pass, so try again.", miss.why))
+            }
+            (Some(definite), _) => {
+                warning = definite.commands.clone();
+                definite.why_not.clone()
+            }
+            (None, Some(miss)) => Some(format!("{}. Orchard asks again by itself.", miss.why)),
+            (None, None) => Some("Orchard is still asking this tool whether it is ready.".into()),
         });
-        missed.or_else(|| self.why_not(id))
+        (problem, warning)
+    }
+
+    /// A start needs a fresh answer, even if the owner wants to try once.
+    pub fn why_not_start(&self, id: &str) -> Option<String> {
+        self.can_try(id, None).err().map(|why| why.message)
+    }
+
+    pub(super) fn can_try(&self, id: &str, seen: Option<&str>) -> Reply<()> {
+        let (problem, warning) = self.readiness(id, true);
+        if let Some(why) = problem {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        match (warning, seen) {
+            (Some(one), None) => Err(Refusal::new(Problem::Blocked, one.why)),
+            (Some(one), Some(mark)) if one.mark == mark => Ok(()),
+            (_, Some(_)) => Err(super::owner::outdated("The command check changed.")),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// Only the forecast may look past a missing answer. A start still asks again.
+    pub(super) fn awaiting_sign_in(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|tool| {
+            if matches!(tool.how, How::Script { .. }) {
+                return false;
+            }
+            let known = lock(&tool.answer);
+            match &known.definite {
+                None => true,
+                Some(answer) => answer.why_not.is_none() && known.miss.is_some(),
+            }
+        })
     }
 
     /// Who is signed in, as a hash. `None` if the tool does not say. A script is always itself.
@@ -705,6 +786,13 @@ impl Tools {
         }
     }
 
+    pub(super) fn observation(
+        &self,
+        id: &str,
+    ) -> Option<&tokio::sync::Mutex<Option<orchard_store::SignIn>>> {
+        Some(&self.find(id)?.observation)
+    }
+
     fn find(&self, id: &str) -> Option<&Tool> {
         self.known.iter().find(|tool| tool.id == id)
     }
@@ -734,11 +822,11 @@ impl Tools {
 
     /// Why such a start could not go, from what the tool said last. Asks nobody, but waits for whoever
     /// asks it at this moment. Blocks.
-    pub fn known_misfit(
+    pub fn known_misfit<T>(
         &self,
         id: &str,
-        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
-    ) -> Option<String> {
+        unfit: impl Fn(&[OfferedModel]) -> Option<T>,
+    ) -> Option<T> {
         let tool = self.find(id)?;
         if !tool.named.is_empty() {
             return unfit(&tool.named());
@@ -765,7 +853,7 @@ impl Tools {
             models: vec![],
             why: Some(why),
         };
-        if let Some(why) = self.why_not(id) {
+        if let Some(why) = self.readiness(id, false).0 {
             return unknown(why);
         }
         let Some(tool) = self.find(id) else {
@@ -857,6 +945,7 @@ impl Tools {
         let found = found.unwrap_or_else(|_| {
             let text = format!("Orchard could not read from {} what is left", tool.name);
             Err(WhyNot {
+                signed_out: false,
                 text,
                 passing: true,
             })
@@ -1021,7 +1110,7 @@ impl Tools {
                     program: program.clone(),
                     args: vec!["stand-in".into()],
                     script,
-                    model: says.as_ref().and_then(|says| played(&says.models, asked)),
+                    model: played(says.as_ref().map_or(&[], |s| &s.models), asked),
                 }))
             }
         }
@@ -1030,13 +1119,20 @@ impl Tools {
     /// What the Host itself allows. The store adds what the owner decided, and the stricter of
     /// the two holds.
     pub fn policy(&self, account: &AccountView) -> RoutePolicy {
+        self.policy_for(account, None)
+    }
+
+    pub(super) fn policy_for(&self, account: &AccountView, seen: Option<&str>) -> RoutePolicy {
         RoutePolicy {
             route: match self.by_use(&account.id) {
                 Some(_) => account.kind.route_by_use(),
                 None => account.kind.route(),
             },
             source_allowed: true,
-            provider_allowed: self.why_not(&account.id).is_none(),
+            provider_allowed: match seen {
+                None => self.why_not(&account.id).is_none(),
+                Some(_) => self.can_try(&account.id, seen).is_ok(),
+            },
             data_allowed: true,
             grant_active: true,
             budget: Spending::NoLimit,
@@ -1054,10 +1150,19 @@ impl Tools {
     }
 
     pub fn show(&self, account: &AccountView, all: &[AccountView]) -> Account {
-        let broken = self.why_not(&account.id);
-        // Waiting does not help against anything else.
-        let limit = account.limit.as_ref().filter(|_| broken.is_none());
-        let why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
+        let (problem, warning) = self.readiness(&account.id, false);
+        let limit = account
+            .limit
+            .as_ref()
+            .filter(|_| problem.is_none() && warning.is_none());
+        let why = problem
+            .or_else(|| {
+                warning.as_ref().map(|one| match &account.limit {
+                    Some(limit) => format!("{} {}", one.why, limit.said),
+                    None => one.why.into(),
+                })
+            })
+            .or_else(|| limit.map(|limit| limit.said.clone()));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
         let by_use = account.by_use.as_ref();
@@ -1069,6 +1174,7 @@ impl Tools {
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
             extra_access: tool.and_then(Tool::extra_access),
+            command_warning: warning.map(|one| one.mark),
             pays: tool.map_or("", |tool| &tool.pays).into(),
             billed: billed(&account.id, kind, tool.is_some_and(Tool::is_on_its_plan)),
             budget: show::budget(account.budget),
@@ -1159,6 +1265,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What a tool said just now.
 struct Found {
+    commands: Option<Warning>,
     version: Option<String>,
     why_not: Option<WhyNot>,
     who: Option<String>,
@@ -1169,7 +1276,9 @@ impl Known {
         let asked = Some(asked);
         match found.why_not {
             Some(why) if why.passing => Self {
-                definite: self.definite.filter(|known| known.why_not.is_none()),
+                definite: self
+                    .definite
+                    .filter(|known| known.why_not.is_none() && known.commands.is_none()),
                 miss: Some(Miss {
                     why: why.text,
                     in_a_row: self.miss.map_or(1, |miss| miss.in_a_row + 1),
@@ -1178,6 +1287,7 @@ impl Known {
             },
             why_not => Self {
                 definite: Some(Definite {
+                    commands: found.commands,
                     why_not: why_not.map(|why| sentence(&why.text)),
                     at: at.into(),
                     version: found.version,
@@ -1201,7 +1311,13 @@ impl Known {
     fn shown(&self) -> impl PartialEq + use<> {
         let definite = self.definite.as_ref();
         (
-            definite.map(|known| (known.why_not.clone(), known.who.clone())),
+            definite.map(|known| {
+                (
+                    known.why_not.clone(),
+                    known.who.clone(),
+                    known.commands.clone(),
+                )
+            }),
             self.miss.as_ref().map(|miss| miss.why.clone()),
         )
     }
@@ -1263,6 +1379,7 @@ impl Tool {
             }),
             named: account.models.clone(),
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
@@ -1295,6 +1412,7 @@ impl Tool {
             by_use: None,
             named: vec![],
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
@@ -1318,6 +1436,7 @@ impl Tool {
                 says: None,
             },
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
@@ -1343,6 +1462,7 @@ impl Tool {
         };
         match when {
             Ask::Often => asked.elapsed() >= FRESH,
+            Ask::Waiting => asked.elapsed() >= fault::limit("waiting for sign-in", FRESH),
             Ask::Due => known.miss.as_ref().is_some_and(|miss| {
                 let wait = AGAIN[miss.in_a_row.min(AGAIN.len()) - 1];
                 asked.elapsed() >= wait
@@ -1351,7 +1471,7 @@ impl Tool {
         }
     }
 
-    fn ask(&self, when: Ask, at: &str, holder: Option<&Holder>) -> bool {
+    fn ask(&self, when: Ask, at: &str, holder: Option<&Holder>) -> Observation {
         let called = Instant::now();
         let _asking = if when == Ask::Now {
             lock(&self.asking)
@@ -1359,27 +1479,45 @@ impl Tool {
             match self.asking.try_lock() {
                 Ok(asking) => asking,
                 Err(TryLockError::Poisoned(asking)) => asking.into_inner(),
-                Err(TryLockError::WouldBlock) => return false,
+                Err(TryLockError::WouldBlock) => return (false, None),
             }
         };
         if !self.is_asked(when, Some(called)) {
-            return false;
+            return (false, None);
         }
         let began = Instant::now();
         let (mut version, mut who) = (None, None);
+        let mut commands = None;
         let why_not = match &self.how {
             How::Installed(adapter) => {
                 let found = adapter.available();
                 version = found.version;
                 who = found.who.map(|who| hash(&who));
                 let held = || self.by_use.as_ref()?.why_not(holder);
-                found.why_not.or_else(held)
+                found.why_not.or_else(held).or_else(|| {
+                    // A cheap local check with each readiness answer, including Ask again and
+                    // the last check before launch. No result outlives its tool or this Host.
+                    let why = match adapter.commands() {
+                        CommandCheck::Ready => return None,
+                        CommandCheck::Missing(name) => return Some(WhyNot {
+                            signed_out: false,
+                            passing: false,
+                            text: format!("Claude Code needs {name} to run commands. Install it and ask again"),
+                        }),
+                        CommandCheck::Refused => "Claude Code can't run commands on this computer. Choose another tool.",
+                        CommandCheck::Unknown => "Orchard couldn't tell whether Claude Code can run commands on this computer. Ask again or choose another tool.",
+                    };
+                    commands = Some(Warning::new(&self.id, version.as_deref(), why));
+                    None
+                })
             }
             How::Missing { program, path } => Some(WhyNot {
+                signed_out: false,
                 text: not_found(&self.name, program, path),
                 passing: false,
             }),
             How::Refused(why) => Some(WhyNot {
+                signed_out: false,
                 text: why.clone(),
                 passing: false,
             }),
@@ -1391,13 +1529,20 @@ impl Tool {
             lock(&self.left).forget();
         }
         let was = known.shown();
+        let sign_in = match &why_not {
+            None => Some(orchard_store::SignIn::In(who.clone())),
+            Some(why) if why.signed_out => Some(orchard_store::SignIn::Out),
+            Some(why) if why.passing => Some(orchard_store::SignIn::Uncertain),
+            _ => None,
+        };
         let found = Found {
+            commands,
             version,
             why_not,
             who,
         };
         *known = std::mem::take(&mut *known).after(found, began, at);
-        known.shown() != was
+        (known.shown() != was, sign_in)
     }
 
     fn named(&self) -> Vec<OfferedModel> {
@@ -1883,6 +2028,7 @@ mod tests {
     /// Says what it is told to, and counts how many ask at a time.
     #[derive(Default)]
     struct Told {
+        commands: Mutex<CommandCheck>,
         says: Mutex<Option<WhyNot>>,
         asked: Mutex<(usize, usize)>,
         takes: Mutex<Duration>,
@@ -1898,6 +2044,9 @@ mod tests {
     impl Adapter for Told {
         fn kind(&self) -> orchard_runner::Kind {
             orchard_runner::Kind::Codex
+        }
+        fn commands(&self) -> CommandCheck {
+            *lock(&self.commands)
         }
         fn available(&self) -> orchard_runner::Availability {
             lock(&self.asked).0 += 1;
@@ -1941,8 +2090,90 @@ mod tests {
         (tools, told)
     }
 
+    #[test]
+    fn a_command_warning_is_only_for_the_account_version_and_answer_the_owner_saw() {
+        let mut tools = plain();
+        let told = Arc::new(Told::default());
+        let tool = tools
+            .known
+            .iter_mut()
+            .find(|one| one.kind == Plan::Claude)
+            .unwrap();
+        tool.how = How::Installed(told.clone());
+        let account = AccountView {
+            id: tool.id.clone(),
+            name: tool.name.clone(),
+            kind: tool.kind,
+            budget: Spending::NoLimit,
+            balanced: false,
+            by_use: None,
+            plugin: None,
+            limit: None,
+            at_limit: None,
+            keeps: None,
+        };
+        let id = &account.id;
+        let ask = |result| {
+            *lock(&told.commands) = result;
+            tools.ask(id, Ask::Now, AT);
+            tools.show(&account, &[])
+        };
+        for (check, words) in [
+            (CommandCheck::Refused, "can't run commands"),
+            (CommandCheck::Unknown, "couldn't tell"),
+        ] {
+            *lock(&told.version) = Some("one".into());
+            let shown = ask(check);
+            assert!(!shown.available);
+            assert!(shown.why.as_ref().unwrap().contains(words));
+            assert_eq!(tools.why_not_start(id), shown.why);
+            assert!(!tools.policy(&account).provider_allowed);
+            let seen = Some(shown.command_warning.as_deref().unwrap());
+            tools.can_try(id, seen).unwrap();
+            assert!(tools.policy_for(&account, seen).provider_allowed);
+            assert!(tools.why_not_start(id).is_some(), "no standing permission");
+            assert!(tools.can_try("codex", seen).is_err());
+            *lock(&told.version) = Some("two".into());
+            ask(check);
+            assert_eq!(
+                tools.can_try(id, seen).unwrap_err().error,
+                Problem::Outdated
+            );
+            *lock(&told.version) = Some("one".into());
+            assert!(
+                ask(CommandCheck::Missing("socat"))
+                    .command_warning
+                    .is_none()
+            );
+            assert!(
+                tools
+                    .can_try(id, seen)
+                    .unwrap_err()
+                    .message
+                    .contains("socat")
+            );
+            says(&told, "No account", false);
+            assert!(ask(check).command_warning.is_none());
+            assert!(
+                tools
+                    .can_try(id, seen)
+                    .unwrap_err()
+                    .message
+                    .contains("No account")
+            );
+            *lock(&told.says) = None;
+            assert!(ask(CommandCheck::Ready).available);
+            assert_eq!(
+                tools.can_try(id, seen).unwrap_err().error,
+                Problem::Outdated
+            );
+            assert_eq!(tools.why_not_start(id), None);
+        }
+    }
+
     fn says(told: &Told, text: &str, passing: bool) {
         *lock(&told.says) = Some(WhyNot {
+            signed_out: false,
             text: text.into(),
             passing,
         });
@@ -1964,6 +2195,7 @@ mod tests {
         let kept = lock(&tools.known[0].answer).kept().unwrap();
         assert_eq!((&*kept.at, &*kept.why), (AT, "It is slow."));
         assert!(!tools.asking("codex"), "the good answer still counts");
+        assert!(tools.awaiting_sign_in("codex"));
         let start = tools.why_not_start("codex").unwrap();
         assert_eq!(start, "It is slow. That can pass, so try again.");
         assert!(!tools.ask("codex", Ask::Now, "later"), "the page knows it");
@@ -1972,14 +2204,17 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not("codex").unwrap(), "It is signed out.");
         assert_eq!(tools.why_not_start("codex").unwrap(), "It is signed out.");
+        assert!(!tools.awaiting_sign_in("codex"));
         says(&tool, "It is slow", true);
         assert!(tools.ask("codex", Ask::Now, "later"));
         let why = "It is slow. Orchard asks again by itself.";
         assert_eq!(tools.why_not("codex").unwrap(), why);
         assert!(tools.asking("codex"), "nothing definite counts now");
+        assert!(tools.awaiting_sign_in("codex"));
         *lock(&tool.says) = None;
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
+        assert!(!tools.awaiting_sign_in("codex"));
         assert_eq!(lock(&tools.known[0].answer).kept(), None);
     }
 
@@ -2018,6 +2253,7 @@ mod tests {
         *lock(&tool.left) = Some(Ok(weekly(11)));
         assert_eq!(left(&tools, "first").unwrap(), "first");
         let slow = WhyNot {
+            signed_out: false,
             text: "It is slow".into(),
             passing: true,
         };
@@ -2154,6 +2390,7 @@ mod tests {
         assert_eq!(known(), None, "never an old one");
         lock(&tools.known[0].left).forget();
         let why = WhyNot {
+            signed_out: false,
             text: "It took too long".into(),
             passing: true,
         };
@@ -2225,7 +2462,11 @@ mod tests {
         assert_eq!(left(&tools, "soon").unwrap(), "first");
         let out_and_in = || {
             says(&tool, "It is signed out", false);
-            tools.ask("codex", Ask::Now, AT);
+            lock(&tool.says).as_mut().unwrap().signed_out = true;
+            assert_eq!(
+                tools.observe("codex", Ask::Now, AT),
+                (true, Some(orchard_store::SignIn::Out))
+            );
             *lock(&tool.says) = None;
             tools.ask("codex", Ask::Now, AT);
         };
@@ -2589,6 +2830,7 @@ mod tests {
         }
         for (why, passing) in [(None, false), (Some("It is signed out"), true)] {
             *lock(&tool.says) = why.map(|why: &str| WhyNot {
+                signed_out: false,
                 text: why.into(),
                 passing: !passing,
             });

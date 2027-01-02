@@ -202,6 +202,21 @@ impl OwnerDesk for Desk {
         Ok(samples::pull_request())
     }
 
+    async fn approval_plan(
+        &self,
+        task: &str,
+        _off: &str,
+        _choices: Option<&str>,
+    ) -> Reply<ApprovalPlan> {
+        self.note(format!("approval_plan {task}"));
+        Ok(samples::approval_plan())
+    }
+
+    async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
+        self.note(format!("step_plan {}", choice.phase_id));
+        Ok(samples::step_plan())
+    }
+
     async fn changes(&self, phase: &str, of: &str, since: Option<&str>) -> Reply<Changes> {
         let from = since.map(|since| format!(" since {since}"));
         self.note(format!("changes {phase} {of}{}", from.unwrap_or_default()));
@@ -286,6 +301,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
+        show workflow_copies() -> Vec<WorkflowCopy> = vec![samples::workflow_copy()];
         show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show needs_person_in_space() -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
@@ -307,6 +323,7 @@ impl OwnerDesk for Desk {
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact_diff(artifact: &str, link: &str, reading: i64) -> ArtifactDiff = samples::artifact_diff();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
+        read merge_review(artifact: &str) -> MergeReview = samples::merge_review();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -340,11 +357,15 @@ impl OwnerDesk for Desk {
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
         tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap look_at_rule(LookAtRule) -> RuleLook = samples::rule_look();
         tap look_at_override(LookAtOverride) -> OverrideLook = samples::override_look();
         tap set_override(SetOverride) -> Kinds = samples::kinds();
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap decide_changes(DecideChanges) -> ChangeDecisions = samples::change_decisions();
+        tap confirm_merge(ConfirmMerge) -> Artifact = samples::artifact();
+        tap withdraw_merge(WithdrawMerge) -> Artifact = samples::artifact();
         tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
         tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
@@ -353,6 +374,7 @@ impl OwnerDesk for Desk {
         tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap set_task_access(SetTaskAccess) -> Artifact = samples::artifact();
         tap change_link(ChangeLink) -> Artifact = samples::artifact();
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
@@ -388,6 +410,7 @@ impl OwnerDesk for Desk {
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap save_workflow(SaveWorkflow) -> Vec<WorkflowCopy> = vec![samples::workflow_copy()];
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap set_rule(SetRule) -> Rules = samples::rules();
@@ -420,6 +443,7 @@ impl OwnerDesk for Desk {
         tap start_by_itself(StartByItself) -> Task = samples::full_task();
         tap ask_first(AskFirst) -> Task = samples::full_task();
         tap end_drafts(EndDrafts) -> Task = samples::full_task();
+        tap leave_repair(LeaveRepair) -> Task = samples::full_task();
         tap ask_at_limit(AskAtLimit) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
@@ -471,6 +495,11 @@ impl OwnerDesk for Desk {
             no.request_id.as_str()
         ));
         Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        self.note(format!("{owner} allow_earlier {}", new.request_id.as_str()));
+        Ok(AccessResult { skipped: vec![] })
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
@@ -632,6 +661,10 @@ impl WorkerDesk for Desk {
         Ok(())
     }
 
+    async fn before_result(&self, _worker: &Worker) -> Reply<()> {
+        Ok(())
+    }
+
     async fn fresh_token(&self, _worker: &Worker) -> Reply<Token> {
         Err(Refusal::new(Problem::NotFound, "There is none."))
     }
@@ -666,6 +699,8 @@ impl WorkerDesk for Desk {
             last_save: None,
             base_commit: None,
             findings: vec![],
+            earlier_review: None,
+            repair: None,
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],
@@ -675,6 +710,9 @@ impl WorkerDesk for Desk {
             skills: vec![],
             artifacts: vec![],
             logs: None,
+            accepted_change: None,
+            accepted_summary: None,
+            review_requests: vec![],
         })
     }
 
@@ -923,6 +961,12 @@ impl WorkerDesk for Desk {
             Ok(Waits { commit, left_out })
         };
         self.change(by, call, Tool::WaitFor, work).await
+    }
+
+    async fn assess_review(&self, _: &Worker, answer: AssessReview) -> Reply<ReviewAssessed> {
+        let count = answer.assessments.len() as i64;
+        self.note(format!("assess_review {count}"));
+        Ok(ReviewAssessed { count })
     }
 
     async fn answer_logs(&self, _: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {

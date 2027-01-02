@@ -127,7 +127,8 @@ impl Orchard {
         project: &str,
         new: StartReview,
     ) -> Reply<String> {
-        let tap = tap(owner, &new.request_id);
+        let sign_ins = self.store.sign_ins(SPACE, &[&new.account_id]).await?;
+        let tap = tap(owner, &new.request_id).checking(&sign_ins);
         let asks = asks::asked(new.asks.as_ref());
         let mut offered = if self.store.was_made(tap).await? {
             None
@@ -264,7 +265,7 @@ pub(super) fn kept(own: &Pack) -> Option<brief::Kept> {
     for step in &mut one.steps {
         step.review = Some(true);
     }
-    brief::kept(&pack, WORKFLOW, own)
+    brief::kept(&pack, WORKFLOW, own, orchard_store::PackOrigin::Orchard)
 }
 
 /// Made here, so it leads nowhere else than the place in the settings.

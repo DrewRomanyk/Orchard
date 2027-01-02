@@ -3,7 +3,7 @@
 // In Orchard: yes
 //! What the owner allowed beforehand happens without a tap, and nothing else does: exactly once, for
 //! exactly what Orchard saw right before, and only as long as the right is there. Through the real
-//! Host with the kind of a stranger.
+//! Host with the artifact type of a stranger.
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -100,7 +100,7 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let no = desk.rule(
         "by_itself",
         json!({"conditions": if_passed(50)["conditions"]}),
@@ -167,7 +167,7 @@ fn a_crash_right_after_the_yes_of_a_rule_never_does_it_twice() {
     let desk = Desk::open(Outside::new(), |place| {
         Orchard::start_and_die_at(place, Some("a rule began"))
     });
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.passes(&artifact);
     let Desk {
@@ -207,7 +207,7 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     outside.switch("other", 10, "Kim");
     let desk = Desk::open(outside, Orchard::start);
     let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let run = host.start_phase(&desk.task, "Implement");
     let run = phase(&run, "Implement");
     let ask = |tool: &str, given: Value| call(&desk.outside.place, run, tool, &given).unwrap();
@@ -270,9 +270,11 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     assert_eq!(link["worker"][0]["action"], "set_percent", "{link}");
     seen["worker"] = link["worker"].clone();
     host.tap(&path, &seen);
+    assert_eq!(propose(&other["artifact"], "19")["state"], "asks");
+    allow_changes(host, &theirs, &desk.task);
     assert_eq!(propose(&other["artifact"], "21")["state"], "did");
 
-    // The kind says what every rule needs. Nobody chose it here, and the owner reads it.
+    // The artifact type says what every rule needs. Nobody chose it here, and the owner reads it.
     let there = host.get(&desk.at(""));
     let says = text(&there["rules"][0]["says"]);
     assert!(says.contains("“State” is “on”"), "{says}");
@@ -301,7 +303,7 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
 fn what_needs_a_person_waits_for_the_tap_and_the_page_says_why() {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     let here = format!("/api/projects/{}/needs-person", desk.project);
     let of = |all: &Value| {
@@ -362,7 +364,7 @@ fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
     outside.place.script("implement", "write a.txt One\nhang\n");
     let desk = Desk::open(outside, Orchard::start);
     let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let run = host.start_phase(&desk.task, "Implement");
     let run = phase(&run, "Implement");
     let passes = |version: &Value| {
@@ -385,6 +387,16 @@ fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
     desk.until_acted(&artifact, 2);
 }
 
+fn waits_for_change(host: &Orchard, task: &str, actor: &str) -> Value {
+    let project = host.get("/api/projects");
+    let summary = host.task(task);
+    let name = text(&project[0]["name"]);
+    let key = text(&summary["shortName"]);
+    let title = text(&summary["title"]);
+    json!([{"action":"set_percent","title":"Change how many people get it","shown":shown(host)["shown"],
+        "permission":"change","taskId":task,"decision":format!("{name} · {key} “{title}” — {actor} needs Change to do “Change how many people get it”.")}])
+}
+
 /// The page says what the owner's rules let happen by itself there, and the tap is a yes to that only.
 #[test]
 fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
@@ -395,8 +407,7 @@ fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
     let file = desk.outside.file("new-menu");
     let other_task = host.add_task(&desk.project, "Old menu");
     let would = |task: &str| would_act(host, &desk.outside, "new-menu", task);
-    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
-        "shown": shown(host)["shown"]}]);
+    let does = waits_for_change(host, task, "Orchard");
 
     // A rule for an agent lets nothing happen by itself, and an exception is only for its task.
     let nothing = json!([]);
@@ -465,6 +476,8 @@ fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
     yes["byItself"] = before["byItself"].clone();
     yes["requestId"] = new_id().into();
     host.tap(&path, &yes);
+    assert_eq!(desk.acts(), 0);
+    allow_changes(host, &there, task);
     let now = desk.until_acted(&there, 1);
     assert_eq!(now["actions"][0]["state"], "did", "{now}");
     let confirmed = link();
@@ -560,7 +573,7 @@ fn nothing_runs_for_a_right_that_ended_during_the_look() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let run = host.start_phase(&desk.task, "Implement");
     let run = phase(&run, "Implement");
     desk.let_act("worker", json!({}));
@@ -609,7 +622,7 @@ fn nothing_runs_for_a_right_that_ended_during_the_look() {
 fn another_folder_in_the_place_of_a_kind_does_not_run() {
     let other = |outside: &Outside, old: &Path, new: &Path| {
         fs::create_dir(new).unwrap();
-        for file in ["kind.json", "main.mjs"] {
+        for file in ["artifact-type.json", "main.mjs"] {
             fs::copy(old.join(file), new.join(file)).unwrap();
         }
         outside.rewrite("main.mjs", |text| {
@@ -624,13 +637,13 @@ fn another_folder_in_the_place_of_a_kind_does_not_run() {
             host
         });
         let (hold, host) = (hold.unwrap(), &desk.host);
-        let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+        let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
         desk.passes(&artifact);
         hold.on();
         desk.let_act("by_itself", if_passed(50));
         hold.until_there();
         let old = desk.outside.place.path("the-old-folder");
-        let there = desk.outside.kind("kind.json");
+        let there = desk.outside.kind("artifact-type.json");
         let there = there.parent().unwrap();
         fs::rename(there, &old).unwrap();
         if is_same {
@@ -647,18 +660,18 @@ fn another_folder_in_the_place_of_a_kind_does_not_run() {
     }
 }
 
-/// The owner's rule is for what the worker proposes, and the draft of a kind stays the kind's.
+/// The owner's rule is for what the worker proposes, and the draft of an artifact type stays the artifact type's.
 #[test]
 fn a_worker_that_wants_the_same_as_a_kind_has_its_own_draft() {
     let outside = Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         text.replace("[\"result_accepted\"]", "[\"phase_started\"]")
     });
     outside.place.script("implement", "write a.txt One\nhang\n");
     let desk = Desk::open(outside, Orchard::start);
     let host = &desk.host;
     desk.outside.switch("new-menu", 50, "running");
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("worker", json!({}));
     let run = host.start_phase(&desk.task, "Implement");
     let run = phase(&run, "Implement");
@@ -686,7 +699,7 @@ fn nobody_else_acts_between_the_look_and_the_action() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let shown = desk.passes(&artifact);
     hold.on();
     desk.let_act("by_itself", if_passed(50));
@@ -724,7 +737,7 @@ fn nothing_begins_while_orchard_stops() {
         text.replace("switch (asked.question) {", &waits)
     });
     let desk = Desk::open(outside, Orchard::start);
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
     fs::write(&slow, "").unwrap();
     desk.let_act("by_itself", if_passed(50));
@@ -739,7 +752,7 @@ fn nothing_begins_while_orchard_stops() {
 #[test]
 fn no_word_of_a_program_shows_its_token() {
     let outside = Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         let token = "\"token\": [\"printf\", \"made-up-secret-12345\"], \"icon\"";
         text.replacen("\"icon\"", token, 1)
     });
@@ -754,7 +767,7 @@ fn no_word_of_a_program_shows_its_token() {
         )
     });
     let desk = Desk::open(outside, Orchard::start);
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     assert_eq!(artifact["why"], "The server refused (a token)");
 }
 
@@ -762,7 +775,7 @@ fn no_word_of_a_program_shows_its_token() {
 #[test]
 fn a_rule_asks_once_for_a_task_that_came_back_until_the_owner_lets_it_act() {
     let desk = Desk::open(Outside::new(), Orchard::start);
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     let path = format!("/api/tasks/{}", desk.task);
     let shown = desk.host.task(&desk.task);
@@ -770,6 +783,7 @@ fn a_rule_asks_once_for_a_task_that_came_back_until_the_owner_lets_it_act() {
     desk.passes(&artifact);
     let up = json!({"publication": approval(&shown)["publication"]});
     desk.host.tap(&format!("{path}/take-up"), &up);
+    allow_changes(&desk.host, &artifact, &desk.task);
 
     let asks = |host: &Orchard| {
         until("asked", || {
@@ -834,6 +848,16 @@ impl Desk {
         self.host.tap(&format!("{path}/drop"), &dropping(&shown));
         let up = json!({"publication": approval(&shown)["publication"]});
         self.host.tap(&format!("{path}/take-up"), &up);
+        for one in self.host.get("/api/artifacts").as_array().unwrap() {
+            if one["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|link| link["taskId"] == task)
+            {
+                allow_changes(&self.host, one, task);
+            }
+        }
     }
 
     /// What rules would do once they act again, if that is another list than this one.
@@ -855,7 +879,7 @@ fn a_question_that_came_during_a_look_stays() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     hold.on();
     desk.passes(&artifact);
@@ -883,7 +907,7 @@ fn nobody_looks_again_for_what_the_owner_said_no_to() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.comes_back(&desk.task);
     desk.passes(&artifact);
@@ -891,7 +915,7 @@ fn nobody_looks_again_for_what_the_owner_said_no_to() {
     let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
     host.tap(&no, &json!({}));
     let other = host.add_task(&desk.project, "Old menu");
-    link(host, &desk.outside, "new-menu", &other);
+    link_with_changes(host, &desk.outside, "new-menu", &other);
     let looks = || {
         let asked = desk.outside.asked();
         asked.iter().filter(|one| *one == "look").count()
@@ -928,8 +952,8 @@ fn to_let_rules_act_counts_only_for_what_they_would_do_now() {
         host
     });
     let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
-    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
+    let older = link_with_changes(host, &desk.outside, "old-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.comes_back(&desk.task);
     desk.passes(&artifact);
@@ -976,8 +1000,8 @@ fn what_nobody_could_read_at_the_tap_asks_for_itself() {
     outside.switch("old-menu", 10, "running");
     let desk = Desk::open(outside, Orchard::start);
     let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
-    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
+    let older = link_with_changes(host, &desk.outside, "old-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.comes_back(&desk.task);
     let mut switch = desk.outside.says("old-menu");
@@ -1048,9 +1072,9 @@ fn two_tasks_that_came_back_ask_once_and_each_names_all_that_it_would_do() {
         let desk = Desk::open(outside, Orchard::start);
         let (host, task) = (&desk.host, &desk.task);
         let other = host.add_task(&desk.project, "Other menu");
-        let both = link(host, &desk.outside, "new-menu", &other);
-        link(host, &desk.outside, "new-menu", task);
-        let older = link(host, &desk.outside, "old-menu", task);
+        let both = link_with_changes(host, &desk.outside, "new-menu", &other);
+        link_with_changes(host, &desk.outside, "new-menu", task);
+        let older = link_with_changes(host, &desk.outside, "old-menu", task);
         desk.let_act("by_itself", if_passed(50));
         desk.comes_back(&other);
         desk.comes_back(task);
@@ -1106,8 +1130,8 @@ fn rules_that_rest_wait_for_the_end_of_a_pause() {
     outside.switch("old-menu", 10, "running");
     let desk = Desk::open(outside, Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
-    let artifact = link(host, &desk.outside, "new-menu", task);
-    let older = link(host, &desk.outside, "old-menu", task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", task);
+    let older = link_with_changes(host, &desk.outside, "old-menu", task);
     desk.let_act("by_itself", if_passed(50));
     desk.comes_back(task);
     desk.passes(&artifact);
@@ -1142,14 +1166,14 @@ fn a_paused_project_keeps_no_question_of_another_one_back() {
 fn two_projects_ask(says_no: bool) {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
-    let artifact = link(host, &desk.outside, "new-menu", task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", task);
     desk.outside.place.git(&["branch", "second"]);
     let repo = desk.outside.place.repo();
     let new = json!({"name": "Second", "repo": repo, "git": repo.join(".git"), "base": "second",
         "checks": []});
     let project = text(&host.tap("/api/projects", &new)["id"]).to_owned();
     let other = host.add_task(&project, "Other menu");
-    link(host, &desk.outside, "new-menu", &other);
+    link_with_changes(host, &desk.outside, "new-menu", &other);
     desk.let_act("by_itself", if_passed(50));
     let mut rule = desk.rule("by_itself", if_passed(50));
     rule["number"] = 0.into();
@@ -1187,7 +1211,7 @@ fn two_projects_ask(says_no: bool) {
 fn a_question_of_a_rule_goes_away_with_the_yes_to_its_kind() {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
-    let artifact = link(host, &desk.outside, "new-menu", task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", task);
     desk.let_act("by_itself", if_passed(50));
     desk.comes_back(task);
     desk.passes(&artifact);
@@ -1210,7 +1234,7 @@ fn a_question_of_a_rule_goes_away_with_the_yes_to_its_kind() {
 fn a_question_of_a_rule_goes_away_with_the_rule() {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
-    let artifact = link(host, &desk.outside, "new-menu", task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", task);
     desk.let_act("by_itself", if_passed(50));
     let shown = host.task(task);
     host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
@@ -1227,10 +1251,37 @@ fn a_question_of_a_rule_goes_away_with_the_rule() {
 }
 
 #[test]
+fn resume_lists_a_rule_before_its_test_passes() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let host = &desk.host;
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    let project = format!("/api/projects/{}", desk.project);
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest": 0}));
+    let page = host.get(&pause);
+    assert_eq!(desk.acts(), 0);
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
+    assert_eq!(desk.acts(), 0);
+    desk.passes(&artifact);
+    desk.until_acted(&artifact, 1);
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+    assert_eq!(page["actions"][0]["taskId"], desk.task, "{page}");
+    assert!(
+        text(&page["actions"][0]["says"]).contains("conditions"),
+        "{page}"
+    );
+    desk.host.stop();
+}
+
+#[test]
 fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     let project = format!("/api/projects/{}", desk.project);
     host.tap(&format!("{project}/pause"), &json!({"newest": 0}));
     let there = desk.let_act("by_itself", if_passed(50));
@@ -1249,6 +1300,7 @@ fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let shown = look(host, &artifact);
     assert!(rests(&shown).contains("have changed"), "{shown}");
     assert_eq!(desk.acts(), 0);
+    allow_changes(host, &shown, &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.until_acted(&artifact, 1);
     assert_eq!(desk.outside.says("new-menu")["percent"], 50);
@@ -1265,10 +1317,10 @@ fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     desk.host.stop();
 }
 
-/// The same kind, whose program can hear the answer to its last question. `act` is what it does then.
+/// The same artifact type, whose program can hear the answer to its last question. `act` is what it does then.
 fn with_a_last_question(act: &str) -> Outside {
     let outside = Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         text.replace("\"didIt\": true", "\"didIt\": true, \"asksBefore\": true")
     });
     outside.rewrite("main.mjs", |text| {
@@ -1295,7 +1347,7 @@ const ASKS_AND_ACTS: &str = "say({ mayI: true });\n\
 fn an_early_refusal_is_visible_and_counts_once() {
     let outside = with_a_last_question("say({ refused: \"The check failed.\" });");
     let desk = Desk::open(outside, Orchard::start);
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
     desk.let_act("by_itself", if_passed(50));
     let shown = desk.until_acted(&artifact, 1);
@@ -1319,7 +1371,7 @@ fn stopping_orchard_before_the_last_question_is_no_refusal() {
              {ASKS_AND_ACTS}"
     ));
     let desk = Desk::open(outside, Orchard::start);
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
     desk.let_act("by_itself", if_passed(50));
     until("read before the last question", || {
@@ -1366,7 +1418,7 @@ fn a_fault_of_orchard_at_the_last_question_uses_no_try() {
         host
     });
     let fails = fails.unwrap();
-    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
     fs::write(&fails, "").unwrap();
     desk.let_act("by_itself", if_passed(50));
@@ -1385,7 +1437,7 @@ fn a_fault_of_orchard_at_the_last_question_uses_no_try() {
 #[test]
 fn a_pause_that_is_over_before_the_last_question_only_delays_the_rule() {
     let outside = with_a_last_question(ASKS_AND_ACTS);
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         text.replacen("\"icon\"", "\"every\": 86400,\n  \"icon\"", 1)
     });
     let mut hold = None;
@@ -1395,7 +1447,7 @@ fn a_pause_that_is_over_before_the_last_question_only_delays_the_rule() {
         host
     });
     let (host, hold) = (&desk.host, hold.unwrap());
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
     hold.on();
     desk.let_act("by_itself", if_passed(50));
@@ -1429,8 +1481,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
         );
         host.get(&format!("/api/artifacts/would?{of}"))
     };
-    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
-        "shown": shown(host)["shown"]}]);
+    let does = waits_for_change(host, task, "The worker");
     let none = json!([]);
 
     // A worker rule counts for the task, is blocked by an "Only me" task exception, and still counts while paused.
@@ -1467,6 +1518,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     // Switching from worker to Lead is a different right: sending only `worker` is refused, sending `lead` succeeds.
     host.add_lead(&desk.project);
     desk.let_act("lead", json!({}));
+    let does = waits_for_change(host, task, "The Lead");
     assert_eq!(
         would(task),
         json!({"byItself": none, "lead": does, "worker": none})
@@ -1486,6 +1538,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     // alone counts when linking it to a second task of the project.
     let second_task = host.add_task(&desk.project, "Second menu");
     let artifact_id = linked["id"].clone();
+    let does = waits_for_change(host, &second_task, "The worker");
     desk.let_act("worker", json!({"artifactId": artifact_id}));
     assert_eq!(
         would(&second_task),
@@ -1506,4 +1559,109 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     let linked_again = host.tap("/api/artifacts", &second);
     assert_eq!(linked_again["id"], artifact_id, "{linked_again}");
     desk.host.stop();
+}
+
+#[test]
+fn unlink_during_the_last_look_and_restart_never_revives_permission() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let hold = hold.unwrap();
+    let artifact = link_with_changes(&desk.host, &desk.outside, "new-menu", &desk.task);
+    let old = &artifact["links"][0];
+    desk.let_act("by_itself", if_passed(50));
+    hold.on();
+    desk.passes(&artifact);
+    hold.until_there();
+    let path = format!("/api/links/{}", text(&old["id"]));
+    desk.host
+        .tap(&format!("{path}/unlink"), &json!({"number":old["number"]}));
+    hold.go_on();
+    desk.host.stop();
+    let host = Orchard::start(&desk.outside.place);
+    let again = link(&host, &desk.outside, "new-menu", &desk.task);
+    let new = &again["links"][0];
+    assert_ne!(new["id"], old["id"]);
+    assert_eq!(new["access"]["change"], false);
+    let stale = json!({"number":old["number"],"shown":old["access"]["shown"],"action":"change","allow":true});
+    assert_eq!(host.refused(&format!("{path}/access"), &stale).0, 404);
+    let shown = look(&host, &again);
+    assert_eq!(shown["rules"][0]["missing"], "change");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 10);
+    allow_changes(&host, &again, &desk.task);
+    until("allowed again", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
+    host.stop();
+}
+
+#[test]
+fn bringing_work_back_and_approving_again_only_grant_the_ticks_on_that_tap() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write menu.txt Lunch\ncall take_messages {}\ncall finish_phase {\"summary\":\"Lunch\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link_with_changes(&host, &outside, "new-menu", &task);
+    let path = format!("/api/tasks/{task}");
+    host.start_phase(&task, "Implement");
+    host.until_checked(&task, "Implement");
+    let rest = host.accept(&task, "Implement", true)["rest"].clone();
+    let left = host.tap(&format!("{path}/leave-out"), &json!({"rest":rest}));
+    let back = format!("{path}/bring-back");
+    let current = || host.get(&at(&artifact, ""))["links"][0]["access"]["change"].clone();
+    let proposed = |task: &Value| {
+        let one = &task["artifacts"][0];
+        let mut choice = one["proposal"].clone();
+        assert_eq!(choice["change"], true, "{one}");
+        choice["linkId"] = one["linkId"].clone();
+        choice
+    };
+    let choice = proposed(&left);
+    assert!(current().is_null());
+    let mut body = json!({"leftOut":left["leftOut"]["id"]});
+    assert_eq!(host.refused(&back, &body).0, 409);
+    body["access"] = json!([choice]);
+    let again = host.tap(&back, &body);
+    assert_eq!(current(), true);
+    let approval_path = format!("{path}/approve");
+    let mut yes = approval(&again);
+    yes["access"] = json!([choice]);
+    assert_eq!(host.refused(&approval_path, &yes).0, 409);
+    let mut now = proposed(&again);
+    now["change"] = false.into();
+    yes["access"] = json!([now]);
+    host.tap(&approval_path, &yes);
+    assert_eq!(current(), false);
+    host.stop();
+}
+
+#[test]
+fn a_link_can_only_be_granted_in_or_after_the_first_approval() {
+    let outside = Outside::new();
+    let host = Orchard::start(&outside.place);
+    let project = host.add_project(&outside.place);
+    let task = host.draft_task(&project, "First approval", SMALL_CHANGE, DESIGN);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let one = &artifact["links"][0];
+    assert!(one.get("access").is_none(), "{one}");
+    let read = host.task(&task);
+    let mut yes = approval(&read);
+    let offer = &mut yes["access"][0];
+    assert_eq!(offer["change"], false);
+    let route = format!("/api/links/{}/access", text(&one["id"]));
+    let first =
+        json!({"number":one["number"],"shown":offer["shown"],"action":"change","allow":true});
+    assert_eq!(host.refused(&route, &first).0, 409);
+    offer["change"] = true.into();
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    assert_eq!(
+        host.get(&at(&artifact, ""))["links"][0]["access"]["change"],
+        true
+    );
+    host.stop();
 }

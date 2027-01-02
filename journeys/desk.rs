@@ -49,11 +49,7 @@ pub fn reads(view: &TaskView, phase: &str) -> Option<i64> {
 }
 
 pub fn named(request: &str) -> Tap<'_> {
-    Tap {
-        space: "home",
-        owner: "drew",
-        request,
-    }
+    Tap::new("home", "drew", request)
 }
 
 #[track_caller]
@@ -183,6 +179,7 @@ impl Desk {
             read_only: false,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],
@@ -281,6 +278,7 @@ impl Desk {
         let from = self.starts_from().await?;
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,
@@ -839,12 +837,14 @@ pub async fn whole(file: &Path) -> Result<Whole> {
         .iter()
         .filter(|(_, sql)| sql.starts_with("CREATE TABLE"))
     {
-        let columns = "SELECT group_concat('\"' || name || '\"') FROM pragma_table_info(?)";
+        // An upgrade can append a column that fresh data has in the middle.
+        let columns = r#"SELECT group_concat(printf('%Q,"%w"', name, name) ORDER BY name)
+            FROM pragma_table_info(?)"#;
         let columns: String = sqlx::query_scalar(columns)
             .bind(table)
             .fetch_one(&mut one)
             .await?;
-        let all = format!("SELECT json_array({columns}) FROM \"{table}\" ORDER BY rowid");
+        let all = format!("SELECT json_object({columns}) FROM \"{table}\" ORDER BY rowid");
         rows.insert(
             table.clone(),
             sqlx::query_scalar(&all).fetch_all(&mut one).await?,

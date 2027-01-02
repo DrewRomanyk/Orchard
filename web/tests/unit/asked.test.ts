@@ -21,7 +21,7 @@ test("what was only asked for never reads as done, and no answer is no failure",
   assert.equal(requestSaid({ state: "failed", stopped: "settled" }), "did not happen, as you said");
 });
 
-test("a failure says which job it was, in the words of the kind, and why nobody tries again", () => {
+test("a failure says which job it was, in the words of the artifact type, and why nobody tries again", () => {
   const failed = request({ state: "failed", part: "acme/merge", outcome: "timed_out", also: ["acme/smoke"], why: "flaky", stopped: "last_try" });
   assert.deepEqual(requestFacts(failed, kind), ["“acme/merge” ran out of time.", "“acme/smoke” did not pass either.", "It looks like a fault of the machines.", "There is no try left."]);
   assert.deepEqual(requestFacts(request({ state: "failed", part: "x", outcome: "startup_failure", why: "real", stopped: "real" }), undefined), ["“x” startup failure.", "Another try would fail as well."]);
@@ -69,17 +69,31 @@ test("each condition that does not hold has what is there now, and one that coun
     [["“Checks” is “passed”", "failed"], ["“Open” is “yes”", undefined], ["“acme/e2e” is “passed”", "not known"]]);
 });
 
-test("what rules let happen by itself is one sentence, however many there are", () => {
-  const acts = (...titles: string[]) => titles.map((title) => ({ action: title.toLowerCase(), title, shown: "k1" }));
+test("the exact decision appears once for each task, action and actor", () => {
+  const act = (title: string, decision: string, taskId = "a"): ActsThen => ({ action: title.toLowerCase(), title, shown: "k1", taskId, decision });
+  const merge = act("Merge", "Market · A — Orchard can merge.");
+  const other = act("Merge", "Shop · B — Only you can merge.", "b");
+  const close = act("Close", "Market · A — The Lead can close.");
+  const comment = act("Comment", "Market · A — The Lead needs Comment.");
+  const worker = act("Close", "Market · A — The worker needs Change.");
   assert.equal(actsThen([]), "");
-  assert.equal(actsThen(acts("Merge")), "Merge can then happen by itself, by your rule, also right away.");
-  assert.equal(actsThen(acts("Close", "Merge")), "Close and Merge can then happen by themselves, by your rules, also right away.");
-  assert.equal(actsThen(acts("Merge", "Merge")), "Merge can then happen by itself, by your rule, also right away.");
-  const [merge, close, comment] = acts("Merge", "Close", "Comment") as [ActsThen, ActsThen, ActsThen];
-  assert.equal(actsThen([{ ...comment, who: "worker", asksToMerge: true }]), "The worker can then do this without asking you: Comment. Orchard asks you before a merge.");
-  assert.equal(actsThen([{ ...merge, asks: true }]), "Merge asks you first, because you chose that it needs a person there.");
-  assert.equal(actsThen([merge, { ...close, who: "lead" }, { ...comment, who: "lead" }, { ...close, who: "worker" }]),
-    "Merge can then happen by itself, by your rule, also right away. The Lead can then do this without asking you: Close and Comment. The worker can then do this without asking you: Close.");
+  assert.equal(actsThen([merge]), merge.decision);
+  assert.equal(actsThen([close, merge]), "Market · A — The Lead can close. Market · A — Orchard can merge.");
+  assert.equal(actsThen([merge, merge]), merge.decision);
+  assert.equal(actsThen([merge, other, { ...close, who: "lead" }, { ...comment, who: "lead" }, { ...worker, who: "worker" }]),
+    "Market · A — Orchard can merge. Shop · B — Only you can merge. Market · A — The Lead can close. Market · A — The Lead needs Comment. Market · A — The worker needs Change.");
+  assert.equal(actsMore([merge], [{ ...merge, taskId: "b" }]), true);
+  assert.equal(actsMore([merge], [{ ...merge, decision: other.decision! }]), true);
+});
+
+test("personal decisions and merge warnings stay with the action and actor the Host named", () => {
+  const merge: ActsThen = { action: "merge", title: "Merge", shown: "k1", asks: true, decision: "Merge asks you first, because you chose that it needs a person there." };
+  const comment: ActsThen = { action: "comment", title: "Comment", shown: "k2", who: "worker", asksToMerge: true, decision: "The worker needs Comment. Orchard asks you before a merge." };
+  const close: ActsThen = { action: "close", title: "Close", shown: "k3", who: "lead", decision: "The Lead can close." };
+  assert.equal(actsThen([merge]), "Merge asks you first, because you chose that it needs a person there.");
+  assert.equal(actsThen([comment]), "The worker needs Comment. Orchard asks you before a merge.");
+  assert.equal(actsThen([close, merge, merge, comment]), "The Lead can close. Merge asks you first, because you chose that it needs a person there. The worker needs Comment. Orchard asks you before a merge.");
+  assert.equal(actsThen([{ action: "merge", title: "Merge", shown: "k1", asks: true }]), "Merge");
 });
 
 test("only more that can happen by itself is news, or the same action if it does something else", () => {

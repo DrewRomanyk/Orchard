@@ -245,6 +245,21 @@ test("the same cannot be given again if the phases are other ones, and a workflo
   expect(orchard.sent()).toMatchObject([{ path: `${PATH}/take-back`, body: { numbers: [3, 2] } }]);
 });
 
+test("a Lead waiting for a sign-in check still has the owner’s permission", async ({ page, orchard }) => {
+  give(orchard);
+  const lead = orchard.mock.world.projects.find((one) => one.id === "prj-orchard")!.lead!;
+  lead.startsItself = false;
+  lead.signInNotice = "The sign-in changed.";
+  await orchard.open("projects/prj-orchard/accepts");
+  const says = page.locator("h1 + .note");
+  await expect(says).toContainText("The sign-in changed. Check who is signed in before you let questions start the Lead again.");
+  await expect(says.getByRole("link", { name: "Allow automatic starts again" })).toHaveAttribute("href", "#/projects/prj-orchard/settings/lead");
+  lead.signInNotice = "Orchard doesn't know who was signed in when you allowed this.";
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(says).toContainText(lead.signInNotice);
+  await expect(says).not.toContainText("You did not allow");
+});
+
 test("where no result reaches the Lead by itself, that stands before every choice", async ({ page, orchard }) => {
   const { accounts, projects } = orchard.mock.world;
   const [project, codex] = [projects.find((one) => one.id === "prj-orchard")!, accounts.find((one) => one.id === "acc-codex")!];

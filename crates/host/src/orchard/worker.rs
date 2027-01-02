@@ -86,13 +86,16 @@ fn planned(task: TaskSummary, flag: Option<String>) -> PlannedTask {
     }
 }
 
-fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
+fn offered(kept: super::brief::Kept) -> OfferedWorkflow {
+    let workflow = kept.workflow;
     let parts = optional::offered(&workflow);
     let phases = workflow.steps.into_iter().map(|step| OfferedPhase {
+        ask_me: step.ask_me,
         name: step.name,
         purpose: step.purpose,
     });
     OfferedWorkflow {
+        fingerprint: super::workflows::label(&kept.text).map(|_| kept.fingerprint),
         id: workflow.id,
         name: workflow.name,
         description: workflow.description,
@@ -144,6 +147,7 @@ fn role(holds: Holds) -> Role {
         Holds::Lead => Role::Lead,
         Holds::Thread => Role::Thread,
         Holds::Logs => Role::Logs,
+        Holds::ReviewRequest => Role::ReviewRequest,
     }
 }
 
@@ -747,6 +751,9 @@ impl WorkerDesk for Orchard {
         let Some((worker, role)) = found.map(|(worker, holds)| (worker, role(holds))) else {
             return Ok(None);
         };
+        if role == Role::ReviewRequest {
+            return self.assessment_receipt(&worker).await;
+        }
         if role == Role::Logs {
             return self.said_before(&worker).await;
         }
@@ -771,6 +778,10 @@ impl WorkerDesk for Orchard {
         self.live.called(&worker);
         self.store.reach(&worker).await?;
         Ok(())
+    }
+
+    async fn before_result(&self, worker: &Worker) -> Reply<()> {
+        self.check_commands(&holder(worker)).await
     }
 
     async fn fresh_token(&self, worker: &Worker) -> Reply<Token> {
@@ -902,7 +913,7 @@ impl WorkerDesk for Orchard {
         open.truncate(PLAN_OPEN);
         finished.truncate(PLAN_FINISHED);
         let initiatives = self.store.initiatives(SPACE).await?;
-        let (_, packs) = self.all_packs().await?;
+        let flows = self.workflows().await?;
         let accounts = self.store.accounts(SPACE).await?;
         let lists = self.store.proposals(SPACE, project, PLAN_DECIDED).await?;
         Ok(ProjectPlan {
@@ -943,10 +954,7 @@ impl WorkerDesk for Orchard {
                     wanted_by: one.wanted_by,
                 })
                 .collect(),
-            workflows: (packs.into_iter())
-                .flat_map(|pack| pack.workflows)
-                .map(offered)
-                .collect(),
+            workflows: flows.all(project).into_iter().map(offered).collect(),
             // Nothing starts any more on an account whose agents a plugin started.
             accounts: (accounts.into_iter())
                 .filter(|one| one.plugin.is_none())
@@ -965,14 +973,24 @@ impl WorkerDesk for Orchard {
         list: ProposeTasks,
     ) -> Reply<ListProposed> {
         let lead = holder(worker);
+        let standing = self.standing(&lead).await?;
+        let project = project_of(&standing)?;
         // The list keeps the call itself, so there is nothing to begin.
-        let (own, packs) = self.all_packs().await?;
-        let workflows = lists::workflows(&list, &own, &packs);
+        if let Some(proposal) = self.store.proposed_before(&lead, call).await? {
+            return Ok(ListProposed { proposal });
+        }
+        let flows = self.workflows().await?;
+        let workflows = lists::workflows(&list, project, &flows);
         let message = list.message;
         let list = lists::list(list, &workflows)?;
         let proposed = (self.store.propose(&lead, call, message, &list, &workflows)).await?;
         let proposal = match proposed {
             store::Proposed::Open(number) => number,
+            store::Proposed::WorkflowChanged => {
+                return Err(lists::nothing_kept(
+                    "The workflow changed. Read the plan again and send a new list.",
+                ));
+            }
             store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
             store::Proposed::ForWhat => {
                 let why = "Say in `message` which message of the owner this list is for, by its n in \
@@ -1422,6 +1440,7 @@ impl WorkerDesk for Orchard {
             }
             LeadAnswer::Done if accepts => {
                 fault::point("lead accepted");
+                self.forget_soon.notify_one();
                 self.give_result(id).await;
                 None
             }
@@ -1492,6 +1511,14 @@ impl WorkerDesk for Orchard {
         };
         self.changed();
         Ok(Replied { message })
+    }
+
+    async fn assess_review(
+        &self,
+        worker: &Worker,
+        assessment: AssessReview,
+    ) -> Reply<ReviewAssessed> {
+        self.assess_requests(&holder(worker), assessment).await
     }
 
     async fn answer_logs(&self, worker: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {

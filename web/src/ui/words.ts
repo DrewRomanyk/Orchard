@@ -254,25 +254,16 @@ export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-/** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
+/** The Host names the task and decides what its rule allows with these exact words. */
 export function actsThen(all: ActsThen[]): string {
-  const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
-  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && !one.waitsForLink && one.who === who));
-  const waiting = of(all.filter((one) => one.waitsForLink));
-  const [itself, lead, worker, asks] = [free(), free("lead"), free("worker"), of(all.filter((one) => one.asks))];
-  return [
-    itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
-    lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
-    worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
-    waiting.length && `${list(waiting)} ${waiting.length > 1 ? "ask" : "asks"} you first because of an unconfirmed link. Without that link, your rule can merge this by itself.`,
-    all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
-    asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
-  ].filter(Boolean).join(" ");
+  return [...new Set(all.map(({ decision, title, waitsForLink }) => waitsForLink
+    ? `${title} asks you first because of an unconfirmed link. Without that link, your rule can merge this by itself.`
+    : decision ?? title))].join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown, who, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
+  now.some(({ action, shown, who, permission, taskId, decision, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && one.permission === permission && one.taskId === taskId && one.decision === decision && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {

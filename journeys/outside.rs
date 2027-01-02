@@ -1,4 +1,4 @@
-//! A kind of artifact that exists only in these journeys: a letter that people correct and sign. No
+//! An artifact type that exists only in these journeys: a letter that people correct and sign. No
 //! program runs. The case itself says what a look saw.
 
 use orchard_core::{
@@ -107,6 +107,12 @@ impl Letter {
 
 pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     CanAct {
+        accepts_words: false,
+        effect: if action == "merge" {
+            orchard_core::effective::Effect::Merge
+        } else {
+            orchard_core::effective::Effect::Change
+        },
         digest: digest.into(),
         runs: action.into(),
         fixed: Values::new(),
@@ -116,7 +122,7 @@ pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     }
 }
 
-/// `digest` stands for the files of the kind.
+/// `digest` stands for the files of the artifact type.
 pub fn letters(digest: &str) -> OfKind {
     let field = |name: &str, of, per_version| Field {
         name: name.into(),
@@ -168,7 +174,7 @@ pub fn letters(digest: &str) -> OfKind {
     }
 }
 
-/// The same kind for places where a letter can be unfinished, which is what Orchard calls a draft.
+/// The same artifact type for places where a letter can be unfinished, which is what Orchard calls a draft.
 pub fn unfinished_letters(digest: &str) -> OfKind {
     let mut kind = letters(digest);
     let more = [
@@ -195,11 +201,7 @@ pub fn unfinished_letters(digest: &str) -> OfKind {
 
 /// A tap of the owner that nobody made before.
 pub fn tap(space: &str) -> Tap<'_> {
-    Tap {
-        space,
-        owner: "drew",
-        request: Box::leak(request().into_boxed_str()),
-    }
+    Tap::new(space, "drew", Box::leak(request().into_boxed_str()))
 }
 
 pub fn request() -> String {
@@ -302,4 +304,76 @@ pub async fn news(store: &Store, space: &str, phase: &str) -> Result<TaskNews> {
     let mut all = store.news_of_task(space, &task).await?;
     assert_eq!(all.len(), 1);
     Ok(all.remove(0))
+}
+
+/// The owner ticks Change while approving a design that leaves no work to do.
+pub async fn grant_at_the_end(
+    store: &Store,
+    raw: &sqlx::SqlitePool,
+    task: &str,
+    shown: orchard_store::Approve<'_>,
+    last: &str,
+) -> Result<()> {
+    let ids = link(store, "home", letter("one", task)).await?;
+    see(
+        store,
+        "home",
+        &ids.artifact,
+        1,
+        &Letter {
+            draft: 1,
+            signed: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(matches!(
+        store
+            .agree_to_kind(tap("home"), "letter", "files", &Default::default(), None)
+            .await?,
+        Tapped::Done(_)
+    ));
+    let kind = letters("files");
+    let access = store
+        .proposed_access("home", &ids.artifact, task, &kind)
+        .await?
+        .unwrap();
+    assert_eq!(access.change, Some(false));
+    let links = orchard_store::ApprovalLinks {
+        reviews: None,
+        now: 0,
+        places: Default::default(),
+        behind: None,
+        limits: None,
+        kinds: [(ids.artifact.clone(), kind.clone())].into(),
+        choices: vec![orchard_store::LinkChoice {
+            link: ids.link.clone(),
+            shown: access.shown,
+            comment: access.comment,
+            change: Some(true),
+        }],
+    };
+    let publication = shown.publication + 1;
+    let approved = store
+        .approve_after(tap("home"), task, shown, &links, "[]", |_| {
+            std::future::ready(true)
+        })
+        .await?;
+    assert!(matches!(approved, Tapped::Done(_)), "{approved:?}");
+    let access = async || store.link_access("home", &ids.artifact, task, &kind).await;
+    assert!(access().await?.is_none());
+    let active: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM link_access WHERE link=? AND active)")
+            .bind(&ids.link)
+            .fetch_one(raw)
+            .await?;
+    let undo = orchard_store::Undoes {
+        publication,
+        ..Default::default()
+    };
+    let opened = store.reopen(tap("home"), last, undo, "Again").await?;
+    assert!(matches!(opened, Tapped::Done(_)), "{opened:?}");
+    assert_eq!(access().await?.unwrap().change, Some(false));
+    assert!(!active);
+    Ok(())
 }

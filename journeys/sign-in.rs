@@ -856,11 +856,14 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/favorites", ""),
     ("POST /api/accounts/:id/favorite", "Drew set_favorite x 1"),
     ("GET /api/accounts/:id/models", "models x"),
+    ("GET /api/step-plan", "step_plan c1"),
     ("GET /api/accounts/:id/left", "what_is_left x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/left-runs", ""),
+    ("GET /api/workflow-copies", ""),
+    ("POST /api/workflow-copies/:id", "Drew save_workflow x 1"),
     ("GET /api/workflow-uses", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
@@ -881,6 +884,7 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/kinds/:kind/override/look",
         "Drew look_at_override x 1",
     ),
+    ("POST /api/artifacts/:id/rule", "Drew look_at_rule x 1"),
     ("GET /api/artifacts", ""),
     ("GET /api/artifacts/find", "find_artifact c1"),
     ("GET /api/artifacts/would", "would_act c1 c1 c1 c1"),
@@ -894,9 +898,24 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/artifacts/:id/after-draft",
         "Drew yes_after_draft x 1",
     ),
+    (
+        "POST /api/tasks/:id/decide-changes",
+        "{owner} decide_changes x 1",
+    ),
+    ("GET /api/artifacts/:id/review-merge", "merge_review x"),
+    (
+        "POST /api/artifacts/:id/confirm-merge",
+        "{owner} confirm_merge x 1",
+    ),
+    (
+        "POST /api/artifacts/:id/withdraw-merge",
+        "{owner} withdraw_merge x 1",
+    ),
     ("POST /api/artifacts/:id/hold", "{owner} hold_merge x 1"),
     ("POST /api/artifacts/:id/hold/end", "{owner} end_hold x 1"),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
+    ("POST /api/links/earlier", "Drew allow_earlier 1"),
+    ("POST /api/links/:id/access", "Drew set_task_access x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
     ("POST /api/links/:id/news", "Drew handle_news x 1"),
@@ -1011,6 +1030,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/task-names/:id", "task_named x"),
+    ("GET /api/tasks/:id/approval-plan", "approval_plan x"),
     ("GET /api/tasks/:id/waits", "could_wait x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
@@ -1161,6 +1181,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks/:id/may-draft", "may_draft x"),
     ("GET /api/projects/:id/may-draft", "may_draft_list x"),
     ("POST /api/tasks/:id/end-drafts", "Drew end_drafts x 1"),
+    (taps::LEAVE_REPAIR, "Drew leave_repair x 1"),
     ("POST /api/phases/:id/ask-at-limit", "Drew ask_at_limit x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
@@ -1207,6 +1228,7 @@ fn body_of(route: &str, about: &str) -> String {
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
+        "AccessResult" => json!({"skipped":[]}),
         "Pausing" => json!(samples::pausing()),
         "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),
@@ -1241,6 +1263,8 @@ fn sample_of(answer: &str) -> Value {
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Models" => json!(samples::models()),
+        "ApprovalPlan" => json!(samples::approval_plan()),
+        "StepPlan" => json!(samples::step_plan()),
         "Favorite" => json!(samples::favorite()),
         "WhatIsLeft" => json!(samples::what_is_left()),
         "ToolAnswer" => json!(samples::tool_answer()),
@@ -1248,6 +1272,7 @@ fn sample_of(answer: &str) -> Value {
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
         "LeftRun" => json!(samples::left_run()),
+        "WorkflowCopy" => json!(samples::workflow_copy()),
         "WorkflowUse" => json!(samples::workflow_use()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
@@ -1259,11 +1284,14 @@ fn sample_of(answer: &str) -> Value {
         }
         "Artifact" => json!(samples::artifact()),
         "ArtifactDiff" => json!(samples::artifact_diff()),
+        "ChangeDecisions" => json!(samples::change_decisions()),
+        "MergeReview" => json!(samples::merge_review()),
         "ArtifactAction" => {
             json!(samples::artifact_action(
                 orchard_host::types::ActionState::Did
             ))
         }
+        "RuleLook" => json!(samples::rule_look()),
         "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
         "NeedsPerson" => json!(samples::needs_person(

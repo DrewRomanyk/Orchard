@@ -13,11 +13,13 @@ mod asks;
 mod before_upgrade;
 mod beforehand;
 mod begin;
+mod behind;
 mod brief;
 mod bundles;
 mod came_back;
 mod checks;
 mod checks_accept;
+mod confirmed;
 mod conversations;
 mod demo;
 mod disk_room;
@@ -59,6 +61,9 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod resolve_start;
+mod resume;
+mod review_requests;
 mod review_text;
 mod reviews;
 mod rollouts;
@@ -66,6 +71,7 @@ mod runs;
 mod sending;
 mod show;
 mod steering;
+mod step_plan;
 mod storage;
 mod threads;
 mod tool_logs;
@@ -74,6 +80,7 @@ mod unsaved;
 mod upstream;
 mod who_may;
 mod worker;
+mod workflows;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -133,7 +140,7 @@ pub struct Options {
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
     pub run_checks: PathBuf,
-    /// The kinds of artifacts that come with Orchard, one in each folder. It can be missing.
+    /// The artifact types that come with Orchard, one in each folder. It can be missing.
     pub own_kinds: PathBuf,
     /// `PATH` for agents and checks.
     pub path: String,
@@ -166,7 +173,7 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
-    /// Where the panels of the kinds are, as long as this Host runs.
+    /// Where the panels of the artifact types are, as long as this Host runs.
     panels: Panels,
     /// One at a time, so that a file which nothing shows in the end can be removed again.
     attaching: tokio::sync::Mutex<()>,
@@ -179,9 +186,11 @@ pub struct Parts {
     flag_names: Mutex<HashMap<String, flag_ends::Named>>,
     /// Those whose logs somebody gets now.
     fetching: Mutex<BTreeSet<String>>,
+    lead_model_waits: Mutex<BTreeMap<String, String>>,
+    log_model_waits: Mutex<BTreeMap<String, String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
-    /// Something happened that a kind may want to hear.
+    /// Something happened that an artifact type may want to hear.
     moments_soon: Notify,
     /// The projects whose new results Orchard looks at for the Lead.
     offering: checks::OneEach,
@@ -198,8 +207,8 @@ pub struct Parts {
     unsure: Mutex<HashMap<String, i64>>,
     creating: may_create::Tries,
     /// The changes that the owner accepts and sends with one tap, until the sending is on record.
-    accepting: Mutex<HashSet<String>>,
-    /// How often a kind did not find an opened one, and when it was asked last.
+    accepting: Mutex<Arc<sending::Accepting>>,
+    /// How often an artifact type did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
@@ -218,9 +227,9 @@ pub struct Parts {
     would_bring: Mutex<HashMap<String, newer::Asking>>,
     /// When a start of a task was tried for which a repository was too slow, until the next try.
     too_slow: Mutex<HashMap<(String, first::StartedBy), tokio::time::Instant>>,
+    /// A worker can stop before or after acceptance. Keep a wakeup even during removal.
+    forget_soon: Notify,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
-    /// Held while conversations that are over are removed.
-    forgetting: tokio::sync::Mutex<()>,
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
@@ -333,6 +342,22 @@ fn sentence(text: &str) -> String {
     }
 }
 
+fn check_sign_in(change: &orchard_store::CheckSignIn) -> String {
+    use orchard_store::CheckSignIn;
+    match change {
+        CheckSignIn::Earlier => {
+            "Orchard doesn't know who was signed in when you allowed this. Check and tap Continue."
+                .into()
+        }
+        CheckSignIn::SignedOut(name) => {
+            format!("{name} signed out. Check who is signed in and tap Continue.")
+        }
+        CheckSignIn::Another(name) => format!(
+            "Somebody else is signed in to {name}. Check who is signed in and tap Continue."
+        ),
+    }
+}
+
 impl Orchard {
     /// Opens the data and makes the tools known. Nothing runs yet. The caller holds the lock on the
     /// data folder, so there is no other Host.
@@ -434,6 +459,8 @@ impl Orchard {
             moving: Mutex::default(),
             flag_names: Mutex::default(),
             fetching: Mutex::default(),
+            lead_model_waits: Mutex::default(),
+            log_model_waits: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),
@@ -458,7 +485,7 @@ impl Orchard {
             fits: Mutex::default(),
             would_bring: Mutex::default(),
             too_slow: Mutex::default(),
-            forgetting: tokio::sync::Mutex::default(),
+            forget_soon: Notify::new(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             looking: Mutex::default(),
@@ -501,6 +528,7 @@ impl Orchard {
             }
         });
         self.spawn(Self::look_after);
+        self.spawn(Self::watch_conversations);
         self.spawn(Self::start_what_is_approved);
         self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
@@ -632,6 +660,19 @@ impl Orchard {
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
+            let due = self.tools.to_ask(Ask::Waiting);
+            if !due.is_empty() {
+                match self.store.waiting_for_sign_in(SPACE).await {
+                    Ok(waiting) => {
+                        for id in due.into_iter().filter(|id| waiting.contains(*id)) {
+                            self.begin_to_ask(id, Ask::Waiting);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Could not check which starts wait for a sign-in: {error}")
+                    }
+                }
+            }
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
@@ -650,7 +691,7 @@ impl Orchard {
                     looking = Some(self.spawn(look));
                 }
                 self.forget_old_tool_logs().await;
-                self.spawn(|orchard| async move { orchard.forget_conversations().await });
+                self.forget_soon.notify_one();
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",
@@ -698,9 +739,36 @@ impl Orchard {
     }
 
     async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
-        let (orchard, id, at) = (self.clone(), id.to_owned(), self.store.now().await?);
+        let Some(observation) = self.tools.observation(id) else {
+            return Ok(());
+        };
+        let mut pending = match when {
+            Ask::Now => observation.lock().await,
+            _ => match observation.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => return Ok(()),
+            },
+        };
+        if let Some(earlier) = pending.clone() {
+            self.store.observed_person(SPACE, id, earlier).await?;
+            *pending = None;
+            self.everything_changed();
+            self.maybe_free.notify_one();
+        }
+        let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
-        if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
+        let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
+        if changed
+            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(_))))
+        {
+            if let Some(sign_in) = sign_in {
+                *pending = Some(sign_in.clone());
+                self.store.observed_person(SPACE, id, sign_in).await?;
+                *pending = None;
+                if when == Ask::Waiting {
+                    self.name_when_asked(id).await?;
+                }
+            }
             self.everything_changed();
             // The owner may have signed in again.
             self.maybe_free.notify_one();
@@ -744,6 +812,21 @@ impl Orchard {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(()),
         }
+    }
+
+    async fn confirm_sign_in(
+        &self,
+        tap: orchard_store::Tap<'_>,
+        account: &str,
+    ) -> Reply<Option<String>> {
+        if !tap.sign_ins.iter().any(|(id, _)| id == account) {
+            return Err(owner::refused(orchard_store::Refusal::Outdated));
+        }
+        self.ask_right_now(account).await?;
+        self.usable(account).await?;
+        let name = self.name_when_asked(account).await?;
+        fault::point("sign-in read");
+        Ok(name)
     }
 
     async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {

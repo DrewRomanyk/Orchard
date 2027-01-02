@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Again, Artifact, AskedOutside, Condition, InputLimit, InputValue, Kind, KindAction, KindChoice, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
+import type { Again, Artifact, AskedOutside, Condition, InputLimit, InputValue, Kind, KindAction, KindChoice, KindField, LookAtRule, RuleHere, RuleLook, Rules, SetRule, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
@@ -9,21 +9,23 @@ import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { AGAIN, alsoOrders, conditionSaid, counting, holds, partOf, ruleSaid, scopeWord, standing, starts, valueSaid, whereWord, whoIn, whoWord, withWho, type Choosing, type Scope } from "../ui/kinds.ts";
+import { AGAIN, alsoOrders, conditionSaid, counting, holds, partOf, scopeWord, standing, starts, valueSaid, whereWord, whoIn, whoWord, withWho, type Choosing, type Scope } from "../ui/kinds.ts";
 import { Act, Wait, When } from "../ui/parts.tsx";
+import { Permission } from "./TaskAccess.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { requestSaid } from "../ui/asked.ts";
 import { OneOf, type Option } from "./Choices.tsx";
 import { LookThenYes } from "./Different.tsx";
 import { OneInput, valueOf } from "./KindInputs.tsx";
 import { Why } from "./NeedsPerson.tsx";
 
-interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId: string; taskId: string | undefined }
+interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId: string; taskId: string }
 
 /** Who may trigger one action, and what it waits for now. One line for the usual case, that only the owner may. */
 export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
   const conditions = here ? standing(here) : [];
+  const link = about.artifact.links.find(({ taskId }) => taskId === about.taskId);
   const elsewhere = about.artifact.rules.filter((rule) => rule.action === about.action.name && rule.taskId !== about.taskId);
   const another = elsewhere.some((rule) => rule.projectId !== about.projectId);
   // The request of this version that the rule goes on with, if there is one.
@@ -34,7 +36,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
   }
   return (
     <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
-      <p><Inert text={[here.says, alsoOrders(about.action, here.who)].filter(Boolean).join(" ")} /></p>
+      <p><Inert text={[here.decision, here.says, alsoOrders(about.action, here.who)].filter(Boolean).join(" ")} /></p>
       {here.kept && <p className="text-muted-foreground"><b className="font-semibold text-foreground">It asks you first.</b> <Why text={here.kept.says} kept={[here.kept]} /></p>}
       {here.rests ? <p className="text-muted-foreground">It rests: <Inert text={here.rests} /></p>
         : conditions.length > 0 && (
@@ -42,8 +44,9 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
             {conditions.map(({ says, holds: does, now }) => <li key={says} className={does ? "text-muted-foreground" : "font-semibold"}><Sign holds={does} /> <Inert text={says} />{now !== undefined && <span className="font-normal"> (now: <Inert text={now} />)</span>}<span className="sr-only">{does ? ", so it is" : does === undefined ? ", not known" : ", not yet"}</span></li>)}
           </ul>
         )}
-      {!here.rests && !here.kept && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
+      {!here.rests && !here.kept && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : null}</p>}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        {link && (here.missing === "comment" || here.missing === "change") && <Permission artifact={about.artifact} link={link} action={here.missing} />}
         <StopHere here={here} {...about} />
         {!about.action.onlyYou && <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>}
       </div>
@@ -64,7 +67,7 @@ function StopHere({ here, artifact, kind, action, projectId, taskId }: About & {
   const change = useChange();
   const rules = useRead(paths.read.rules(projectId)).value?.rules;
   const now = rules && counting(rules, { action: action.name, kindId: kind.id, artifactId: artifact.id, taskId });
-  const shown = useShown(rules && { says: here.says, number: now?.scope === "one" ? now.rule.number : 0, files: action.shown }, { says: "the rule", number: "the rule", files: "the action itself, or the files of its kind" });
+  const shown = useShown(rules && { says: here.says, number: now?.scope === "one" ? now.rule.number : 0, files: action.shown }, { says: "the rule", number: "the rule", files: "the action itself, or the files of its artifact type" });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, {
       kindId: kind.id, action: action.name, artifactId: artifact.id, who: "owner", conditions: [], input: [], shown: was.files, number: was.number,
@@ -72,10 +75,25 @@ function StopHere({ here, artifact, kind, action, projectId, taskId }: About & {
   );
 }
 
-const whoSays = (who: WhoMay, action: string): string => ({
-  owner: "What anybody else wants is a draft for you.", lead: `The project’s Lead may do “${action}”. If a condition does not hold, it is a draft.`, worker: `The agent of the linked task may do “${action}”. If a condition does not hold, it is a draft.`,
-  by_itself: "Orchard does it as soon as every condition holds.",
-}[who]);
+function usePreview(artifact: Artifact, taskId: string, action: KindAction, choice: Choosing) {
+  const host = useHost();
+  const [attempt, retry] = useState(0);
+  const [reply, received] = useState<{ key: string; value?: RuleLook; error?: string }>();
+  const path = `${paths.artifact(artifact.id)}/rule`;
+  const body = JSON.stringify({ taskId, action: action.name, shown: action.shown, ...choice });
+  const key = JSON.stringify([path, body, artifact.links, artifact.place, attempt]);
+  useEffect(() => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => {
+      void host.previewRule(path, JSON.parse(body) as Omit<LookAtRule, "requestId">, stop.signal).then(
+        (value) => { if (!stop.signal.aborted) received({ key, value }); },
+        (reason: unknown) => { if (!stop.signal.aborted) received({ key, error: reason instanceof Error ? reason.message : "Could not read the rule." }); },
+      );
+    }, 100);
+    return () => { clearTimeout(timer); stop.abort(); };
+  }, [host, path, body, key]);
+  return { answer: reply?.key === key ? reply : undefined, again: () => retry((one) => one + 1) };
+}
 
 const draftKey = ({ projectId, taskId, artifact, action }: Omit<About, "kind">) => `who ${projectId} ${taskId} ${artifact.id} ${action.name}`;
 
@@ -115,10 +133,11 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const ready = readyOf(chosen.when);
   const own = rules.find((rule) => rule.kindId === kind.id && rule.action === action.name && (chosen.scope === "one" ? rule.artifactId === artifact.id : chosen.scope === "task" ? rule.taskId === taskId : rule.taskId === undefined && rule.artifactId === undefined));
   const change = useChange();
-  const shown = useShown({ number: own?.number ?? 0, files: action.shown, scope: chosen.scope }, { number: (_, is) => (kept === undefined || is ? "this rule" : undefined), files: "the action itself, or the files of its kind", scope: () => undefined });
+  const shown = useShown({ number: own?.number ?? 0, files: action.shown, scope: chosen.scope }, { number: (_, is) => (kept === undefined || is ? "this rule" : undefined), files: "the action itself, or the files of its artifact type", scope: () => undefined });
   const beyond = chosen.scope === "place" || chosen.scope === "everywhere";
   const where = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
-  const off = whyNot(action, chosen, ready);
+  const { answer, again } = usePreview(artifact, taskId, action, chosen);
+  const off = whyNot(action, chosen, ready) ?? (answer?.value ? undefined : answer?.error ?? "Reading the rule…");
   const saveAgain = own?.saveAgain && !beyond;
   const differs = !same(chosen, usual) || saveAgain;
   const isException = own && chosen.scope !== "project";
@@ -132,7 +151,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         <QuestionText render={<p />}>This holds for what goes through Orchard. An agent that has a sign-in of its own could act past it.</QuestionText>
       </DialogHeader>
       <Choices>
-        {(Object.keys(whoWord) as WhoMay[]).map((who) => <Choice key={who} group={group} checked={chosen.who === who} onChoose={() => pick(who)} title={whoWord[who]}>{whoSays(who, action.title)}</Choice>)}
+        {(Object.keys(whoWord) as WhoMay[]).map((who) => <Choice key={who} group={group} checked={chosen.who === who} onChoose={() => pick(who)} title={whoWord[who]} />)}
       </Choices>
       {chosen.who === "by_itself" && action.choices.length > 0 && (
         <fieldset className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -151,7 +170,10 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         <Segmented aria-label="Where does this count?" options={Object.fromEntries(SCOPES.filter((one) => (one !== "task" || taskId !== undefined) && (one !== "place" || place !== undefined)).map((one) => [one, scopeWord(one, place)])) as Record<Scope, string>} value={chosen.scope} onValueChange={(scope) => set({ scope })} />
         <p className="text-sm text-muted-foreground">{now ? `Now the choice ${now.scope === "project" ? "for the whole project" : now.scope === "task" ? "for this task" : "for this one"} counts.` : wide ? `Now the choice${wide === "everywhere" ? " for" : ""}${whereWord(wide, place)} counts.` : "Now nobody chose anything, so only you may."} The narrowest one always counts.{beyond && " This one counts in every project that has no choice of its own."}</p>
       </fieldset>
-      <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={[ruleSaid({ fields: artifact.kindFields }, action, { ...chosen, conditions: [...action.always, ...others(ready?.conditions ?? []), ...chosen.conditions] }, place), chosen.who !== "owner" && action.unprotected, chosen.who !== "owner" && action.unsure && `${action.unsure} Until that is known, this rule does nothing here.`, alsoOrders(action, chosen.who)].filter(Boolean).join(" ")} /></p>
+      <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule">
+        {answer?.value ? <Inert text={[answer.value.decision, answer.value.rule, chosen.who !== "owner" && action.unsure && `${action.unsure} Until that is known, this rule does nothing here.`, alsoOrders(action, chosen.who)].filter(Boolean).join(" ")} />
+          : answer?.error ? <><Inert text={answer.error} /> <button type="button" className="link" onClick={again}>Read again</button></> : "Reading the rule…"}
+      </p>
       {beyond && differs && <LookThenYes inDialog kind={kind} text={withWho(kind, action.name, chosen, chosen.scope === "place" ? place : undefined)} off={off} sent={key} say={says} done={() => { keep(undefined); close(); }}>{lets}</LookThenYes>}
       {!beyond && (differs || isException) && <DialogFooter>
         {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
@@ -163,7 +185,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   );
 }
 
-/** By itself, each input is fixed or a step. What the kind suggests is a start, and the owner sees it. */
+/** By itself, each input is fixed or a step. What the artifact type suggests is a start, and the owner sees it. */
 function startInput(action: KindAction, { fields }: Artifact, before: InputLimit[]): InputLimit[] {
   return action.input.flatMap((one): InputLimit[] => {
     // What one leaves out is no part of a rule before the owner says so, such as a merge in spite of something.
@@ -232,7 +254,7 @@ function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condi
   const id = useId();
   const { field, how, value } = half ?? { field: fields[0]?.name ?? "", how: "is", value: "" };
   const of = fields.find((one) => one.name === field) ?? fields[0];
-  if (!of) return <p>This kind has no field that can decide.</p>;
+  if (!of) return <p>This artifact type has no field that can decide.</p>;
   const set = (next: Partial<Half>) => setHalf({ field: of.name, how, value, ...next });
   const number = of.type === "number";
   const meant = number ? Number(value) : of.type === "yes_no" ? value === "yes" : value;

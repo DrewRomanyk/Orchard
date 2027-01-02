@@ -3,12 +3,18 @@
 // In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Nothing begins on somebody's Claude plan unless they said yes to that task or action, now or before.
 //! Decision 003 says why. The functions that can lead to a start are read from the code, so that a new one
-//! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
+//! fails here until somebody says which artifact type it is. Another call inside one of them is not seen. Each way
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
 
+#[allow(dead_code)]
+mod opening;
 mod places;
 mod program;
+#[allow(dead_code)]
+mod reviewed;
+#[allow(dead_code)]
+mod sending;
 mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
@@ -34,121 +40,8 @@ const PLENTY: u64 = 200_000;
 /// Too little for a start.
 const LITTLE: u64 = 5_000;
 
-/// Who said yes to what begins there.
-enum Way {
-    /// The owner taps, and the page names what it starts.
-    Tap,
-    /// The owner said yes before, to exactly this task.
-    Before,
-    /// Nobody did. The case here with this name shows that nothing begins on a Claude plan.
-    ByItself(&'static str),
-    /// It goes on with the run or the agent that has its yes. The case with this name shows that it is
-    /// that one.
-    Same(&'static str),
-    /// It begins nothing. It asks what may start, or does it for those here that call it.
-    Helps,
-    /// The demo plays the owner. Every agent there is a script, also on its Claude plan.
-    Demo,
-    /// Something else has the same name, and no agent starts there.
-    Unrelated,
-}
-use Way::*;
-
-const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
-const LOGS: Way = ByItself("allowing_a_provider_to_read_logs_does_not_start_a_claude_plan");
-const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
-const LEAD: Way = ByItself("a_question_starts_no_lead");
-const INTERRUPT: Way = Same("an_interrupt_lets_the_agent_that_the_owner_named_go_on_once");
-
-/// **Whoever adds a way to start says here who said yes to it.** One without a yes gets a case below.
-/// In the Host these begin a run or call what a tap of the owner calls, and in the store they make one or
-/// name who asks. The core refuses a Claude plan to everybody but the owner, so nothing else may call in
-/// their name.
-const WAYS: &[(&str, Way)] = &[
-    ("host/orchard/begin::begin_with_lead", Tap),
-    ("host/owner::routes", Tap),
-    ("host/orchard/owner::begin_with_lead", Tap),
-    ("host/orchard/owner::start_review", Tap),
-    ("host/orchard/owner::start_thread", Tap),
-    ("host/orchard/owner::write_in_thread", Tap),
-    ("host/orchard/owner::write_to_lead", Tap),
-    ("host/orchard/owner::start", Tap),
-    ("host/orchard/owner::resume", Tap),
-    ("host/orchard/owner::ask_lead", Tap),
-    ("host/orchard/owner::add_note", Tap),
-    ("host/orchard/reviews::begin_review", Tap),
-    ("host/orchard/threads::begin_thread", Tap),
-    ("host/orchard/threads::write_there", Tap),
-    ("host/orchard/threads::interrupt_there", Tap),
-    ("host/orchard/beforehand::hand_to", Before),
-    ("host/orchard/beforehand::continue_one", NEWS),
-    ("host/orchard/limits::go_on_one", LIMIT),
-    ("host/orchard/log_readers::begin_to_read", LOGS),
-    ("host/orchard/lead::try_wake_lead", LEAD),
-    ("host/orchard/interrupts::go_on", INTERRUPT),
-    (
-        "host/orchard/disk_room::goes_on_waiting",
-        Same("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
-    ),
-    ("host/orchard/runs::launch", Helps),
-    ("host/orchard/beforehand::start_what_is_approved", Helps),
-    ("host/orchard/demo/story::ask_lead", Demo),
-    ("host/orchard/demo/story::play_phases", Demo),
-    ("host/orchard/demo/story::go_on", Demo),
-    ("host/orchard/demo/story::start", Demo),
-    ("host/orchard/demo/story::talk", Demo),
-    ("host/orchard/demo/story::tell", Demo),
-    ("host/orchard/previews::hold_preview", Unrelated),
-    (
-        "host/orchard/runs::a_refused_call_still_reached_orchard",
-        Unrelated,
-    ),
-    ("store/begin::begin_with_lead", Tap),
-    ("store/leads::ask_lead", Tap),
-    ("store/reviews::create_review", Tap),
-    ("store/talk::tell_lead", Tap),
-    ("store/threads::may_start", Tap),
-    ("store/threads::start_thread", Tap),
-    ("store/threads::tell_thread", Tap),
-    ("store/workers::resume", Tap),
-    ("store/workers::start_first", Tap),
-    ("store/beforehand::start_approved", Before),
-    ("store/artifact_links::continue_awaited", NEWS),
-    ("store/limits::go_on_after_limit", LIMIT),
-    ("store/log_readers::may_ever", LOGS),
-    ("store/log_readers::may_begin", LOGS),
-    ("store/log_readers::begin", LOGS),
-    ("store/leads::may_take", LEAD),
-    ("store/leads::start_lead", LEAD),
-    ("store/leads::start_or_not", LEAD),
-    ("store/interrupts::give", Tap),
-    ("store/interrupts::begin", INTERRUPT),
-    ("store/artifact_links::held_by_budget", Helps),
-    ("store/artifact_links::continues_when_it_goes_on", Helps),
-    ("store/artifact_links::take_news", Helps),
-    ("store/beforehand::add", Helps),
-    ("store/leads::next_run", Helps),
-    ("store/leads::start", Helps),
-    ("store/leads::start_no_lead", Helps),
-    ("store/leads::withdraw_refused", Helps),
-    ("store/limits::goes_on_after_pause", Helps),
-    ("store/needs_person::goes_on_then", Helps),
-    ("store/projects::dispatch", Helps),
-    ("store/projects::choose_lead", Helps),
-    ("store/read::phases", Helps),
-    ("store/workers::first_worker", Helps),
-    ("store/workers::follow", Helps),
-    ("store/workers::hand_over", Helps),
-    ("store/workers::replace", Helps),
-    // Asker here names the caller of an artifact action. No agent starts.
-    ("store/action_rules::allowed", Unrelated),
-    ("store/action_rules::merge_when_after", Unrelated),
-    ("store/action_rules::rules_here", Unrelated),
-    // There `follow` finds the pull request that a later commit goes onto.
-    ("store/sendings::send", Unrelated),
-    ("store/sendings::send_by_rule", Unrelated),
-    ("store/talk::say", Unrelated),
-];
+mod start_paths;
+use start_paths::{WAYS, Way::*};
 
 /// The functions below this folder with such a line, each with the first one. Their names have the whole
 /// path, because several files have the same name.
@@ -197,6 +90,7 @@ fn every_way_to_start_is_known() {
         ".begin_with_lead(",
         ".start_review(",
         ".begin_review(",
+        ".begin_review_repair(",
         ".create_review(",
         ".start_thread(",
         ".begin_thread(",
@@ -286,10 +180,11 @@ impl World {
 case "$*" in
   auth*) exec cat "$here/who";;
   *--replay-user-messages*) ;;
-  *--input-format*) exit 1;; # It is asked for its models.
+  *--input-format*) [ -f "$here/models" ] || exit 1
+    read -r line; cat "$here/models"; cat; exit 0;;
 esac
 printf '%s\0' "$PWD" "$CLAUDE_CODE_TMPDIR" "$@" > "$here/launch"
-echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
+[ -f "$here/silent" ] || echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
 sh '{agent}' claude
 if [ -e "$here/limit" ]; then
   echo "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 3600))}}}}"
@@ -329,7 +224,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
 
     fn start(&mut self) {
         let disk = self.place().path("disk");
-        let limits = format!("{LIMITS}|look for room=100");
+        let limits = format!("{LIMITS}|look for room=100|waiting for sign-in=100");
         let (hold, _) = self.hold();
         let variables = [
             ("ORCHARD_HOLD_AT", &*hold),
@@ -490,6 +385,46 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
                 assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
             }
         }
+    }
+}
+
+#[test]
+fn a_yes_to_build_does_not_let_a_review_start_a_claude_plan() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        sending::made_up_github(world.place());
+        world.again();
+        let host = world.host();
+        opening::agree_to(host, "orchard/pull-request");
+        host.tap(
+            "/api/kinds/orchard%2Fpull-request/people",
+            &json!({"person":"github.com/102","name":"Sam","choose":true}),
+        );
+        let project = &world.project;
+        host.tap(
+            &format!("/api/projects/{project}/upstream"),
+            &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
+        );
+        let task = host.draft_task(project, "Quiet hours", SMALL_CHANGE, DESIGN);
+        let shown = host.task(&task);
+        let mut yes = reviewed::yes(host, &task);
+        yes["startsItself"] = starts_itself(host, &shown, BUILD);
+        host.choose(&mut yes["startsItself"], account);
+        yes["reviews"] = json!({"phaseId":phase(&shown,BUILD)["id"],"accountId":account,
+            "reviewers":["github.com/102"],"starts":1,"rounds":1,"answer":false});
+        let path = reviewed::approve(&task);
+        if starts {
+            host.tap(&path, &yes);
+        } else {
+            host.refused(&path, &yes);
+            assert_eq!(world.runs(), Some(0));
+            yes.as_object_mut().unwrap().remove("reviews");
+            host.tap(&path, &yes);
+        }
+        assert_eq!(
+            world.place().number("SELECT count(*) FROM review_rights"),
+            Some(i64::from(starts))
+        );
     }
 }
 
@@ -791,8 +726,21 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     assert_eq!(question["recommendation"], question["options"][0]["label"]);
     let (path, mut body) = answer_and_go_on(host, &shown);
     host.choose(&mut body["continues"], CLAUDE);
+    world.free(LITTLE);
     host.tap(&path, &body);
-
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    let waiting = host.task(&task);
+    let answer = &phase(&waiting, BUILD)["goesOn"];
+    assert_eq!(answer["says"], "Sign in to Claude Code.", "{answer}");
+    assert_eq!(answer["holds"], true);
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Sign in to Claude Code.")
+    );
+    world.signs_in("anna");
+    world.free(PLENTY);
     world.until_began(&[CLAUDE, CLAUDE]);
     let after = received(&world, &task, 2);
     assert!(after.flags == before.flags, "Claude’s access flags changed");
@@ -829,6 +777,260 @@ fn a_yes_from_before_starts_what_it_names_and_nothing_else() {
     assert_eq!(world.runs(), Some(2));
     for (task, name) in [(&task, "Review"), (&other, BUILD)] {
         assert_eq!(phase(&world.host().task(task), name)["status"], "ready");
+    }
+}
+
+fn ask_where(world: &World, task: &str) {
+    let ask = json!({
+        "kind": "clarification", "goal": "Test it", "situation": "One file.",
+        "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+        "options": [
+            {"label":"Beside the code","consequence":"The cases stay close to the change."},
+            {"label":"In tests","consequence":"The cases stay together."}
+        ],
+    });
+    world.asks(task, BUILD, "request_help", &ask);
+}
+
+const FULL: &str = "claude-opus-5-6";
+
+fn forget_model(world: &World) {
+    let place = world.place();
+    place.sql("UPDATE conversations SET model=NULL");
+    place.rows("DELETE FROM run_models");
+    fs::write(place.path("tools/silent"), "").unwrap();
+    let list =
+        json!({"type":"control_response","response":{"response":{"models":[{"value":FULL}]}}});
+    fs::write(place.path("tools/models"), format!("{list}\n")).unwrap();
+}
+
+fn same_with_choice(world: &World, task: &str, step: &str, way: &str) {
+    world.until_began(&[CLAUDE, CLAUDE]);
+    let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+    assert!(launch.contains("--resume\0"), "{way}: {launch:?}");
+    assert!(
+        launch.contains("--model\0claude-opus-5-6\0"),
+        "{way}: {launch:?}"
+    );
+    // The tool can write its arguments before the Host returns from starting it.
+    world.host().until(task, step, |_| {
+        world
+            .place()
+            .number("SELECT count(*) FROM conversations WHERE model IS NOT NULL")
+            == Some(1)
+    });
+    assert_eq!(
+        world.place().rows("SELECT model FROM conversations"),
+        [FULL],
+        "{way}"
+    );
+}
+
+#[test]
+fn the_next_step_keeps_the_conversation_with_the_approved_full_name() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.add_task_with(&world.project, "Quiet hours", "engineering/fix-a-bug");
+    world.starts(&task, "Reproduce", CLAUDE);
+    world.until_began(&[CLAUDE]);
+    world.is_done(&task, "Reproduce");
+    forget_model(&world);
+    let shown = host.until(&task, "Fix", |p| p["baseCommit"].is_string());
+    let (path, mut body) = by_itself(host, &shown, STAND_IN, &["Fix"]);
+    let id = &phase(&shown, "Fix")["id"];
+    body["agents"] = json!([{
+        "phaseId":id,"accountId":CLAUDE,"signedIn":host.signed_in(CLAUDE),"asks":{"model":FULL}
+    }]);
+    body["choices"] = json!([{"phaseId":id,"accountId":CLAUDE,"source":"same","model":FULL}]);
+    for choice in [Value::Null, json!("claude-opus-4-1")] {
+        let mut invalid = body.clone();
+        invalid["agents"][0]["asks"]["model"] = choice.clone();
+        invalid["choices"][0]["model"] = choice;
+        host.refused(&path, &invalid);
+        assert_eq!(world.runs(), Some(1));
+    }
+    host.tap(&path, &body);
+    same_with_choice(&world, &task, "Fix", "approved");
+}
+
+#[test]
+fn choosing_a_listed_model_fills_the_gap_in_the_same_conversation() {
+    for way in ["continue", "repeat", "restart", "limit", "answer"] {
+        let mut world = World::new();
+        if way == "limit" {
+            world.scripts("limit 3600");
+        }
+        let task = world.task("Quiet hours");
+        let host = world.host();
+        let shown = host.until(&task, BUILD, |p| p["baseCommit"].is_string());
+        let (path, mut body) = start(&shown, BUILD);
+        host.choose(&mut body, CLAUDE);
+        if matches!(way, "answer" | "repeat") {
+            body["asks"] = json!({"model":FULL});
+        }
+        host.tap(&path, &body);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        if way == "answer" {
+            ask_where(&world, &task);
+        }
+        world.ends();
+        let status = if way == "answer" { "asks" } else { "stopped" };
+        host.until_status(&task, BUILD, status);
+        if way == "limit" {
+            world.place().sql(
+                "UPDATE runs SET limited_until=limited_until-7200,
+                ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+            );
+        }
+        forget_model(&world);
+        if way != "continue" {
+            world.again();
+        }
+        let host = world.host();
+        let shown = host.until_status(&task, BUILD, status);
+        if way == "answer" {
+            let (path, mut body) = answer_and_go_on(host, &shown);
+            host.choose(&mut body["continues"], CLAUDE);
+            body["continues"]["asks"] = json!({"model":FULL});
+            host.tap(&path, &body);
+        } else {
+            let (path, mut body) = resume(&shown, BUILD);
+            host.choose(&mut body, CLAUDE);
+            for asks in [Value::Null, json!({"model":"claude-opus-4-1"})] {
+                body["asks"] = asks;
+                let (_, why) = host.refused(&path, &body);
+                assert!(why.contains("Choose a model"), "{way}: {why}");
+                assert_eq!(world.runs(), Some(1));
+            }
+            body["asks"] = json!({"model":FULL});
+            host.tap(&path, &body);
+        }
+        same_with_choice(&world, &task, BUILD, way);
+    }
+}
+
+#[test]
+fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
+    for way in ["answer", "interrupt", "restart", "limit"] {
+        let mut world = World::new();
+        if way == "limit" {
+            world.scripts("limit 3600");
+        }
+        let task = world.task("Quiet hours");
+        let host = world.host();
+        let shown = host.until(&task, BUILD, |p| p["baseCommit"].is_string());
+        let (path, mut body) = start(&shown, BUILD);
+        host.choose(&mut body, CLAUDE);
+        body["asks"] = json!({"model": "opus"});
+        host.tap(&path, &body);
+        world.until_began(&[CLAUDE]);
+        let launch = || fs::read_to_string(world.place().path("tools/launch")).unwrap();
+        assert!(launch().contains("--model\0opus\0"));
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let (_, hold) = world.hold();
+        match way {
+            "answer" => {
+                ask_where(&world, &task);
+                world.ends();
+                host.until_status(&task, BUILD, "asks");
+            }
+            "interrupt" => {
+                hold.on();
+                let (path, mut note) = note(&host.task(&task), BUILD, "Leave the alarm alone.");
+                note["interrupt"] = true.into();
+                note["requestId"] = new_id().into();
+                host.tap(&path, &note);
+                hold.until_there();
+            }
+            "limit" => {
+                world.ends();
+                host.until_status(&task, BUILD, "stopped");
+                world.place().sql(
+                    "UPDATE runs SET limited_until=limited_until-7200,
+                    ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+                );
+            }
+            _ => {}
+        }
+        let old = world.host.take().unwrap();
+        if way == "interrupt" {
+            old.signal("-KILL");
+            old.died();
+            hold.go_on();
+        } else {
+            assert!(old.stop().success());
+        }
+        let place = world.place();
+        assert_eq!(
+            place.rows("SELECT model FROM conversations"),
+            ["claude-opus-5-6"],
+            "{way}"
+        );
+        for old in [
+            "TRIGGER limits_account",
+            "TRIGGER drafts_accepted",
+            "TRIGGER drafts_left_out",
+            "TRIGGER drafts_insert",
+            "VIEW link_phases",
+            "VIEW check_states",
+            "TRIGGER access_accepted",
+            "TRIGGER access_skipped",
+            "TRIGGER access_done",
+            "VIEW accepted_tasks",
+            "VIEW task_results",
+            "VIEW phase_facts",
+            "VIEW left_out_now",
+            "VIEW step_results",
+            "VIEW unfinished_reviews",
+        ] {
+            place.rows(&format!("DROP {old}"));
+        }
+        for (table, columns) in [
+            ("phases", "parallel"),
+            ("runs", "approved_by"),
+            ("beforehand", "exact_models lost_phase"),
+            (
+                "beforehand_phases",
+                "review_rounds retired unidentified keep_model agent person model effort",
+            ),
+        ] {
+            for column in columns.split_whitespace() {
+                place.rows(&format!("ALTER TABLE {table} DROP COLUMN {column}"));
+            }
+        }
+        place.rows("PRAGMA user_version=96");
+        assert_eq!(place.number("PRAGMA user_version"), Some(96));
+        world.start();
+        let host = world.host();
+        assert_eq!(
+            world.place().number(
+                "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='limits_account'"
+            ),
+            Some(1)
+        );
+        if way == "answer" {
+            let shown = host.until_status(&task, BUILD, "asks");
+            let (path, mut body) = answer_and_go_on(host, &shown);
+            host.choose(&mut body["continues"], CLAUDE);
+            body["continues"]["asks"] = phase(&shown, BUILD)["run"]["asks"].clone();
+            host.tap(&path, &body);
+        } else if way != "interrupt" {
+            // Even after its limit a Claude plan still needs this tap.
+            let shown = host.until_status(&task, BUILD, "stopped");
+            let (path, mut body) = resume(&shown, BUILD);
+            host.choose(&mut body, CLAUDE);
+            body["asks"] = json!({"model":"opus"});
+            host.tap(&path, &body);
+        }
+        world.until_began(&[CLAUDE, CLAUDE]);
+        let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+        assert!(launch.contains("--resume\0"), "{way}: {launch:?}");
+        assert!(
+            launch.contains("--model\0claude-opus-5-6\0"),
+            "{way}: {launch:?}"
+        );
+        assert!(!launch.contains("\0opus\0"), "{way}");
     }
 }
 
@@ -980,5 +1182,195 @@ fn an_interrupt_lets_the_agent_that_the_owner_named_go_on_once() {
         }
         world.nothing_more_begins(&expected, what);
         assert_eq!(world.runs(), Some(runs), "{what}");
+    }
+}
+
+#[test]
+fn one_approval_names_a_claude_plan_only_for_the_review() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.draft_task(&world.project, "Quiet hours", SMALL_CHANGE, DESIGN);
+    let shown = host.task(&task);
+    let mut body = approval(&shown);
+    let mut starts = starts_itself(host, &shown, BUILD);
+    starts["phases"] = seen_phases(&shown, &[BUILD, "Verify", "Review"]).into();
+    starts["agents"] = json!([{
+        "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,
+        "signedIn":host.signed_in(CLAUDE)
+    }]);
+    let choices = [BUILD, "Verify", "Review"].map(|step| {
+        json!({
+            "phaseId":phase(&shown,step)["id"], "accountId":STAND_IN,"source":"task"
+        })
+    });
+    starts["choices"] = json!(choices);
+    body["startsItself"] = starts;
+    let path = format!("/api/tasks/{task}/approve");
+    // The list still says the task agent, but the start would use another account.
+    let (_, why) = host.refused(&path, &body);
+    assert!(why.contains("Who would start a step"), "{why}");
+    body["startsItself"]["choices"][2] = json!({
+        "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,"source":"owner"
+    });
+    body["startsItself"]["choices"]
+        .as_array_mut()
+        .unwrap()
+        .swap(1, 2);
+    host.tap(&path, &body);
+    world.until_began(&[STAND_IN]);
+    world.is_done(&task, BUILD);
+    world.until_began(&[STAND_IN, STAND_IN]);
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    let asked = host.tap("/api/accounts/claude/ask", &json!({}));
+    assert_eq!(asked["account"]["available"], false);
+    world.is_done(&task, "Verify");
+    let waits = &host.task(&task)["startsItself"];
+    assert_eq!(waits["holds"], true, "{waits}");
+    assert!(
+        text(&waits["says"]).contains("Waits until you are signed in"),
+        "{waits}"
+    );
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Waits until you are signed in")
+    );
+    world.signs_in("anna");
+    // No account or task page is open. Only the Host can notice.
+    world.until_began(&[STAND_IN, STAND_IN, CLAUDE]);
+    world.is_done(&task, "Review");
+    assert_eq!(world.runs(), Some(3));
+}
+
+#[test]
+fn a_model_of_the_unused_task_agent_cannot_hold_back_a_step() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.draft_task(&world.project, "Quiet hours", SMALL_CHANGE, DESIGN);
+    let shown = host.task(&task);
+    let mut body = approval(&shown);
+    let mut starts = starts_itself(host, &shown, BUILD);
+    let id = &phase(&shown, BUILD)["id"];
+    starts["accountId"] = CLAUDE.into();
+    starts["signedIn"] = host.signed_in(CLAUDE);
+    starts["asks"] = json!({"model":"opus"});
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    assert_eq!(
+        host.tap("/api/accounts/claude/ask", &json!({}))["account"]["available"],
+        false
+    );
+    starts["agents"] =
+        json!([{"phaseId":id,"accountId":STAND_IN,"signedIn":host.signed_in(STAND_IN)}]);
+    starts["choices"] = json!([{"phaseId":id,"accountId":STAND_IN,"source":"owner"}]);
+    body["startsItself"] = starts;
+    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    world.until_began(&[STAND_IN]);
+    world.is_done(&task, BUILD);
+    assert_eq!(world.runs(), Some(1));
+}
+
+#[test]
+fn a_signed_out_retry_needs_the_owner_while_no_agent_works() {
+    let world = World::new();
+    let host = world.host();
+    let task = world.task("Retry after sign-in");
+    let shown = host.task(&task);
+    let (path, mut yes) = by_itself(host, &shown, CLAUDE, &[BUILD]);
+    yes["tries"] = 1.into();
+    host.tap(&path, &yes);
+    world.until_began(&[CLAUDE]);
+    world.asks(&task, BUILD, "get_brief", &json!({}));
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    world.ends();
+    let stopped = host.until_status(&task, BUILD, "stopped");
+    let next = &phase(&stopped, BUILD)["tries"]["next"];
+    assert_eq!(next["is"], "owner", "{next}");
+    let inbox = host.get("/api/inbox");
+    let item = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["taskId"] == task)
+        .unwrap();
+    assert_eq!(item["section"], "needs_you", "{item}");
+    assert_eq!(item["detail"], next["says"]);
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Waits until you are signed in")
+    );
+    world.signs_in("anna");
+    world.until_began(&[CLAUDE, CLAUDE]);
+    world.ends();
+}
+
+#[test]
+fn a_hand_in_waits_for_the_commands_claude_reported() {
+    let refused = "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied";
+    let reason = "Claude Code can't run commands on this computer. Choose another tool.";
+    for (failed, delayed) in [(true, false), (true, true), (false, true)] {
+        let mut world = World::new();
+        let file = world.place().path("agent.sh");
+        let original = fs::read_to_string(&file).unwrap();
+        let mut steps = String::new();
+        for id in ["one", "two"] {
+            let began = json!({"type":"assistant","message":{"content":[{
+                "type":"tool_use","id":id,"name":"Bash","input":{"command":"make test"}
+            }]}});
+            let ended = json!({"type":"user","message":{"content":[{
+                "type":"tool_result","tool_use_id":id,"is_error":id=="one" || failed,"content":refused
+            }]}});
+            steps.push_str(&format!("echo '{began}'\n"));
+            if delayed && id == "two" {
+                steps.push_str(&original);
+            }
+            steps.push_str(&format!("printf '%s\\n' '{ended}'\n"));
+        }
+        if delayed {
+            steps.push_str(original.split_once('\n').unwrap().1);
+        } else {
+            steps.push_str(&original);
+        }
+        fs::write(file, steps).unwrap();
+        let task = world.task("Test the change");
+        world.starts(&task, BUILD, CLAUDE);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let shown = world.host().task(&task);
+        let place = world.place();
+        let result = std::thread::scope(|scope| {
+            let hand_in = scope.spawn(|| {
+                call(
+                    place,
+                    phase(&shown, BUILD),
+                    "finish_phase",
+                    &json!({"summary":"All tests pass","gaps":[]}),
+                )
+            });
+            if delayed {
+                sleep(Duration::from_millis(300));
+                assert!(
+                    !hand_in.is_finished(),
+                    "still waiting for the second command"
+                );
+                world.ends();
+            }
+            hand_in.join().unwrap()
+        });
+        if failed {
+            assert_eq!(result.unwrap_err(), reason);
+            world.host().until_status(&task, BUILD, "stopped");
+            world.again();
+            let after = world.host().task(&task);
+            let one = phase(&after, BUILD);
+            assert_eq!(one["status"], "stopped", "{one}");
+            assert_eq!(one["run"]["ending"], "failed", "{one}");
+            assert_eq!(one["run"]["detail"], reason, "{one}");
+        } else {
+            result.unwrap();
+            world.ends();
+            world.host().until_status(&task, BUILD, "result");
+        }
     }
 }
