@@ -1039,14 +1039,27 @@ fn a_flag_left_behind_is_told_once_it_is_open_and_also_after_its_task_was_droppe
     first_look_is_over(&shop);
     host.stop();
     goes_back(&shop);
-    let host = shop.host();
+    let (at, hold) = Hold::at(&shop.place, "read a flag left behind");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
     agrees_to_kinds_again(&shop, &host);
     assert_eq!(until_told(&host, 0), [""; 0], "nobody has it");
+
+    // Another look saw it off. Somebody opens it before Orchard saves that answer.
+    hold.on();
+    shop.waits(HOUR);
+    hold.until_there();
+    let before = shop.now();
     opens_by_hand(&shop);
     shop.passes(HOUR, 0.4);
+    hold.go_on();
     let told = until_told(&host, 1);
     assert!(told[0].contains("20% have it."), "{told:?}");
     assert!(!told[0].contains("dropped"), "{told:?}");
+    let read_to = shop.place.number("SELECT read_to FROM rollouts").unwrap();
+    assert!(
+        read_to <= before,
+        "measurements since it opened still count"
+    );
 
     let shown = host.task(&task);
     host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
