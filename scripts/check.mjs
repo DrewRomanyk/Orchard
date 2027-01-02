@@ -332,7 +332,7 @@ if (flags.mac) {
 
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
 else leftOut.push("Contracts");
-for (const name of need.kinds) step(`Artifact type: ${name}`, [process.execPath, `artifact-types/${name}/check.mjs`], { isBrief });
+for (const name of need.kinds) step(`Kind: ${name}`, [process.execPath, `artifact-types/${name}/check.mjs`], { isBrief });
 const still = EVERY_KIND.filter(name => !need.kinds.includes(name));
 if (still.length > 0) leftOut.push(`The own tests of the artifact types ${still.join(", ")}`);
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });

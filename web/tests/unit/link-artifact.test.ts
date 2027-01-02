@@ -5,7 +5,7 @@ import type { ActsThen, ArtifactSummary, Kind, Project } from "../../src/api/typ
 import { asFound, classifyAddress, knownForProject, linkMeaning, matchKinds, mayKnow, shortKindName } from "../../src/ui/linkArtifact.ts";
 
 const makeKind = (id: string, title: string, icon: string | undefined, finds: Kind["finds"], agreed = true): Kind => ({
-  id, title, version: "1.0.0", description: "", folder: "/kinds", own: true, command: "node ./main.mjs", reaches: [], shown: "s1",
+  id, title, version: "1.0.0", description: "", folder: "/artifact-types", own: true, command: "node ./main.mjs", reaches: [], shown: "s1",
   finds, fields: [], entries: [], events: [], actions: [], moments: [], creates: false, hasPanel: false, contains: false, changed: [],
   people: [], everyone: false, uses: [], settings: [], ...(agreed && { agreedAt: "2026-12-20T00:00:00Z" }), ...(icon !== undefined && { icon }),
 });

@@ -197,7 +197,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const color = (word: string) => examples.getByText(word, { exact: true }).evaluate((el) => getComputedStyle(el).color);
     const added = await color("+ Added"), removed = await color("− Removed");
     const failed = await color("Failed"), needs = await color("Needs you"), working = await color("Working");
-    for (const address of ["settings/appearance", "work", "needs-you", "kinds", "tasks/t-late?show=changes", "tasks/t-late?show=checks", "tasks/t-aside", "tasks/t-replay?show=design"]) {
+    for (const address of ["settings/appearance", "work", "needs-you", "artifact-types", "kinds", "tasks/t-late?show=changes", "tasks/t-late?show=checks", "tasks/t-aside", "tasks/t-replay?show=design"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main [aria-busy=true]").filter({ visible: true })).toHaveCount(0);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();

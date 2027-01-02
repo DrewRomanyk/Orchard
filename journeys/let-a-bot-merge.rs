@@ -188,7 +188,7 @@ fn a_delayed_503_without_a_visible_comment_never_orders_a_second_merge() {
 
 fn one_order_after_a_lost_answer(number: u32) {
     let doors = Doors::demo();
-    let kind = doors.file("kinds").join("pull-request");
+    let kind = doors.file("artifact-types").join("pull-request");
     // Keep the demo's reads. Exercise the real writer with a gateway that loses the
     // answer after recording the comment, before the bot has posted a job.
     let github = kind.join("github.mjs");

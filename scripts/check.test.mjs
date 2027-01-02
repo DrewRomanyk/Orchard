@@ -87,6 +87,7 @@ test("the flag-file checks for concurrent saves run once in each Linux plan", ()
   const file = "artifact-types/flag-file/main.py";
   for (const plan of [changed("linux", file), compared("linux", [file], "--quick", "HEAD"), list("linux", "--browser")]) {
     assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.steps["Kind: flag-file"], /artifact-types\/flag-file\/check\.mjs$/);
     assert.equal(plan.said.split("artifact-types/flag-file/check.mjs").length - 1, 1, plan.said);
     assert.doesNotMatch(plan.leftOut, /own tests of the artifact types .*flag-file/);
   }
