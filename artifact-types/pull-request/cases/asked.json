@@ -813,7 +813,7 @@
           }
         }
       ],
-      "events": ["approved","requested"]
+      "events": ["approved","requested","requested"]
     },
     {
       "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
