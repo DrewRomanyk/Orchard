@@ -75,7 +75,7 @@ pub(super) struct Asked {
     pub id: Option<String>,
     pub theirs: String,
     pub version: String,
-    /// The action of the kind that its program gets.
+    /// The action of the artifact type that its program gets.
     pub runs: String,
     pub did_it: bool,
     /// See [`Effective::only_asks`].
@@ -427,7 +427,7 @@ impl Orchard {
                 }
                 Ok(())
             };
-            // A kind that never asks can write as soon as it starts.
+            // An artifact type that never asks can write as soon as it starts.
             if matches!(asked.last, Last::Rollout(_) | Last::Rule(_))
                 && immediate
                 && let Err(why) = decide(false)
@@ -552,7 +552,7 @@ impl Orchard {
         let Some(id) = id else {
             return Ok(Finished::Overtaken);
         };
-        fault::point("a kind did it");
+        fault::point("an artifact type did it");
         self.keep_end(&id, acted, only_asks)
             .await
             .map(Finished::Sent)
@@ -600,7 +600,7 @@ impl Orchard {
         Ok(kept.and_then(|kept| kept.made))
     }
 
-    /// The last Host ended while these ran. If their kind can say whether they happened, it is asked
+    /// The last Host ended while these ran. If their artifact type can say whether they happened, it is asked
     /// once, which changes nothing outside.
     pub(super) async fn settle_cut_off(&self) -> Reply<()> {
         let why = "Orchard ended before its program had answered.";
@@ -619,7 +619,7 @@ impl Orchard {
             else {
                 continue;
             };
-            // Another version of the kind can mean something else with the same words.
+            // Another version of the artifact type can mean something else with the same words.
             if known.digest != one.digest || !action.did_it {
                 continue;
             }
@@ -690,7 +690,7 @@ impl Orchard {
     }
 }
 
-/// Each with what the owner can still do about it, in the words of its kind.
+/// Each with what the owner can still do about it, in the words of its artifact type.
 pub(super) fn actions_here(
     known: Option<&Arc<Known>>,
     there: &store::ArtifactView,
@@ -716,7 +716,7 @@ pub(super) fn actions_here(
     shown.collect()
 }
 
-/// The words of the kind for exactly this one, as the owner reads them before the yes.
+/// The words of the artifact type for exactly this one, as the owner reads them before the yes.
 pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>) -> ActionWords {
     let inputs = action.all_inputs();
     let filled = |text: &str| filled(text, &inputs, input);
@@ -731,7 +731,7 @@ pub(super) fn words(action: &Effective, input: &Values, acts_as: Option<String>)
     }
 }
 
-/// Whether anybody can do it, such as after the kind lost what it needs.
+/// Whether anybody can do it, such as after the artifact type lost what it needs.
 pub(super) fn can_happen(action: &Effective) -> Reply<()> {
     match &action.rests {
         None => Ok(()),

@@ -37,7 +37,7 @@ fn field(name: &str, test: Test) -> Vec<Condition> {
     }]
 }
 
-/// Its kind can tell all that a merge needs.
+/// Its artifact type can tell all that a merge needs.
 fn kind() -> OfKind {
     let mut kind = outside::letters("files");
     let fields = [
@@ -68,7 +68,7 @@ fn kind() -> OfKind {
         no_checks: field("checks", Test::Is(Value::Text("none".into()))),
         reviewed: field("approvals", Test::AtLeast(1.0)),
     });
-    // Nothing acts at a pull request whose kind cannot tell whether it is a draft.
+    // Nothing acts at a pull request whose artifact type cannot tell whether it is a draft.
     kind.draft = Some(DraftOf {
         field: "draft".into(),
         ever: "was_draft".into(),
@@ -78,7 +78,7 @@ fn kind() -> OfKind {
     kind
 }
 
-/// The same for a kind that says nothing about a merge.
+/// The same for an artifact type that says nothing about a merge.
 fn silent() -> OfKind {
     OfKind {
         merge: None,
@@ -214,7 +214,7 @@ impl Change {
         Ok((ids.link, ids.artifact))
     }
 
-    /// Another kind knows something at this address, and the owner lets Orchard merge that by itself too.
+    /// Another artifact type knows something at this address, and the owner lets Orchard merge that by itself too.
     async fn by_another_kind(&self, link: &str) -> Result<String> {
         self.lets("card").await?;
         let mut new = outside::letter("card-7", &self.task);
@@ -222,7 +222,7 @@ impl Change {
         Ok(outside::link(&self.desk.store, "home", new).await?.artifact)
     }
 
-    /// Another one of the same kind.
+    /// Another one of the same artifact type.
     async fn letter(&self, theirs: &str, link: &str) -> Result<String> {
         let mut new = outside::letter(theirs, &self.task);
         new.link = Some(link);
@@ -254,7 +254,7 @@ impl Change {
         Ok(())
     }
 
-    /// What the kind of that one says about the change, which can tell all of it.
+    /// What the artifact type of that one says about the change, which can tell all of it.
     async fn card_reads(&self, card: &str, look: Look) -> Result<()> {
         let mut look = look;
         look.link = Some(ADDRESS.to_uppercase());
@@ -543,7 +543,7 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
         UPDATE artifact_links SET phase=(SELECT id FROM phases WHERE position=1)";
     change.sql(by_hand).await?;
     assert_eq!(change.by_rule().await?, over);
-    // Another kind knows it too, and the owner linked that one to the whole task.
+    // Another artifact type knows it too, and the owner linked that one to the whole task.
     let card = change.by_another_kind(ADDRESS).await?;
     change.card_reads(&card, good("one")).await?;
     let first = std::mem::replace(&mut change.id, card.clone());
@@ -792,7 +792,7 @@ async fn a_hold_on_one_change_holds_no_other() -> Result<()> {
     change.rests_as(Merging::Held, "the first one").await
 }
 
-/// Two kinds know the same pull request. A hold is about the change, whoever would merge it.
+/// Two artifact types know the same pull request. A hold is about the change, whoever would merge it.
 #[tokio::test]
 async fn a_hold_counts_for_everything_that_knows_the_same_change() -> Result<()> {
     let change = Change::open().await?;
@@ -838,7 +838,7 @@ async fn a_hold_counts_for_everything_that_knows_the_same_change() -> Result<()>
     Ok(())
 }
 
-/// Only one of the two kinds can tell. What it said last counts for the other one, until nobody asks it.
+/// Only one of the two artifact types can tell. What it said last counts for the other one, until nobody asks it.
 #[tokio::test]
 async fn what_one_kind_knows_about_a_hold_counts_for_the_other_one() -> Result<()> {
     let mut change = Change::open().await?;
@@ -1551,7 +1551,7 @@ impl Change {
             By::Bot => {
                 self.action = "comment";
                 let mut comment = outside::as_the_kind_has_it(self.action, "files");
-                // The kind declares that this command merges. An ordinary comment cannot confer that right.
+                // The artifact type declares that this command merges. An ordinary comment cannot confer that right.
                 comment.effect = orchard_core::effective::Effect::Merge;
                 comment
                     .fixed
@@ -1718,7 +1718,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change
         .rests_as(Merging::Unreviewed, "a yes to another change")
         .await?;
-    // Another kind still says where it was before its repository moved, and it is the same change.
+    // Another artifact type still says where it was before its repository moved, and it is the same change.
     let card = change.by_another_kind(OTHER).await?;
     change.at(&card, OTHER, unread.clone()).await?;
     change.at(&change.id, MOVED, unread.clone()).await?;
@@ -1728,7 +1728,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         .await?;
     change.id = own;
     change.at(&change.id, OTHER, unread.clone()).await?;
-    // Then the other kind names the first pull request, which Orchard has not linked. So it stays with this one
+    // Then the other artifact type names the first pull request, which Orchard has not linked. So it stays with this one
     // for now, and this one is none of the first change for that.
     let not_there = format!(
         "UPDATE sendings SET artifact=NULL WHERE id='s-1';
@@ -1737,7 +1737,10 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change.sql(&not_there).await?;
     change.at(&card, ADDRESS, unread).await?;
     change
-        .rests_as(Merging::Unreviewed, "a yes to where the other kind is now")
+        .rests_as(
+            Merging::Unreviewed,
+            "a yes to where the other artifact type is now",
+        )
         .await?;
     // Its address says of which change it is, also before Orchard links what it sent.
     change
@@ -2441,7 +2444,7 @@ async fn checks_of_orchard_replace_none_that_failed_elsewhere() -> Result<()> {
     Ok(())
 }
 
-/// The program of a kind proposes a merge once the work is accepted. While somebody holds it, Home stays
+/// The program of an artifact type proposes a merge once the work is accepted. While somebody holds it, Home stays
 /// quiet about that.
 #[tokio::test]
 async fn what_a_kind_proposes_waits_as_long_as_the_hold() -> Result<()> {
@@ -2463,7 +2466,7 @@ async fn what_a_kind_proposes_waits_as_long_as_the_hold() -> Result<()> {
     change.reads(&good("one")).await?;
     assert_eq!(change.at_home().await?, 1);
 
-    // Orchard did not write down what an older one does. Its kind tells with the next look.
+    // Orchard did not write down what an older one does. Its artifact type tells with the next look.
     change.hold().await?;
     for (action, input, there) in [
         (MERGE, "{}", 0),

@@ -332,7 +332,7 @@ enum RuleTarget<'a> {
 }
 
 impl Store {
-    /// Saved rules that cannot be read from the current kind. Before opening,
+    /// Saved rules that cannot be read from the current artifact type. Before opening,
     /// the task and repository are known but there is no artifact to link yet.
     pub async fn unchecked_after_opening(
         &self,

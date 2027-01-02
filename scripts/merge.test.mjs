@@ -1382,7 +1382,7 @@ test("queue requires all guards, an explicit pass on the group and a Mac for sta
 
 test("the live queue pins the jobs at both reads and leaves the whole status for main", () => {
   const head = pull({ "docs/read.md": "An example.\n" }), group = groupOf(head);
-  for (const dir of ["web/tests/browser", "kinds"]) mkdirSync(join(repo, dir), { recursive: true });
+  for (const dir of ["web/tests/browser", "artifact-types"]) mkdirSync(join(repo, dir), { recursive: true });
   const before = gate("before", group, {}, "affected");
   assert.equal(before.status, 0, before.said);
   const jobs = passed(group.head_sha);
@@ -1467,7 +1467,7 @@ test("two groups can be requested separately, and the last job accepts a live pa
 test("a reviewer requirement survives the earlier group landing during the check", () => {
   const { group, parent } = two({ "docs/one.md": "one" }, { "docs/two.md": "two" });
   change(now => now.pulls[1].comments[0].body = now.pulls[1].comments[0].body.replace("data, rights", "data"));
-  for (const dir of ["web/tests/browser", "kinds"]) mkdirSync(join(repo, dir), { recursive: true });
+  for (const dir of ["web/tests/browser", "artifact-types"]) mkdirSync(join(repo, dir), { recursive: true });
   const before = gate("before", group, {}, "affected"), jobs = passed(group.head_sha);
   assert.equal(before.status, 0, before.said);
   Object.assign(jobs.review.outputs, Object.fromEntries(before.output.trim().split("\n").map(line => line.split(/=(.*)/))));

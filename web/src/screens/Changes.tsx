@@ -164,7 +164,7 @@ function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): Reac
   return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.byChecks ? "Orchard" : decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : result.checksFirst ? "Orchard looks at its checks" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
 }
 
-/** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */
+/** Of so many fields only those that an artifact type has an opinion about. The rest stands with the artifact itself. */
 const MOST = 6;
 
 /** The pull request as GitHub has it. */

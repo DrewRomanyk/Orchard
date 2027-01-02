@@ -278,13 +278,13 @@ function PlanOf({ plan: { flag, steps, says, missing, cleanUp }, children }: { p
   );
 }
 
-/** What the owner read of each. What its kind does is known once nothing is missing, and only then there is a yes. */
+/** What the owner read of each. What its artifact type does is known once nothing is missing, and only then there is a yes. */
 export const readPlans = (plans: { says: string; shown?: string | undefined; before?: string | undefined }[], readers: (Takes | undefined)[] = []): ReadPlan[] => plans.map(({ says, shown, before }, i) => {
   const reader = readers[i];
   return { says, shown: shown ?? "", ...(before !== undefined && { before }), ...(reader && { reader: { accountId: reader.accountId, ...sentAsks(reader) } }) };
 });
 
-/** Before nothing is missing any more nobody knows what its kind does. That is what the owner waits for, and no news. */
+/** Before nothing is missing any more nobody knows what its artifact type does. That is what the owner waits for, and no news. */
 const whatItDoes = (was: ReadPlan[], now: ReadPlan[]) =>
   was.length === now.length && was.every(({ says, shown, before }, i) => says === now[i]!.says && (shown === "" || (shown === now[i]!.shown && before === now[i]!.before))) ? undefined : "what Orchard would do with the flag";
 

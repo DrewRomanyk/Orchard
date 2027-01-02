@@ -2683,7 +2683,7 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
-/// Only a kind can open something without a tap, so this has a project whose kind does that.
+/// Only an artifact type can open something without a tap, so this has a project whose artifact type does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
     let orchard = Orchard::start(&desk.place);
@@ -2818,10 +2818,10 @@ fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
-/// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
+/// Artifact types, artifacts and rules, with a program that sometimes does not know what it did.
 fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let outside = switch::Outside::new();
-    outside.rewrite("kind.json", |text| {
+    outside.rewrite("artifact-type.json", |text| {
         let mut kind: Value = serde_json::from_str(&text).unwrap();
         kind["place"] = json!({ "title": "Shop", "example": "cafe" });
         let base = kind["actions"][0].clone();
@@ -3076,7 +3076,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     // Orchard replaces only its own copies, so this one has another name.
     let mine = outside.place.path("mine");
     fs::create_dir(&mine).unwrap();
-    for file in ["kind.json", "main.mjs"] {
+    for file in ["artifact-type.json", "main.mjs"] {
         let text = fs::read_to_string(outside.kind(file)).unwrap();
         fs::write(
             mine.join(file),

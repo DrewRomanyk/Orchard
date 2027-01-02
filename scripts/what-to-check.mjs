@@ -12,9 +12,9 @@ export const EVERY_SPEC = [
   "panel",
 ];
 
-/** The kinds that have tests of their own, in `check.mjs` of their folder. */
-export const EVERY_KIND = readdirSync(new URL("../kinds", import.meta.url))
-  .filter(name => existsSync(new URL(`../kinds/${name}/check.mjs`, import.meta.url)));
+/** The artifact types that have tests of their own, in `check.mjs` of their folder. */
+export const EVERY_KIND = readdirSync(new URL("../artifact-types", import.meta.url))
+  .filter(name => existsSync(new URL(`../artifact-types/${name}/check.mjs`, import.meta.url)));
 
 /** The Rust tests that read files of the page. Nothing else in Rust can break when only those change. */
 export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--lib", "--test", "contract", "--test", "sign-in"];
@@ -40,8 +40,8 @@ const TABLE = [
   // `check-repo.mjs` looks at every page, and it always runs.
   [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
 
-  // The page's mock reads the kinds as they are, in every test.
-  [/^kinds\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: EVERY_SPEC })],
+  // The page's mock reads the artifact types as they are, in every test.
+  [/^(?:artifact-types|kinds)\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: EVERY_SPEC })],
 
   // The policy of the frame and Orchard's own lines in it, which the mock sends too.
   [/^crates\/host\/src\/panel/, { killed: true, web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],

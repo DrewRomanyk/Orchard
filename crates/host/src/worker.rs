@@ -63,7 +63,7 @@ async fn call<D: WorkerDesk>(
             "This run has no such tool.",
         ));
     };
-    let arguments = schema::whole_numbers(arguments);
+    let arguments = current_names(tool, schema::whole_numbers(arguments));
     let mut contract = tool.contract();
     if tool == Tool::ProposeTasks {
         // The contract counts only exceptions. Check every submitted entry
@@ -86,6 +86,19 @@ async fn call<D: WorkerDesk>(
     }
     let told = perform(desk, &worker, call.as_str(), tool, arguments).await?;
     Ok(Json(said(told, tool, worker.role)))
+}
+
+// A worker may still have the old tool list. Leave both keys in place if it
+// sends both, so the same schema check refuses the ambiguous selection.
+fn current_names(tool: Tool, mut arguments: Value) -> Value {
+    if tool == Tool::LinkArtifact
+        && let Some(fields) = arguments.as_object_mut()
+        && !fields.contains_key("artifactType")
+        && let Some(old) = fields.remove("kind")
+    {
+        fields.insert("artifactType".into(), old);
+    }
+    arguments
 }
 
 /// What a tool answers that only reads. An agent tool can cut a long answer in the middle and
@@ -356,6 +369,25 @@ mod tests {
     use crate::desk::*;
 
     #[test]
+    fn an_old_selector_has_the_same_checks() {
+        let old = json!({"names":"x", "role":"test", "kind":"example/ticket"});
+        assert_eq!(current_names(Tool::RequestHelp, old.clone()), old);
+        let link = Tool::LinkArtifact;
+        let now = current_names(link, old.clone());
+        assert_eq!(schema::check(&link.contract(), &now), Ok(()));
+        assert_eq!(
+            read::<LinkOutside>(now).unwrap().kind.as_deref(),
+            Some("example/ticket")
+        );
+        for bad in [
+            json!({"names":"x", "role":"test", "kind":42}),
+            json!({"names":"x", "role":"test", "kind":"a", "artifactType":"b"}),
+        ] {
+            assert!(schema::check(&link.contract(), &current_names(link, bad)).is_err());
+        }
+    }
+
+    #[test]
     fn every_ending_and_every_answer_or_proposal_checks_the_commands() {
         let others = [
             "propose_tasks",
@@ -521,7 +553,7 @@ mod tests {
         fits::<LinkOutside>(
             Tool::LinkArtifact,
             json!({
-                "names": "https://shop.test/pull/12", "kind": "example/switch-file", "role": "Our work",
+                "names": "https://shop.test/pull/12", "artifactType": "example/switch-file", "role": "Our work",
                 "task": "t-1", "wants": [{"event": "test_failed", "how": "wake"}], "onlyThisPhase": true,
             }),
         );

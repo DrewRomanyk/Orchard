@@ -252,7 +252,7 @@ words! {
     /// - `lead_asks`: this Lead never starts by itself, as the owner chose.
     /// - `check_sign_in`: check the sign-in in the Lead setting.
     enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, CheckSignIn, }
-    /// `artifact` is news of a linked artifact, in the words of its kind and of others.
+    /// `artifact` is news of a linked artifact, in the words of its artifact type and of others.
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, Artifact, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -1261,7 +1261,7 @@ sent! {
         id: Id,
         title: String,
         ;
-        /// What is different after it, in the words of its kind.
+        /// What is different after it, in the words of its artifact type.
         changes: String,
         artifact_id: Id,
         /// The title of that.
@@ -1528,7 +1528,7 @@ sent! {
         before_yes: bool,
         /// The save whose files it has, as in `PhaseResult.commit`.
         work: String,
-        /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
+        /// It is open, and an artifact type that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
         /// The right of the owner that sent it without a tap, in the words that they said yes to.
@@ -2496,7 +2496,7 @@ sent! {
         questions: i64,
         /// Of `approve_design`, if nobody reviewed the newest version.
         unreviewed: Unreviewed,
-        /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
+        /// Why somebody proposed the action, in the words of an agent or an artifact type. Show it as a quote.
         why: String,
         /// What the worker said or did last, while it is at work.
         step: LatestStep,
@@ -2535,7 +2535,7 @@ sent! {
         /// How many runs wait until the owner looked for an agent that a plugin started.
         /// `GET /api/left-runs` has them.
         left_runs: i64,
-        /// The kinds of artifacts whose files changed since the owner agreed, while something of them is
+        /// The artifact types whose files changed since the owner agreed, while something of them is
         /// linked. `GET /api/kinds` has them.
         kinds: Vec<Id>,
         /// The projects in which a message to the Lead waits for a tap of the owner, because
@@ -3444,7 +3444,7 @@ sent! {
         /// What one reads now at the pull request that it goes onto. This tap does not change it, so
         /// say that the owner should look if it still fits.
         stays: StaysThere,
-        /// How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+        /// How the artifact type in `sends.becomes` opens it, with everything that the owner changed about that
         /// for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
         /// change it. Absent if GitHub's program `gh` opens it, or if it is open already.
         create: KindAction,
@@ -3515,7 +3515,7 @@ sent! {
     }
 
     struct CreateChoice {
-        /// The account, the kind and exactly what the actions in the sentence do.
+        /// The account, the artifact type and exactly what the actions in the sentence do.
         shown: String,
         who: WhoMay,
         draft: bool,
@@ -3647,23 +3647,23 @@ pub struct Sends {
     /// too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands_on: Option<String>,
-    /// The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+    /// The artifact type whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
     /// this opens nothing new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub becomes: Option<Becomes>,
 }
 
-/// Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
-/// kind counts for it.
+/// Once it is open, the task has it as an artifact of this artifact type, and whatever the owner chose for that
+/// artifact type counts for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Becomes {
     pub kind_id: Id,
     pub title: String,
-    /// The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already.
+    /// The program of the artifact type opens it. Otherwise GitHub's program `gh` does, or it is open already.
     pub opens: bool,
-    /// Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`.
+    /// Stands for how that artifact type opens it there, so a yes is one to exactly that. Only with `opens`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
     /// What a rule of the owner lets happen there without another tap.
@@ -4034,8 +4034,8 @@ received! {
         host: String,
         repository: String,
         branch: String,
-        /// Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
-        /// the only kind that can, and otherwise `gh`.
+        /// Who opens its pull requests: the ID of an artifact type that can, or `gh`. Absent lets Orchard take
+        /// the only artifact type that can, and otherwise `gh`.
         opens: Option<String>,
     }
 

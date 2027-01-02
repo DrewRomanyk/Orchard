@@ -247,7 +247,7 @@ const ALLOWED: [Allowed; 27] = [
         ends: "UPDATE logs_go_to SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
-    // It can have a rule in it, and that would count again with the next yes to the kind.
+    // It can have a rule in it, and that would count again with the next yes to the artifact type.
     Allowed {
         table: "kind_overrides",
         columns: &["ended_by", "ended_at"],

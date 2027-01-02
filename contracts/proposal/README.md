@@ -45,7 +45,7 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 ```json
 { "requestId": "r1", "proposal": 4, "base": "main", "flags": [],
-  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude", "signedIn": "4f1c" }],
+  "starts": [{ "key": "format", "accountId": "claude", "artifactType": "claude", "signedIn": "4f1c" }],
   "usual": { "agent": { "accountId": "claude" } } }
 ```
 

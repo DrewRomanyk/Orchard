@@ -398,10 +398,10 @@ test("moving an unchanged helper below a journey test needs no repeat from the w
 function planner(t) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
-  for (const dir of ["kinds", "web/tests/browser", "journeys", "target"]) mkdirSync(join(cwd, dir), { recursive: true });
+  for (const dir of ["artifact-types", "web/tests/browser", "journeys", "target"]) mkdirSync(join(cwd, dir), { recursive: true });
   for (const name of EVERY_KIND) {
-    mkdirSync(join(cwd, "kinds", name));
-    write("kinds/" + name + "/check.mjs", "");
+    mkdirSync(join(cwd, "artifact-types", name));
+    write("artifact-types/" + name + "/check.mjs", "");
   }
   const targets = ["a", "as-a-service"].map(name => ({ name, kind: ["test"], src_path: join(cwd, "journeys", name + ".rs") }));
   const metadata = { target_directory: join(cwd, "target"), packages: [{ name: "orchard-host", targets, dependencies: [] }, { name: "orchard-packs", targets: [], dependencies: [] }] };
@@ -416,7 +416,7 @@ test("the real planner checks drafts and the combined tree, including earlier te
   write("web/tests/browser/other.spec.ts", "test('other', async () => {});\n");
   write(pages, "test('first', async () => {});\n");
   git("init", "-q");
-  const save = () => { git("add", "README.md", "web", "journeys", "kinds"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change"); return git("rev-parse", "HEAD"); };
+  const save = () => { git("add", "README.md", "web", "journeys", "artifact-types"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change"); return git("rev-parse", "HEAD"); };
   const base = save();
   git("update-ref", "refs/remotes/origin/main", base);
   write(pages, "test('first', async () => {});\ntest('another', async () => {});\n");
@@ -499,6 +499,10 @@ test("the real planner checks drafts and the combined tree, including earlier te
     const plan = { ...group, steps, repeatInputs };
     return queueResult({ plan, told: reportsFor(plan), profile: group.profile, jobs, commit: second, division: "group", base, seconds: 5, cwd });
   };
+  for (const name of EVERY_KIND) {
+    const steps = group.steps.filter(step => step.name !== "Kind: " + name);
+    assert.equal(stripped(steps, group.repeatInputs).state, "error", name);
+  }
   const fewer = group.steps.filter(step => !step.name.startsWith("Kind: "));
   assert.equal(group.steps.length - fewer.length, EVERY_KIND.length);
   assert.equal(stripped(fewer, group.repeatInputs).state, "error");
@@ -599,7 +603,7 @@ test("the contract from Rust and the store limit reach every screen, and web cha
 test("a changed reader and a removed field pass separately but the joined contract fails", t => {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
-  for (const dir of ["kinds", "web/tests/browser", "crates/host/src/types"]) mkdirSync(join(cwd, dir), { recursive: true });
+  for (const dir of ["artifact-types", "web/tests/browser", "crates/host/src/types"]) mkdirSync(join(cwd, dir), { recursive: true });
   const file = "crates/host/src/types/page.rs";
   const save = () => { git("add", "web", "crates"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change"); return git("rev-parse", "HEAD"); };
   const check = () => node(["-e", `const { readFileSync: read } = require("node:fs");
@@ -629,7 +633,7 @@ const safari = "Not tried: Safari's engine, because WebKit does not start on thi
 function pageWorker(t, changed) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
-  for (const dir of ["kinds", "web/tests/browser", "web/tests/panel", "web/node_modules"]) mkdirSync(join(cwd, dir), { recursive: true });
+  for (const dir of ["artifact-types", "web/tests/browser", "web/tests/panel", "web/node_modules"]) mkdirSync(join(cwd, dir), { recursive: true });
   const target = { name: "as-a-service", kind: ["test"], src_path: join(cwd, "journeys/as-a-service.rs") };
   const metadata = { target_directory: join(cwd, "target"), packages: [{ name: "orchard-host", targets: [target], dependencies: [] }] };
   write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
@@ -761,7 +765,7 @@ test("438 renamed Rust tests share the PR and queue jobs and require every copy"
   const names = Array.from({ length: 438 }, (_, i) => "case_" + i);
   const save = prefix => {
     write(rust, names.map(name => "#[test]\nfn " + prefix + name + "() {}\n").join(""));
-    git("add", "journeys", "kinds", "web");
+    git("add", "journeys", "artifact-types", "web");
     git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Rename");
     return git("rev-parse", "HEAD");
   };

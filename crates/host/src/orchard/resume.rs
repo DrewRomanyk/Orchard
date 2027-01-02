@@ -201,7 +201,7 @@ impl Orchard {
             let there = find(&id)?;
             let known = all
                 .named(&there.kind)
-                .expect("only approved kinds supplied");
+                .expect("only approved artifact types supplied");
             let Some(action) = known.action_at(there, &one.rule.action) else {
                 let words = super::who_may::unchecked_rules(
                     std::iter::once(one.rule.action.as_str()),

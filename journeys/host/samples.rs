@@ -2066,7 +2066,7 @@ fn new_wait() -> Value {
     json!({"on": "t2", "step": "phase", "phase": "Build", "until": "merged", "why": "w"})
 }
 
-const OVERRIDE: &str = "{\"format\": 1, \"kind\": \"example/switch-file\"}";
+const OVERRIDE: &str = "{\"format\": 1, \"artifactType\": \"example/switch-file\"}";
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
@@ -3524,12 +3524,13 @@ pub fn kind() -> Kind {
         version: s("1.0.0"),
         title: s("Switch in a file"),
         description: s("One switch of a program that stands in a JSON file on this computer."),
-        folder: s("/Users/drew/kinds/switch-file"),
+        folder: s("/Users/you/artifact-types/switch-file"),
         own: false,
         command: s("node ./main.mjs"),
         reaches: vec![s(
             "Reads and writes the files that you name, and nothing else.",
         )],
+        rename: None,
         shown: s("f1"),
         finds: vec![KindFinds {
             says: s("The full path of its file"),
@@ -3601,7 +3602,7 @@ pub fn kind() -> Kind {
 pub fn override_problem() -> OverrideProblem {
     OverrideProblem {
         at: s("Line 4, defaults, actions, set_percent"),
-        why: s("The kind has no action `set_percent`"),
+        why: s("The artifact type has no action `set_percent`"),
     }
 }
 
@@ -3664,7 +3665,7 @@ pub fn kind_action() -> KindAction {
         unprotected: Some(s(
             "“Turn it up” then happens with whatever is there when it runs.",
         )),
-        rests: Some(s("The kind has no action `set_percent`.")),
+        rests: Some(s("The artifact type has no action `set_percent`.")),
         only_you: Some(true),
         risk: Some(s("If another program writes the file, one change is lost.")),
         later: Some(KindLater {
@@ -3682,7 +3683,7 @@ pub fn kinds() -> Kinds {
             newer: Some(Box::new(kind())),
             ..kind()
         }],
-        folder: s("/Users/drew/orchard/kinds"),
+        folder: s("/Users/you/orchard/artifact-types"),
     }
 }
 
@@ -4049,7 +4050,7 @@ pub fn action_rule() -> ActionRule {
             tries: 3,
             minutes: 5,
         }),
-        rests: Some(s("The files of its kind have changed.")),
+        rests: Some(s("The files of its artifact type have changed.")),
         kept: Some(kept_for_person(KeptAt::Space)),
     }
 }

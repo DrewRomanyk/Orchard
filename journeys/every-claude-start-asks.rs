@@ -3,7 +3,7 @@
 // In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Nothing begins on somebody's Claude plan unless they said yes to that task or action, now or before.
 //! Decision 003 says why. The functions that can lead to a start are read from the code, so that a new one
-//! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
+//! fails here until somebody says which artifact type it is. Another call inside one of them is not seen. Each way
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
 

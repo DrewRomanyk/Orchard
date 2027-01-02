@@ -92,7 +92,7 @@ fn kept(said: &Said) -> (&'static str, &str) {
     }
 }
 
-/// `None` if the kind says nothing about checks at all.
+/// `None` if the artifact type says nothing about checks at all.
 fn named(said: &str, names: String) -> Option<Said> {
     Some(match said {
         "nothing" => return None,
@@ -381,7 +381,7 @@ async fn now(
         ..OfStep::only(stands)
     };
     let Some(artifact) = &sent.artifact else {
-        // The link follows at once if some kind can read it.
+        // The link follows at once if some artifact type can read it.
         return Ok(only(match waited >= QUIET {
             true => Stands::Asks(Why::CannotTell),
             false => Stands::Waits,

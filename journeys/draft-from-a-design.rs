@@ -393,8 +393,11 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
 #[test]
 fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     let (desk, orchard, project) = begun(Orchard::start);
-    // The kind knew no drafts yet when they chose that.
-    let file = desk.place.data().join("kinds/pull/kind.json");
+    // The artifact type knew no drafts yet when they chose that.
+    let file = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let knows = fs::read_to_string(&file).unwrap();
     let mut before: Value = serde_json::from_str(&knows).unwrap();
     before.as_object_mut().unwrap().remove("draft").unwrap();
@@ -887,7 +890,7 @@ fn a_no_to_one_change_leaves_the_yes_to_drafts_of_the_others() {
 /// later what the rule of that task does, so this link does.
 #[test]
 fn a_link_while_the_draft_ends_names_what_acts() {
-    let (desk, orchard, project, hold) = held("a kind did it");
+    let (desk, orchard, project, hold) = held("an artifact type did it");
     let task = drafts(&orchard, &project, "Alarms");
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
     orchard.accept(&task, "Implement", true);
@@ -1318,7 +1321,10 @@ fn a_draft_waits_for_the_agreed_kind() {
     at_github(&desk, |one| one["draft"] = false.into());
     let now = orchard.tap(&format!("{at}/look"), &json!({}));
     assert_eq!(now["afterDraft"]["still"], false);
-    let file = desk.place.data().join("kinds/pull/kind.json");
+    let file = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let before = fs::read_to_string(&file).unwrap();
     fs::write(&file, format!("{before}\n")).unwrap();
     assert!(kind(&orchard, KIND)["agreedAt"].is_null());
@@ -1333,7 +1339,10 @@ fn a_draft_waits_for_the_agreed_kind() {
 fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
     for personal in [true, false] {
         let (desk, orchard, project) = begun(Orchard::start);
-        let file = desk.place.data().join("kinds/pull/kind.json");
+        let file = desk
+            .place
+            .data()
+            .join("artifact-types/pull/artifact-type.json");
         let mut files: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         for (name, field) in [("fixed", "text"), ("amount", "number")] {
             let mut action = files["actions"][2].clone();
@@ -1919,7 +1928,7 @@ fn needing_a_person_at_the_last_permission_leaves_a_question() {
 
 /// The program asks to prepare first and then reads at its source, as the one for pull requests does.
 fn reads_before_sending(place: &Place) {
-    let file = place.data().join("kinds/pull/main.mjs");
+    let file = place.data().join("artifact-types/pull/main.mjs");
     let was = fs::read_to_string(&file).unwrap();
     let now = was.replace(
         "  case \"act\":\n",
@@ -2247,7 +2256,7 @@ fn a_broken_program_rests_then_stops_before_the_merge() {
     for before in [true, false] {
         let (desk, host, project) = begun(|place| {
             reads_before_sending(place);
-            let file = place.data().join("kinds/pull/main.mjs");
+            let file = place.data().join("artifact-types/pull/main.mjs");
             let was = fs::read_to_string(&file).unwrap();
             let at = if before {
                 r#"say({ prepareMerge: true });"#
@@ -2463,7 +2472,7 @@ fn the_release_warns_while_a_push_has_no_answer() {
 fn acceptance_names_the_merge_that_waits_for_checks() {
     let (desk, host, project) = begun(|place| {
         show_pull_request(place);
-        let path = place.data().join("kinds/pull/kind.json");
+        let path = place.data().join("artifact-types/pull/artifact-type.json");
         let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         kind["fields"].as_array_mut().unwrap().push(json!({
             "name":"checks", "title":"Checks", "type":"choice", "values":["waiting","passed"]
@@ -2593,7 +2602,7 @@ fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
 }
 
 fn show_pull_request(place: &Place) {
-    let kind = place.data().join("kinds/pull/kind.json");
+    let kind = place.data().join("artifact-types/pull/artifact-type.json");
     let mut pull: Value = serde_json::from_slice(&fs::read(&kind).unwrap()).unwrap();
     pull["icon"] = "pull_request".into();
     fs::write(kind, pull.to_string()).unwrap();
@@ -2929,7 +2938,7 @@ fn resume_lists_a_confirmed_draft_even_while_its_type_is_away() {
         assert_eq!(desk.merges(), 0);
     };
     preview();
-    let folder = desk.place.path("build/kinds/pull-request");
+    let folder = desk.place.path("build/artifact-types/pull-request");
     let away = desk.place.path("build/pull.away");
     fs::rename(&folder, &away).unwrap();
     preview();

@@ -924,7 +924,7 @@ async fn what_nobody_can_read_waits_and_then_asks() -> Result<()> {
     Ok(())
 }
 
-/// A kind that says nothing about checks, and one that nobody can read at all.
+/// An artifact type that says nothing about checks, and one that nobody can read at all.
 #[tokio::test]
 async fn where_nothing_can_tell_the_owner_is_asked() -> Result<()> {
     let why = "Nothing tells Orchard how the checks of the pull request stand.";
@@ -958,7 +958,7 @@ async fn where_nothing_can_tell_the_owner_is_asked() -> Result<()> {
     Ok(())
 }
 
-/// Such as one whose kind may not run any more.
+/// Such as one whose artifact type may not run any more.
 #[tokio::test]
 async fn one_that_failed_goes_back_also_if_nobody_ever_reads_its_words() -> Result<()> {
     let (mut trial, task) = sent(3).await?;

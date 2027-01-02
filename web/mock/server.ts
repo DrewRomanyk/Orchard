@@ -2191,7 +2191,7 @@ export class Mock {
 
   /** Tasks whose pull request becomes an artifact, as the owner read it. */
   readonly #becomes = new Set<string>();
-  /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that kind. */
+  /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that artifact type. */
   #counts(task: T.Task, upstream: T.Upstream, isThere: boolean): T.Becomes | undefined {
     const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.id);
     if (!isThere || !becomes) return becomes;
@@ -2201,10 +2201,10 @@ export class Mock {
     return counts ? { ...becomes, ...(rests && { byItself: [] }) } : undefined;
   }
 
-  /** Whether the kind can read what was opened. */
+  /** Whether the artifact type can read what was opened. */
   kindFinds = true;
 
-  /** The kind finds what was opened. */
+  /** The artifact type finds what was opened. */
   linked(task: T.Task, confirmed = true): void {
     const one = found(task.pullRequest);
     one.notLinked = false;

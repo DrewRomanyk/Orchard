@@ -1074,7 +1074,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             .await?;
     }
     if version < CREATING {
-        // An action of a kind can have the name of the right to open something.
+        // An action of an artifact type can have the name of the right to open something.
         tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
     if version < REVIEWS {

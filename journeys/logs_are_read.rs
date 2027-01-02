@@ -743,7 +743,7 @@ fn the_flag_question_keeps_the_finding_when_it_moves() {
 fn moving_log(shop: &Shop) -> (&'static str, std::path::PathBuf) {
     let kind = "cafe/dated-log";
     add_dated_source(shop, "log-file", kind);
-    let file = shop.place.data().join("kinds/dated/dated.mjs");
+    let file = shop.place.data().join("artifact-types/dated/dated.mjs");
     let code = fs::read_to_string(&file).unwrap();
     let moved = shop.path("moved");
     let check = format!(
@@ -811,7 +811,7 @@ fn the_next_flag_check_needs_no_tap_after_confirmation_or_return() {
         let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
         let task = shop.task(&host);
         let kind = links_a_flag_that_can_hang(&shop, &host, &task);
-        let file = shop.place.data().join("kinds/slow-flag/main.py");
+        let file = shop.place.data().join("artifact-types/slow-flag/main.py");
         let code = fs::read_to_string(&file).unwrap();
         let moved = shop.path("moved");
         let here = format!(

@@ -69,13 +69,13 @@ impl Service {
     fn new(place: &Place) -> Self {
         let (there, folder) = made_up_github(place);
         follows_its_branch(&there, &folder);
-        let kind = place.data().join("kinds/review");
+        let kind = place.data().join("artifact-types/review");
         fs::create_dir_all(&kind).unwrap();
-        for private in [place.data(), place.data().join("kinds")] {
+        for private in [place.data(), place.data().join("artifact-types")] {
             fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
         }
         let ours = concat!(env!("CARGO_MANIFEST_DIR"), "/../../journeys/review-service");
-        for file in ["kind.json", "main.mjs"] {
+        for file in ["artifact-type.json", "main.mjs"] {
             fs::copy(format!("{ours}/{file}"), kind.join(file)).unwrap();
         }
         fs::write(kind.join("where"), folder.to_str().unwrap()).unwrap();
@@ -592,22 +592,24 @@ fn review_loop(lost_receipt: bool) {
 /// Use the same name and permissions as the bundled reader, in a private copy beside this test's Host.
 fn review_build(place: &Place) -> PathBuf {
     let root = place.path("review-build");
-    fs::create_dir_all(root.join("kinds")).unwrap();
+    fs::create_dir_all(root.join("artifact-types")).unwrap();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for part in ["packs", "extensions"] {
         std::os::unix::fs::symlink(source.join(part), root.join(part)).unwrap();
     }
-    let folder = root.join("kinds/pull-request");
-    fs::rename(place.data().join("kinds/review"), &folder).unwrap();
-    let file = folder.join("kind.json");
+    let folder = root.join("artifact-types/pull-request");
+    fs::rename(place.data().join("artifact-types/review"), &folder).unwrap();
+    let file = folder.join("artifact-type.json");
     let mut kind: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     kind["name"] = "orchard/pull-request".into();
     kind["events"].as_array_mut().unwrap().push(json!({
         "name":"line_comment_written","says":"Somebody wrote about a line of a file",
         "when":{"entry":"line_comment"},"suggests":"wake"
     }));
-    let bundled: Value =
-        serde_json::from_str(include_str!("../kinds/pull-request/kind.json")).unwrap();
+    let bundled: Value = serde_json::from_str(include_str!(
+        "../artifact-types/pull-request/artifact-type.json"
+    ))
+    .unwrap();
     kind["actions"]
         .as_array_mut()
         .unwrap()
@@ -1508,7 +1510,7 @@ finish
         "/api/kinds/orchard%2Fpull-request/people",
         &json!({"person":"github.com/102","name":"Sam","choose":true}),
     );
-    // Both writers are chosen for the kind. Only one may ask on this task.
+    // Both writers are chosen for the artifact type. Only one may ask on this task.
     orchard.tap(
         "/api/kinds/orchard%2Fpull-request/people",
         &json!({"person":"github.com/103","name":"Sam","choose":true}),
