@@ -113,11 +113,12 @@ test("real Cargo rebuilds backdated store and Host edits, the page is fresh, and
   const script = fileURLToPath(new URL("cache.mjs", import.meta.url));
   const execute = (env, program, ...args) => execFileSync(program, args, { cwd: root, encoding: "utf8", env: {
     PATH: root + ":" + process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: "/dev/null", CARGO_INCREMENTAL: "1", CARGO_PROFILE_DEV_DEBUG: "0",
+    RUSTUP_TOOLCHAIN: process.env.RUSTUP_TOOLCHAIN, RUSTUP_HOME: process.env.RUSTUP_HOME, CARGO_HOME: file("cargo-home"),
     GITHUB_OUTPUT: file("out"), RUNNER_TEMP: file("temp"), ...env } }).trim();
   const tool = (program, ...args) => execute({}, program, ...args);
   const git = (...args) => tool("git", ...args);
   const commit = () => {
-    git("add", "Cargo.toml", "Cargo.lock", "host", "store", "web");
+    git("add", "Cargo.toml", "Cargo.lock", ".cargo", "vendor", "host", "store", "web");
     git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Fixture");
     return git("rev-parse", "HEAD");
   };
@@ -127,11 +128,17 @@ test("real Cargo rebuilds backdated store and Host edits, the page is fresh, and
     return readFileSync(file("out"), "utf8").trim();
   };
   git("init", "-q");
+  // With only workspace crates, Cargo can remove even the fingerprint and build directories.
+  write(".cargo/config.toml", '[source.crates-io]\nreplace-with="local"\n[source.local]\ndirectory="vendor"\n');
+  write("vendor/helper/Cargo.toml", '[package]\nname="helper"\nversion="1.0.0"\nedition="2024"\n');
+  write("vendor/helper/.cargo-checksum.json", '{"files":{},"package":null}');
+  write("vendor/helper/src/lib.rs", 'pub fn value(s: &str) -> &str { s }');
+  write("vendor/helper/build.rs", "fn main() {}");
   write("Cargo.toml", '[workspace]\nmembers=["store","host"]\nresolver="3"\n');
   for (const name of ["store", "host"]) write(name + "/Cargo.toml", '[package]\nname="' + name + '"\nversion="0.1.0"\nedition="2024"\n' +
-    (name === "host" ? '[dependencies]\nstore={path="../store"}\n' : ""));
+    (name === "host" ? '[dependencies]\nstore={path="../store"}\nhelper="1"\n' : ""));
   write("store/src/lib.rs", 'pub fn value() -> &\'static str { "one" }');
-  write("host/src/main.rs", 'fn main() { println!("old {}", store::value()); }');
+  write("host/src/main.rs", 'fn main() { println!("old {}", helper::value(store::value())); }');
   write("host/build.rs", "fn main() {}");
   write("web/page", "before");
   tool("cargo", "generate-lockfile", "--offline");
@@ -143,7 +150,9 @@ test("real Cargo rebuilds backdated store and Host edits, the page is fresh, and
     import { existsSync, mkdirSync, writeFileSync, copyFileSync } from "node:fs";
     if (process.argv.slice(2).join(" ") !== "run build") throw Error("Wrong part");
     if (process.env.CARGO_INCREMENTAL === "0" && existsSync("target")) throw Error("Dirty fallback");
-    execFileSync("cargo", ["build", "-q", "--locked", "--offline"]);
+    const output = execFileSync("cargo", ["build", "-q", "--locked", "--offline", "--message-format=json"], { encoding: "utf8" });
+    const artifacts = output.trim().split("\\n").map(line => JSON.parse(line)).filter(item => item.reason === "compiler-artifact");
+    writeFileSync("fresh", JSON.stringify(artifacts.filter(item => item.fresh).map(item => item.target.name)));
     copyFileSync("web/page", "page");
     mkdirSync("target/check", { recursive: true });
     writeFileSync("target/check/built.json", JSON.stringify({ commit: process.env.SHA, files: ["target/debug/host"] }));
@@ -152,7 +161,8 @@ test("real Cargo rebuilds backdated store and Host edits, the page is fresh, and
   const seed = { ...push, GITHUB_SHA: base, SHA: base };
   cache(seed, "build");
   assert.equal(tool("target/debug/host"), "old one");
-  write("target/debug/deps/dependency.rlib", "compiled");
+  const dependency = readdirSync(file("target/debug/deps")).find(name => /^libhelper-.*\.rlib$/.test(name));
+  assert(dependency);
   const name = cache(seed, "seed").slice(4);
   assert.match(name, /^[a-f0-9]{64}$/);
   assert(!existsSync(file("target/debug/host")));
@@ -178,7 +188,7 @@ esac`);
     assert.equal(result, hit ? "hit=yes" : "");
     if (hit) {
       assert(!existsSync(file("target/debug/before")));
-      assert.equal(readFileSync(file("target/debug/deps/dependency.rlib"), "utf8"), "compiled");
+      assert(existsSync(file("target/debug/deps/" + dependency)));
       assert(!existsSync(file("target/check")) && !existsSync(file("target/debug/host")));
       assert(!readdirSync(file("target/debug/.fingerprint")).some(one => /^(host|store)-/.test(one)));
       assert(readdirSync(file("target/debug/incremental")).length > 0);
@@ -187,6 +197,9 @@ esac`);
       write("target/debug/old", "must disappear");
     }
     cache({ ...env, RESTORED: hit ? "yes" : "" }, "build");
+    const fresh = JSON.parse(readFileSync(file("fresh"), "utf8"));
+    assert.equal(fresh.includes("helper"), hit);
+    assert(!fresh.includes("store") && !fresh.includes("host"));
     assert.equal(readFileSync(file("incremental"), "utf8"), hit ? "1" : "0");
     assert(!readdirSync(file("temp")).some(name => name.startsWith("restore-")));
     assert.equal(tool("target/debug/host"), expected);
