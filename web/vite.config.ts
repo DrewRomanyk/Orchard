@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, runnerImport, type UserConfig } from "vite";
-import { contract, inputs } from "./scripts/contract.ts";
+import { contract, inputs, output } from "./scripts/contract.ts";
 import { look } from "./scripts/look.ts";
 import { tailwind } from "./scripts/tailwind.ts";
 
@@ -23,9 +23,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         configureServer(server) {
           server.watcher.add(inputs);
           server.watcher.on("all", (_, file) => {
-            if (!inputs.some(input => file === input || file.startsWith(input + "/"))) return;
-            contract();
-            void server.restart();
+            if (file !== output && !inputs.some(input => file === input || file.startsWith(input + "/"))) return;
+            if (contract()) void server.restart();
           });
         },
       },

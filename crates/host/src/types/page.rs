@@ -1,6 +1,6 @@
 //! Writes the contract as TypeScript for `pnpm --dir web contract`.
 
-use std::{collections::BTreeSet, env, fs};
+use std::{collections::BTreeSet, env, fs, io::Write};
 
 use ts_rs::{Config, TS};
 
@@ -145,7 +145,10 @@ fn the_page_has_the_types_of_the_host() {
             env::var("ORCHARD_TYPES_INPUT").ok().as_deref()
         );
         let file = env::var_os("ORCHARD_TYPES_OUTPUT").expect("Run pnpm --dir web contract");
-        fs::write(&file, &text).unwrap();
+        fs::File::create_new(&file)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
         assert_eq!(fs::read_to_string(file).unwrap(), text);
     }
 }
