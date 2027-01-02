@@ -945,7 +945,7 @@ test("where opening one is hidden the page says so, and where nobody knows the p
   differs(orchard, { "github.com/tide/timer": { hide: true } });
   await orchard.open("tasks/t-index");
   let part = card(page);
-  await expect(part).toContainText("You hid “Open a pull request” of the kind Pull request for github.com/tide/timer, so nobody can use it there. GitHub's program gh can open it instead");
+  await expect(part).toContainText("You hid “Open a pull request” of the artifact type Pull request for github.com/tide/timer, so nobody can use it there. GitHub's program gh can open it instead");
   await expect(part.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(part.getByRole("button", { name: "Open pull request" })).toHaveCount(0);
   await audit(page);

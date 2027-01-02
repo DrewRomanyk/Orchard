@@ -804,7 +804,7 @@ fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
             phase_ids: rest.phases.clone(),
             last: rest.last.clone(),
         }),
-        // Only who knows the kinds can tell whether it is out of date.
+        // Only who knows the artifact types can tell whether it is out of date.
         wish: None,
         merging: None,
         after_acceptance: None,
@@ -1122,7 +1122,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         // Only who knows the whole task can tell.
         before_yes: false,
         work: what.files.clone(),
-        // Only who knows the kinds can tell.
+        // Only who knows the artifact types can tell.
         not_linked: false,
         artifact_id: one.artifact.clone(),
         becomes: None,
@@ -3058,7 +3058,7 @@ pub struct More {
     pub drafts: Vec<store::DraftView>,
     pub left_runs: usize,
     pub threads: Vec<store::ThreadView>,
-    /// The kinds of artifacts that stand still until the owner agreed again.
+    /// The artifact types that stand still until the owner agreed again.
     pub kinds: Vec<Id>,
 }
 

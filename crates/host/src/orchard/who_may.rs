@@ -640,12 +640,12 @@ impl Orchard {
             _ => return refuse("An exception is for a task or for an artifact.".into()),
         };
         let all = self.all_kinds().await?;
-        // To keep or take back a right always works, also if the kind is broken or gone.
+        // To keep or take back a right always works, also if the artifact type is broken or gone.
         let loosens = new.who.is_some_and(|who| who != WhoMay::Owner);
         let creates = all
             .named(&new.kind_id)
             .is_some_and(|known| known.kind.creates.is_some());
-        // Another kind can have an action of its own with this name.
+        // Another artifact type can have an action of its own with this name.
         if loosens && creates && new.action == CREATE {
             return refuse(
                 "Who may open something new has its own setting, because that names the place and the \
@@ -1001,8 +1001,8 @@ impl Orchard {
         Ok(in_order(all))
     }
 
-    /// What the owner's rules allow for one that a kind found (by itself, by the Lead, or by a worker),
-    /// whether Orchard has it already or not, and the place that this is about. `place` is where the kind
+    /// What the owner's rules allow for one that an artifact type found (by itself, by the Lead, or by a worker),
+    /// whether Orchard has it already or not, and the place that this is about. `place` is where the artifact type
     /// said that it is, and counts only if Orchard knows none.
     pub(super) async fn rules_once_linked(
         &self,
@@ -1242,7 +1242,7 @@ impl Orchard {
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.
-    /// Without a project everything of the kind may be different, so Orchard looks at all of it.
+    /// Without a project everything of the artifact type may be different, so Orchard looks at all of it.
     ///
     /// Which ones that are is known before the owner hears back: whatever comes later is looked at with
     /// what counts then, and a second look would cost a part of somebody's limit for nothing.
@@ -1296,7 +1296,7 @@ impl Orchard {
         Ok(())
     }
 
-    /// Something changed at which the next regular look would ask only later: another rule, another yes to a kind or the
+    /// Something changed at which the next regular look would ask only later: another rule, another yes to an artifact type or the
     /// end of a pause.
     pub(super) async fn asks_anew_soon(&self) -> Reply<()> {
         for artifact in self.store.artifacts_that_rest(SPACE).await? {
@@ -1558,8 +1558,8 @@ fn rule_words(mut says: String, asks_to_merge: bool) -> String {
     says
 }
 
-const FILES: &str = "The files of this kind changed and need your agreement.";
-const CHANGED: &str = "The files of its kind, or what you changed about it, have changed. Save it again to say yes to \
+const FILES: &str = "The files of this artifact type changed and need your agreement.";
+const CHANGED: &str = "The files of its artifact type, or what you changed about it, have changed. Save it again to say yes to \
                        that.";
 const UNPLACED: &str = "Nobody knows for sure where this is, and at some places you changed this action. So only you can \
                         do it until that is known.";
@@ -1709,7 +1709,7 @@ fn shown(
         (action.as_ref()).is_some_and(|action| known.is_yes_after_draft(action))
     };
     let rests = match known {
-        None => Some("Its kind is not there."),
+        None => Some("Its artifact type is not there."),
         Some(_) if known.as_ref().is_some_and(is_yes) => Some(ONLY_YOU),
         Some(known) if !known.may_run() => Some(FILES),
         Some(_) if !holds => Some(CHANGED),

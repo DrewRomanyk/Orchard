@@ -40,7 +40,7 @@ pub struct ListDecision {
     pub shown: Option<String>,
 }
 
-/// The Host resolves kinds and renders the same rule that appears beside one change.
+/// The Host resolves artifact types and renders the same rule that appears beside one change.
 /// Neither call can look outside the reading in this transaction.
 pub trait ListRules: Sync {
     fn kind(&self, there: &ArtifactView) -> Option<OfKind>;

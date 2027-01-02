@@ -51,7 +51,7 @@ impl Doors {
     }
 
     fn with(host: Orchard) -> Self {
-        // The kinds are there once the demo linked its flag.
+        // The artifact types are there once the demo linked its flag.
         let task = until("a full demo", || {
             let projects = host.get("/api/projects");
             let Some(id) = projects[0]["id"].as_str() else {
@@ -195,7 +195,7 @@ fn one_order_after_a_lost_answer(number: u32) {
     fs::rename(&github, kind.join("demo-github.mjs")).unwrap();
     fs::write(
         kind.join("writer.mjs"),
-        include_str!("../kinds/pull-request/github.mjs"),
+        include_str!("../artifact-types/pull-request/github.mjs"),
     )
     .unwrap();
     let bot = kind.join("bot.mjs");
@@ -873,7 +873,7 @@ fn without_a_rule_a_merge_after_release_waits_for_the_owner() {
 #[test]
 fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let place = program::Place::new();
-    let (point, hold) = program::Hold::at(&place, "a rule began|a kind did it");
+    let (point, hold) = program::Hold::at(&place, "a rule began|an artifact type did it");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
     doors.labels(42, &["Do-Not-Merge"]);

@@ -50,7 +50,7 @@ const EVERY: i64 = 60_000;
 const IN_ONE_GO: usize = 8;
 
 /// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
-/// of the flag, and a kind may take minutes.
+/// of the flag, and an artifact type may take minutes.
 pub(super) const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
@@ -71,7 +71,7 @@ pub(super) fn quoted(text: &str) -> String {
     }
 }
 
-/// How the kind of a flag does what a schedule says.
+/// How the artifact type of a flag does what a schedule says.
 pub(super) struct Way {
     share: orchard_core::artifact::ByShare,
     with: Values,
@@ -97,7 +97,7 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
     }
     let share = known.kind.share.clone();
     let share = share.ok_or_else(|| {
-        format!("The kind {title} cannot give something to a share of the people.")
+        format!("The artifact type {title} cannot give something to a share of the people.")
     })?;
     let find = |name: &str| {
         let action = known.action_at(there, name);
@@ -105,7 +105,7 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
             |one: &Effective| one.rests.is_none() && one.later.is_none() && !one.may_differ;
         action.filter(is_usable).ok_or_else(|| {
             format!(
-                "What is different for you at the kind {title} lets nobody use what a rollout needs \
+                "What is different for you at the artifact type {title} lets nobody use what a rollout needs \
                  there."
             )
         })
@@ -116,7 +116,7 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
         let asks = |one: &&Input| one.name == *name && one.name != share.input;
         let input = set.inputs.iter().find(asks).ok_or_else(|| {
             format!(
-                "The schedule says “with: {name}”, and the kind {title} asks for no such thing."
+                "The schedule says “with: {name}”, and the artifact type {title} asks for no such thing."
             )
         })?;
         let read = input.schedule_value(value);
@@ -165,7 +165,7 @@ pub(super) struct Ready {
     before: Option<String>,
 }
 
-/// Whether a design means this one. It names it as the kind does, or by its address.
+/// Whether a design means this one. It names it as the artifact type does, or by its address.
 fn is_called(there: &ArtifactView, text: &str) -> bool {
     let same = |one: &str| one.trim_end_matches('/') == text.trim_end_matches('/');
     same(&there.theirs) || there.link.as_deref().is_some_and(same)
@@ -192,7 +192,7 @@ fn plan(
                 return None;
             };
             let why = match all.named(&there.kind) {
-                None => Some("Its kind is not here any more.".into()),
+                None => Some("Its artifact type is not here any more.".into()),
                 _ if !link.confirmed => Some("You have not confirmed its link yet.".into()),
                 Some(known) => known.why_not().or_else(|| fits(known, there)),
             };
@@ -224,21 +224,21 @@ fn plan(
     }
     let place = schedule.runs_in.as_ref().map(|text| {
         find("the place where it has to run", text, &|known, _| {
-            let no = "Its kind cannot tell whether a change runs there.";
+            let no = "Its artifact type cannot tell whether a change runs there.";
             (!known.kind.contains).then(|| no.into())
         })
     });
     let numbers: Vec<_> = (schedule.watch.iter())
         .map(|watch| {
             find("the number", &watch.of, &|known, _| {
-                let no = "Its kind cannot say how a number was over a time.";
+                let no = "Its artifact type cannot say how a number was over a time.";
                 (!known.kind.measures).then(|| no.into())
             })
         })
         .collect();
     let log = schedule.logs.as_ref().map(|logs| {
         find("the log", &logs.of, &|known, _| {
-            let no = "Its kind cannot hand over a log.";
+            let no = "Its artifact type cannot hand over a log.";
             (!known.kind.logs).then(|| no.into())
         })
     });
@@ -778,13 +778,13 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
             ),
             Ask::CannotMove => format!("It could not be moved.{}", last_said(one)),
             Ask::MayTurnOff(crossed) => format!(
-                "{}It has to be off, and its kind does something else for that than you agreed to. \
+                "{}It has to be off, and its artifact type does something else for that than you agreed to. \
                  Shall it do that now?",
                 was(*crossed)
             ),
             Ask::CannotTurnOff(crossed) => format!(
-                "{}It has to be off, and Orchard cannot do that, because its kind cannot be used any \
-                 more. Turn it off there yourself, or agree to the kind again.",
+                "{}It has to be off, and Orchard cannot do that, because its artifact type cannot be used any \
+                 more. Turn it off there yourself, or agree to the artifact type again.",
                 was(*crossed)
             ),
         },
@@ -1392,7 +1392,7 @@ impl Orchard {
             fault::point("read for a flag");
             let turn = self.artifacts.turn(&one.flag).await;
             let look = self.look_at_flag(&turn, &all, &one.flag).await;
-            // The owner can take the yes to its kind back until its program starts, and then the look fails
+            // The owner can take the yes to its artifact type back until its program starts, and then the look fails
             // for that and not because of the flag.
             let all = self.all_kinds().await?;
             let there = self.store.artifact(SPACE, &one.flag).await?;
@@ -1402,7 +1402,7 @@ impl Orchard {
             let of_kind = known.map_or_else(OfKind::default, |known| known.of_kind(&there));
             let action_of = |name: &str| known.and_then(|known| known.action_at(&there, name));
             let said = |name: &str, given: &Values, version: &str| {
-                let action = action_of(name).ok_or("Its kind cannot do this any more.")?;
+                let action = action_of(name).ok_or("Its artifact type cannot do this any more.")?;
                 let input = action.sent(given, version)?;
                 let words = words(&action, &input, there.acts_as.clone());
                 Ok((input, words))
@@ -1647,7 +1647,7 @@ impl Orchard {
     }
 
     /// The rights that this tap gives. The owner read a sentence for each, and it has to be the one of now,
-    /// with a kind that still does the same.
+    /// with an artifact type that still does the same.
     pub(super) async fn rights<'a>(
         &self,
         tap: Tap<'_>,

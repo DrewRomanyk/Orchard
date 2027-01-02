@@ -117,14 +117,14 @@ pub(super) fn address(host: &str, repository: &str, number: i64) -> String {
     format!("https://{host}/{repository}/pull/{number}")
 }
 
-/// Whose artifact a new pull request there becomes, and how that kind opens it, if it does.
+/// Whose artifact a new pull request there becomes, and how that artifact type opens it, if it does.
 pub(super) struct New {
     pub known: Arc<Known>,
     pub creates: Option<Effective>,
 }
 
-/// The one that the owner chose opens it, or the only kind that can, or `gh`. If the owner hid it at the
-/// kind, nobody else does it by themselves: what they forbid there could be just that.
+/// The one that the owner chose opens it, or the only artifact type that can, or `gh`. If the owner hid it at the
+/// artifact type, nobody else does it by themselves: what they forbid there could be just that.
 pub(super) fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
     let place = place_of_kinds(&to.host, &to.repository);
     let address = address(&to.host, &to.repository, 1);
@@ -176,7 +176,7 @@ pub(super) fn needs_merge(fields: &Values) -> bool {
             .all(|name| fields.get(*name) != Some(&Value::YesNo(true)))
 }
 
-/// How this kind opens one there now, or why it does not.
+/// How this artifact type opens one there now, or why it does not.
 fn opening(known: &Known, place: &str) -> Reply<Effective> {
     known.opens_at(place).map_err(|why| or_gh(&why))
 }
@@ -186,7 +186,7 @@ pub(super) fn titled(what: &NewSending) -> &String {
     what.request_title.as_ref().unwrap_or(&what.title)
 }
 
-/// What is sent, as the kind gets it.
+/// What is sent, as the artifact type gets it.
 fn input_of(what: &NewSending) -> Values {
     Values::from([
         ("title".into(), Value::Text(titled(what).clone())),
@@ -1813,7 +1813,7 @@ impl Orchard {
         )))
     }
 
-    /// GitHub itself refuses a second pull request to `gh`, but a kind can do anything with a second
+    /// GitHub itself refuses a second pull request to `gh`, but an artifact type can do anything with a second
     /// question. So it gets none while the first one can still have opened something.
     async fn may_ask_again(&self, view: &TaskView, one: &SendingView) -> Reply<()> {
         if one.what.opens.is_none() || one.there.request.is_some() {
@@ -2209,7 +2209,7 @@ impl Orchard {
     pub(super) fn go_on_sending(&self, project: String, one: SendingView) {
         self.changed();
         self.spawn(|orchard| async move {
-            // Only what a right sends is bound to an account. For the owner's own tap `gh` and the kind
+            // Only what a right sends is bound to an account. For the owner's own tap `gh` and the artifact type
             // sign in as they do otherwise.
             let held = match &one.allowed {
                 Some(_) => orchard.hold(&project, &one).await.map(Some),
@@ -2258,7 +2258,7 @@ impl Orchard {
         });
     }
 
-    /// The kind that opens a new one and what its program needs to know, or `None` for `gh`. Refused if
+    /// The artifact type that opens a new one and what its program needs to know, or `None` for `gh`. Refused if
     /// anything of that is not as the owner agreed to it any more.
     pub(super) async fn opener(
         &self,
@@ -2282,7 +2282,7 @@ impl Orchard {
         let now = opening(&known, &place)?;
         if what.shown.as_ref() != Some(&known.shown(&now)) {
             return Err(outdated(&format!(
-                "How the kind {} opens it has changed since you sent this. Send it anew.",
+                "How the artifact type {} opens it has changed since you sent this. Send it anew.",
                 known.kind.title
             )));
         }
@@ -2290,7 +2290,7 @@ impl Orchard {
         Ok(Some((known, settings)))
     }
 
-    /// Orchard has pushed the commit. The kind gets no more than where it is and what the owner wrote.
+    /// Orchard has pushed the commit. The artifact type gets no more than where it is and what the owner wrote.
     async fn open_through(
         &self,
         known: &Arc<Known>,
@@ -2398,7 +2398,7 @@ impl Orchard {
         Ok(())
     }
 
-    /// Whether one of these kinds found it.
+    /// Whether one of these artifact types found it.
     async fn link_to_task(
         &self,
         kinds: &[&Arc<Known>],
@@ -2412,9 +2412,12 @@ impl Orchard {
             let Ok(Ok(Find::Found(one))) = said.await else {
                 continue;
             };
-            // Orchard looked at this address, and at nothing else that a kind may name.
+            // Orchard looked at this address, and at nothing else that an artifact type may name.
             if !(one.link.as_ref()).is_some_and(|link| link.eq_ignore_ascii_case(&address)) {
-                eprintln!("The kind {} found something else.", known.kind.name);
+                eprintln!(
+                    "The artifact type {} found something else.",
+                    known.kind.name
+                );
                 continue;
             }
             // What the owner sent named the rules of this place, whatever it is called since.
@@ -2435,7 +2438,7 @@ impl Orchard {
                 LinkedSending::Over => {}
                 LinkedSending::Another => {
                     eprintln!(
-                        "The kind {} says that {address} is {}, and that one has another address.",
+                        "The artifact type {} says that {address} is {}, and that one has another address.",
                         known.kind.name, one.id
                     );
                     continue;

@@ -883,7 +883,10 @@ fn work_that_is_in_no_pull_request_or_nobody_can_find_needs_the_owner() {
 #[test]
 fn a_linked_pull_request_silences_the_request_only_while_it_is_open() {
     let desk = Desk::new();
-    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let kind = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
     says_kind["icon"] = "pull_request".into();
     fs::write(&kind, says_kind.to_string()).unwrap();
@@ -977,7 +980,7 @@ fn a_tap_after_a_right_opened_it_hears_that() {
     assert_eq!(desk.asked("create").len(), 1);
 }
 
-/// The page says so only as long as it is true: not while the kind that opens it is hidden, and again after that. What an
+/// The page says so only as long as it is true: not while the artifact type that opens it is hidden, and again after that. What an
 /// agent asked for stays with the owner instead, and only their yes to it opens it.
 #[test]
 fn work_that_came_back_asks_to_be_opened_only_while_somebody_can_open_it() {
@@ -1185,7 +1188,7 @@ fn what_is_opened_another_way_since_is_out_of_date_and_nobody_can_send_it() {
     differs(&orchard, json!({}), json!({}));
     let now = orchard.task(&task);
     assert_eq!(now["wish"]["state"], "asks", "it is as it was");
-    // The owner fixed the draft at the kind, so no agent can say something else and no right either.
+    // The owner fixed the draft at the artifact type, so no agent can say something else and no right either.
     let fixed = json!({"create": {"with": {"draft": true}}});
     differs(&orchard, fixed, json!({}));
     let choices = orchard.get(&may_create(&project))["choices"].clone();
@@ -1291,7 +1294,7 @@ fn the_right_is_one_sentence_that_the_owner_saw() {
     orchard.tap(&format!("/api/projects/{project}/rules/end"), &json!({}));
     assert_eq!(orchard.get(&path)["now"], Value::Null);
 
-    // GitHub's program has no kind that the owner agreed to, so only they can use it.
+    // GitHub's program has no artifact type that the owner agreed to, so only they can use it.
     let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
     opens(&orchard, &project, &at, "gh");
     let now = orchard.get(&path);
@@ -1963,7 +1966,10 @@ fn sends_while(point: &str, happens: impl Fn(&Desk)) -> (Desk, Orchard, String) 
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let file = desk.place.data().join("kinds/pull/kind.json");
+    let file = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut says: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     let gh = desk.place.scripts().join("gh");
     says["token"] = json!([gh, "auth", "token", "--hostname", "github.com"]);
@@ -2020,7 +2026,7 @@ fn everything_that_a_right_sends_goes_with_the_one_token_that_was_checked() {
                 // Before the push, and before the opening.
                 let asked = format!("{KIMS} api --hostname github.com --method GET user");
                 assert!(with.matches(&asked).count() > 1, "{point}: {with}");
-                // Once it is there, the kind looks at it with a token of its own.
+                // Once it is there, the artifact type looks at it with a token of its own.
                 let (sending, _) = with.rsplit_once(KIMS).unwrap();
                 assert_eq!(sending.matches("auth token").count(), 1, "{point}: {with}");
                 is_nowhere_to_read(&desk);
@@ -2085,11 +2091,14 @@ fn a_token_is_in_no_reason_why_it_stopped() {
 #[test]
 fn a_kind_with_a_token_from_elsewhere_needs_the_tap() {
     let (desk, orchard, project) = begun(None);
-    let file = desk.place.data().join("kinds/pull/kind.json");
+    let file = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut says: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     says["token"] = json!(["printf", "made-up-token"]);
     fs::write(file, says.to_string()).unwrap();
-    until("it is another kind", || {
+    until("it is another artifact type", || {
         orchard.get("/api/kinds")["attached"][0]["agreed"] != json!(true)
     });
     agree(&orchard);
@@ -2127,7 +2136,7 @@ fn a_wish_for_a_draft_counts_only_if_the_sentence_says_so() {
     }
 }
 
-/// What the owner chose at the kind counts for a right too, and its sentence says so.
+/// What the owner chose at the artifact type counts for a right too, and its sentence says so.
 #[test]
 fn the_sentence_says_what_the_owner_chose_at_the_kind() {
     let (desk, orchard, project) = begun(None);
@@ -2174,12 +2183,12 @@ fn the_sentence_says_what_the_owner_chose_at_the_kind() {
     }
 }
 
-/// Another kind has an action with the name of the right, and the owner says who may do that.
+/// Another artifact type has an action with the name of the right, and the owner says who may do that.
 #[test]
 fn an_action_called_create_has_a_rule_like_every_other_one() {
     let (desk, orchard, project) = begun(None);
-    let (kinds, other) = (desk.place.data().join("kinds"), "tide/ticket");
-    let says = fs::read_to_string(kinds.join("pull/kind.json")).unwrap();
+    let (kinds, other) = (desk.place.data().join("artifact-types"), "tide/ticket");
+    let says = fs::read_to_string(kinds.join("pull/artifact-type.json")).unwrap();
     let mut says: Value = serde_json::from_str(&says).unwrap();
     says["name"] = other.into();
     says.as_object_mut().unwrap().remove("creates");
@@ -2187,7 +2196,7 @@ fn an_action_called_create_has_a_rule_like_every_other_one() {
     says["finds"][0]["starts"] = json!(["https://tickets.test/"]);
     says["finds"][0]["example"] = "https://tickets.test/1".into();
     fs::create_dir(kinds.join("ticket")).unwrap();
-    fs::write(kinds.join("ticket/kind.json"), says.to_string()).unwrap();
+    fs::write(kinds.join("ticket/artifact-type.json"), says.to_string()).unwrap();
     fs::copy(kinds.join("pull/main.mjs"), kinds.join("ticket/main.mjs")).unwrap();
     agree_to(&orchard, other);
     let action = kind(&orchard, other)["actions"][0].clone();
@@ -2896,7 +2905,10 @@ fn keeping_merge_for_a_person_changes_what_accept_will_do() {
 }
 
 fn pull_kind(desk: &Desk) {
-    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let kind = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
     says_kind["icon"] = "pull_request".into();
     says_kind["fields"].as_array_mut().unwrap().extend([
@@ -2987,7 +2999,7 @@ fn an_approval_cannot_clear_findings_from_the_review_in_orchard() {
 fn only_accept_names_each_independent_merge_even_during_a_pause() {
     for state in [
         "unrequested",
-        "kind only",
+        "artifact type only",
         "waiting",
         "paused",
         "queued",
@@ -3008,7 +3020,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             &task,
             None,
             state == "queued",
-            u32::from(!waiting && !matches!(state, "unrequested" | "kind only")),
+            u32::from(!waiting && !matches!(state, "unrequested" | "artifact type only")),
             u32::from(waiting),
         );
         if state != "queued" {
@@ -3016,7 +3028,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             rule["artifactId"] = there["id"].clone();
             if state == "uncertain" {
                 desk.set("kind-lost-merge", true);
-            } else if state != "kind only" {
+            } else if state != "artifact type only" {
                 rule["conditions"] = json!([{"field":"approvals","atLeast":1}]);
             }
             orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
@@ -3035,7 +3047,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         let after = &shown["afterAcceptance"];
         assert_eq!(after["accept"], after["onlyAccept"]);
         let kind = match state {
-            "unrequested" | "kind only" | "waiting" | "paused" => "merge",
+            "unrequested" | "artifact type only" | "waiting" | "paused" => "merge",
             _ => state,
         };
         let one = &after["accept"][0];
@@ -3056,7 +3068,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         assert_eq!(orchard.refused(&path, &stale).0, 409);
         orchard.tap(&path, &tap);
         assert_eq!(desk.merges(), usize::from(state == "uncertain"));
-        if matches!(state, "unrequested" | "kind only") {
+        if matches!(state, "unrequested" | "artifact type only") {
             assert!(text(&one["says"]).contains("tide/timer#42"), "{one}");
             assert_eq!(one["fact"]["then"], json!([]), "independent of acceptance");
             let file = desk.github.join("all");
@@ -3428,7 +3440,10 @@ fn switching_off_the_last_steps_checks_what_follows_the_approval() {
 #[test]
 fn a_link_by_hand_leaves_the_other_change_waiting_to_open() {
     let desk = Desk::new();
-    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let kind = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut definition: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
     definition["icon"] = "pull_request".into();
     fs::write(&kind, definition.to_string()).unwrap();
@@ -3771,7 +3786,10 @@ fn request_under(case: &str, state: approval_table::Hold) {
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
     if state == approval_table::Hold::Failed {
-        let path = desk.place.data().join("kinds/pull/kind.json");
+        let path = desk
+            .place
+            .data()
+            .join("artifact-types/pull/artifact-type.json");
         let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         kind["fields"].as_array_mut().unwrap().push(json!({"name":"checks","title":"Checks","type":"choice","values":["waiting","failed","passed"],"perVersion":true}));
         fs::write(path, kind.to_string()).unwrap();
@@ -3992,7 +4010,10 @@ fn with_request_rules() -> (Desk, Orchard, String) {
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
     pull_kind(&desk);
-    let path = desk.place.data().join("kinds/pull/kind.json");
+    let path = desk
+        .place
+        .data()
+        .join("artifact-types/pull/artifact-type.json");
     let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     kind["actions"].as_array_mut().unwrap().push(json!({
         "name": "label", "title": "Label", "says": "Adds a label.", "input": [],

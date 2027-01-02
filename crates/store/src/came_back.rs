@@ -43,7 +43,7 @@ impl CameBack {
 pub enum Would {
     Act {
         title: String,
-        /// What is different after it, in the words of its kind.
+        /// What is different after it, in the words of its artifact type.
         changes: String,
         artifact: String,
         /// The title of that.

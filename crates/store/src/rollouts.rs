@@ -56,7 +56,7 @@ pub struct MayMove<'a> {
     pub logs: Option<LogReader<'a>>,
     /// The sentence that the owner read.
     pub says: &'a str,
-    /// Stands for what the actions of the kind do, see [`crate::CanAct::digest`]: the one that sets the
+    /// Stands for what the actions of the artifact type do, see [`crate::CanAct::digest`]: the one that sets the
     /// share, a space, and the one that turns it off.
     pub digest: &'a str,
     /// What the task calls it from then on, unless somebody gave that flag a name before.
@@ -227,17 +227,17 @@ pub struct Looked<'a> {
     /// `None` if nobody asked, because as far as Orchard knew nobody has the flag.
     pub measured: Option<&'a [Option<Measurement>]>,
     pub logs: LogsHere<'a>,
-    /// `None` if its kind cannot do it any more.
+    /// `None` if its artifact type cannot do it any more.
     pub way: Option<Way<'a>>,
     pub kind: &'a OfKind,
     /// As [`MayMove::digest`], from now.
     pub digest: &'a str,
     pub operation: &'a str,
-    /// All that the program gets for an action with this input and version, and the words of the kind.
+    /// All that the program gets for an action with this input and version, and the words of the artifact type.
     pub words: &'a (dyn Fn(&str, &Values, &str) -> Sent + Sync),
 }
 
-/// How the kind of a flag does what a schedule says.
+/// How the artifact type of a flag does what a schedule says.
 #[derive(Clone, Copy)]
 pub struct Way<'a> {
     pub share: &'a ByShare,
@@ -582,7 +582,7 @@ pub(crate) async fn restore_expectations(tx: &mut SqliteConnection) -> Result<()
     Ok(())
 }
 
-/// The files of a kind can name a different field for an input. On the first
+/// The files of an artifact type can name a different field for an input. On the first
 /// fresh reading after upgrade the Host has those files again. Bind that
 /// comparison before reporting the flag, in the same write as the reading.
 pub(crate) async fn first_comparison(
@@ -2298,7 +2298,7 @@ async fn there(
 }
 
 /// The schedule can have seen an older reading. Only a matching look number can reuse
-/// its answer. For a newer look the kind supplied the percentage with the reading itself.
+/// its answer. For a newer look the artifact type supplied the percentage with the reading itself.
 fn observed(row: &SqliteRow) -> Result<(Option<f64>, bool)> {
     if flag_ends::observation(row)? != flag_ends::Observation::Present {
         return Ok((None, false));
@@ -2677,7 +2677,7 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
-        // Nothing is done to a draft by itself. No kind has both, but its files can change.
+        // Nothing is done to a draft by itself. No artifact type has both, but its files can change.
         let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
         let way = looked.way.filter(|_| !is_draft);
         let looked = Looked { way, ..looked };
@@ -2951,7 +2951,7 @@ impl Store {
         Ok(moved)
     }
 
-    /// Records permission before the program can write. For a kind that asks, this is its last
+    /// Records permission before the program can write. For an artifact type that asks, this is its last
     /// question. Otherwise it is before launch. Turning off needs only that it still counts.
     pub async fn may_still_move(
         &self,
@@ -3151,7 +3151,7 @@ impl Store {
                         (at.off, by_owner, at.share) = (false, false, share);
                     }
                     Ask::MayTurnOff(_) => by_owner = true,
-                    // Only at the flag itself or at its kind can this be done.
+                    // Only at the flag itself or at its artifact type can this be done.
                     Ask::ChangedByHand | Ask::CannotTurnOff(_) => {
                         return Ok(Refusal::Outdated.into());
                     }
@@ -3281,7 +3281,7 @@ async fn begin_move(
     now: i64,
 ) -> Result<FlagMove> {
     let (space, rollout) = (row.try_get::<&str, _>("space")?, looked.rollout);
-    // Nothing of this kind can be asked any more, which the page says of the kind itself.
+    // Nothing of this artifact type can be asked any more, which the page says of the artifact type itself.
     let Some(way) = looked.way else {
         return Ok(FlagMove::Stands);
     };
@@ -3305,7 +3305,7 @@ async fn begin_move(
     };
     let id = new_id(tx, "x").await?;
     let runs = looked.kind.acts.get(action).map(|act| &act.runs);
-    // Nobody asks here for a hold, or for checks and reviews. A kind cannot have such a step, but what the
+    // Nobody asks here for a hold, or for checks and reviews. An artifact type cannot have such a step, but what the
     // owner changed about its action can make it one.
     let sent = match merges((row.try_get("kind")?, looked.kind), action, &given) {
         true => Err("This step counts as a merge, and no schedule merges anything.".into()),

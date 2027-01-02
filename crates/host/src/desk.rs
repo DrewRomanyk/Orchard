@@ -80,10 +80,10 @@ desk! {
         choose_person(owner: &str, kind: &str, choose: ChoosePerson) -> Kinds;
         /// The one that changed last comes first.
         artifacts() -> Vec<ArtifactSummary>;
-        /// Asks the programs of the kinds that may know this text. It keeps nothing.
+        /// Asks the programs of the artifact types that may know this text. It keeps nothing.
         find_artifact(text: &str) -> Found;
-        /// What the owner's rules let happen by itself at one that a kind found, once it is linked to
-        /// this task. `place` is where the kind said that it is, and empty if it did not.
+        /// What the owner's rules let happen by itself at one that an artifact type found, once it is linked to
+        /// this task. `place` is where the artifact type said that it is, and empty if it did not.
         would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct;
         artifact(artifact: &str) -> Artifact;
         /// Links it to a task and reads it for the first time.
@@ -219,7 +219,7 @@ desk! {
         workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
-        /// Who may trigger the actions of kinds, as the owner set it.
+        /// Who may trigger the actions of artifact types, as the owner set it.
         rules(project: &str) -> Rules;
         /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
         may_create(project: &str) -> MayCreate;
@@ -245,7 +245,7 @@ desk! {
         /// Lets the Lead accept results of a workflow, or changes for which phases and when.
         set_accepts(owner: &str, project: &str, set: SetAccepts) -> WhoAccepts;
         take_back_accepts(owner: &str, project: &str, back: TakeBackAccepts) -> WhoAccepts;
-        /// Who may trigger one action from now on. It also says yes to the files of its kind again.
+        /// Who may trigger one action from now on. It also says yes to the files of its artifact type again.
         set_rule(owner: &str, project: &str, set: SetRule) -> Rules;
         /// Ends all of them, so that only the owner may.
         end_rules(owner: &str, project: &str, end: EndRules) -> Rules;
@@ -663,6 +663,7 @@ told! {
 
     struct LinkedOutside {
         id: Id,
+        #[serde(rename = "artifactType")]
         kind: String,
         role: String,
         state: ArtifactState,
@@ -674,6 +675,7 @@ told! {
     /// What somebody said about something outside. The facts can hold no words of others.
     struct ArtifactToRead {
         artifact: Id,
+        #[serde(rename = "artifactType")]
         kind: String,
         /// Counts the readings. An agent names it when it waits or proposes something.
         reading: i64,
@@ -1595,6 +1597,7 @@ taken! {
 
     struct LinkOutside {
         names: String,
+        #[serde(rename = "artifactType")]
         kind: Option<String>,
         role: String,
         task: Option<Id>,

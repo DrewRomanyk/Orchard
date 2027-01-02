@@ -140,7 +140,7 @@ pub struct Options {
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
     pub run_checks: PathBuf,
-    /// The kinds of artifacts that come with Orchard, one in each folder. It can be missing.
+    /// The artifact types that come with Orchard, one in each folder. It can be missing.
     pub own_kinds: PathBuf,
     /// `PATH` for agents and checks.
     pub path: String,
@@ -173,7 +173,7 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
-    /// Where the panels of the kinds are, as long as this Host runs.
+    /// Where the panels of the artifact types are, as long as this Host runs.
     panels: Panels,
     /// One at a time, so that a file which nothing shows in the end can be removed again.
     attaching: tokio::sync::Mutex<()>,
@@ -190,7 +190,7 @@ pub struct Parts {
     log_model_waits: Mutex<BTreeMap<String, String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
-    /// Something happened that a kind may want to hear.
+    /// Something happened that an artifact type may want to hear.
     moments_soon: Notify,
     /// The projects whose new results Orchard looks at for the Lead.
     offering: checks::OneEach,
@@ -208,7 +208,7 @@ pub struct Parts {
     creating: may_create::Tries,
     /// The changes that the owner accepts and sends with one tap, until the sending is on record.
     accepting: Mutex<Arc<sending::Accepting>>,
-    /// How often a kind did not find an opened one, and when it was asked last.
+    /// How often an artifact type did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,

@@ -1,4 +1,4 @@
-//! Looks at things outside through the programs of their kinds, and shows what came of it. Orchard
+//! Looks at things outside through the programs of their artifact types, and shows what came of it. Orchard
 //! looks by itself while a task needs it, and at once when the page or an agent asks.
 
 use std::{
@@ -45,7 +45,7 @@ use crate::{by_use::Token, types::*};
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
-/// As in the contract for kinds.
+/// As in the contract for artifact types.
 const LONGEST_PLACE: usize = 300;
 const LONGEST_ROLE: usize = 300;
 
@@ -63,9 +63,9 @@ pub(super) enum LookAs {
 pub(super) struct Looks {
     /// One look or action at one artifact at a time.
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// The kinds that are asked by themselves right now.
+    /// The artifact types that are asked by themselves right now.
     busy: Mutex<BTreeSet<String>>,
-    /// Why a kind could read nothing the last time.
+    /// Why an artifact type could read nothing the last time.
     why: Mutex<BTreeMap<String, String>>,
     stop: Arc<AtomicBool>,
 }
@@ -75,7 +75,7 @@ impl Looks {
         lock(&self.why).get(kind).cloned()
     }
 
-    /// Ends every program of a kind that runs.
+    /// Ends every program of an artifact type that runs.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -116,7 +116,7 @@ struct Parts {
     asked: Vec<Follow>,
     /// Each at the version that is there, and whether it only reports about a request.
     present: Vec<(String, bool)>,
-    /// Changes that tasks merged, if its kind can tell whether it contains them.
+    /// Changes that tasks merged, if its artifact type can tell whether it contains them.
     contains: Vec<String>,
     /// The time that somebody wants to know something of.
     over: Over,
@@ -250,7 +250,7 @@ fn look_at_all(
     Ok((each, last.filter(|_| all_failed)))
 }
 
-/// What a kind's program finds in its environment, and nothing else. With the two folders its `gh` has
+/// What an artifact type's program finds in its environment, and nothing else. With the two folders its `gh` has
 /// the same sign-in as the one that Orchard pushes with.
 fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
     let own = |name: &str| env::var(name).ok().map(|value| (name.to_owned(), value));
@@ -261,7 +261,7 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
     all
 }
 
-/// Whether a kind has its token from `gh`. Of another program nobody knows whose token it prints.
+/// Whether an artifact type has its token from `gh`. Of another program nobody knows whose token it prints.
 pub(super) fn is_of_gh(command: &[String]) -> bool {
     let program = command.first().map(Path::new);
     program.and_then(Path::file_name) == Some("gh".as_ref())
@@ -296,8 +296,8 @@ struct ReviewThreads {
 }
 
 impl Orchard {
-    /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
-    /// the same, because the kind knows best what works without it, such as another server. Nothing of
+    /// Runs one question of an artifact type, with a token of its own if it wants one. Without a token it runs all
+    /// the same, because the artifact type knows best what works without it, such as another server. Nothing of
     /// it runs without a yes that counts now, and nobody asks for a token for it.
     pub(super) async fn ask_kind<T: Send + 'static>(
         &self,
@@ -327,7 +327,7 @@ impl Orchard {
             (Some(command), None) => match self.tokens.fresh(command).await {
                 Ok(token) => Some(token),
                 Err(why) => {
-                    eprintln!("The kind {} got no token. {why}", kind.name);
+                    eprintln!("The artifact type {} got no token. {why}", kind.name);
                     None
                 }
             },
@@ -350,7 +350,7 @@ impl Orchard {
         asked.await.map_err(|refusal| refusal.message)
     }
 
-    /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
+    /// Looks at these at once and keeps what came of it. All are of this artifact type, and at most as many as
     /// one question can be about. The numbers of the looks are for those that it looked at, because a
     /// source can have asked for a pause while this one stood in line.
     async fn look_at(
@@ -702,7 +702,7 @@ impl Orchard {
         Ok(())
     }
 
-    /// Looks at these of one kind, and does what the owner's rules want by themselves then.
+    /// Looks at these of one artifact type, and does what the owner's rules want by themselves then.
     pub(super) async fn look_and_act(&self, known: &Arc<Known>, due: &[ToLook], why: LookAs) {
         for some in due.chunks(MOST_ASKED) {
             if self.is_closing() {
@@ -717,7 +717,7 @@ impl Orchard {
         }
     }
 
-    /// Asks every kind that may know this text. The others are said with their reason.
+    /// Asks every artifact type that may know this text. The others are said with their reason.
     pub(super) async fn find(&self, all: &AllKinds, text: &str) -> Reply<Found> {
         let text = text.trim();
         if text.is_empty() || text.len() > LONGEST_NAME || text.contains('\n') {
@@ -861,7 +861,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, &artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-        let known = (all.named(&there.kind)).ok_or_else(|| nothing_here("kind"))?;
+        let known = (all.named(&there.kind)).ok_or_else(|| nothing_here("artifact type"))?;
         let wants = wants(known, &new.wants)?;
         fits_role(&new.role)?;
         let about = About {
@@ -910,7 +910,7 @@ impl Orchard {
         let known = all
             .named(&there.kind)
             .filter(|known| known.may_run())
-            .ok_or_else(|| nothing_here("kind"))?;
+            .ok_or_else(|| nothing_here("artifact type"))?;
         let wanted = store::AccessChange {
             link: link.into(),
             number: set.number,
@@ -1565,7 +1565,10 @@ pub(super) fn wants(
     for one in wanted {
         let is_theirs = || known.events().iter().any(|there| there.name == one.event);
         if ![GONE, GAP].contains(&&*one.event) && !is_theirs() {
-            let why = format!("The kind {} has no event {}.", known.kind.title, one.event);
+            let why = format!(
+                "The artifact type {} has no event {}.",
+                known.kind.title, one.event
+            );
             return Err(Refusal::new(Problem::Invalid, why));
         }
     }
@@ -1629,7 +1632,7 @@ fn steps(kind: &orchard_packs::Kind, view: &ArtifactView) -> Vec<ArtifactStep> {
     .collect()
 }
 
-// A kind chooses the shape of its panel data. Keep that text intact and only
+// An artifact type chooses the shape of its panel data. Keep that text intact and only
 // offer whole values, never object keys or an address taken from prose.
 fn data_links(data: &str) -> Option<Vec<String>> {
     use serde_json::Value as Json;
@@ -1648,7 +1651,7 @@ fn data_links(data: &str) -> Option<Vec<String>> {
     (!links.is_empty()).then(|| links.into_iter().collect())
 }
 
-/// In the order of the kind. Without it, by the names that were read last.
+/// In the order of the artifact type. Without it, by the names that were read last.
 fn fields(known: Option<&Arc<Known>>, view: &ArtifactView) -> Vec<ArtifactField> {
     if let Some(known) = known {
         let titled = known.fields_at(view);

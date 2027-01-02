@@ -63,7 +63,7 @@ pub struct Reviewed<'a> {
     pub design: &'a str,
     /// Covers the published attempt, proof and required workflow reviews.
     pub evidence: &'a str,
-    /// Covers the account, kind, effective rights, merge method and queue.
+    /// Covers the account, artifact type, effective rights, merge method and queue.
     pub terms: &'a str,
 }
 

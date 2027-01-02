@@ -49,7 +49,7 @@ test("a design whose flag is not there yet can be approved, and the flag gets it
   mock.plans(task);
   await expect(yes).toBeEnabled();
   await audit(page);
-  // Its kind does something else now, with the same sentence.
+  // Its artifact type does something else now, with the same sentence.
   task.rolloutPlans!.plans[0]!.shown = "k1 k3";
   mock.changed([task.id], [task.projectId]);
   await expect(yes).toBeDisabled();

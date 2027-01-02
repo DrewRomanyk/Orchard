@@ -1,4 +1,4 @@
-//! Who may trigger an action of a kind without a tap, as the owner set it. Everything that decides it is
+//! Who may trigger an action of an artifact type without a tap, as the owner set it. Everything that decides it is
 //! read in the step that saves the action as running, so a crash cannot make a rule act twice.
 
 use std::collections::BTreeMap;
@@ -61,7 +61,7 @@ pub struct NewRule<'a> {
     pub choice: Option<&'a Choice>,
     /// The whole rule in words. Each action that it allows keeps them.
     pub says: &'a str,
-    /// The files of the kind on screen.
+    /// The files of the artifact type on screen.
     pub digest: &'a str,
     /// The number of the rule for this place on screen, and 0 if there was none.
     pub was: i64,
@@ -281,7 +281,7 @@ impl RuleHere {
             .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.))
     }
 
-    /// A review in Orchard can already satisfy the kind, but never replaces
+    /// A review in Orchard can already satisfy the artifact type, but never replaces
     /// a condition on approvals that the owner put on the rule itself.
     pub fn unrequested_approval<'a>(
         &'a self,
@@ -411,7 +411,7 @@ pub struct ByRule<'a> {
     pub kind: &'a OfKind,
     /// Its source can recognize a second try of the same one by this.
     pub operation: &'a str,
-    /// All that its program gets for this input and version, and the words of the kind for that, or why
+    /// All that its program gets for this input and version, and the words of the artifact type for that, or why
     /// it does not take that.
     pub words: &'a (dyn Fn(&Values, &str) -> Sent + Sync),
 }
@@ -459,7 +459,7 @@ pub enum NotNow {
     /// stays so when it needs no person any more.
     AskedOwner,
     NeedsAccess,
-    /// The kind does not take this input.
+    /// The artifact type does not take this input.
     Input(String),
     Rule(No),
 }
@@ -2311,7 +2311,7 @@ impl From<NotNow> for Not {
     }
 }
 
-/// All that this action of a kind counts as, see [`Does::all`].
+/// All that this action of an artifact type counts as, see [`Does::all`].
 pub(crate) fn what_it_is(kind: (&str, &OfKind), action: &str, says: &Values) -> Vec<Action> {
     effects(kind, action, says, None)
 }
@@ -2396,7 +2396,7 @@ pub(crate) async fn needs_at(
     Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
 }
 
-/// Questions to the owner from before Orchard wrote down what they do. Only their kind can tell all of it.
+/// Questions to the owner from before Orchard wrote down what they do. Only their artifact type can tell all of it.
 pub(crate) async fn name_older(
     tx: &mut SqliteConnection,
     space: &str,

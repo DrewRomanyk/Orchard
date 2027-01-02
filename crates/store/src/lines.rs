@@ -372,7 +372,7 @@ pub(crate) async fn named(
 }
 
 impl Store {
-    /// Pull requests sent or linked to steps, including a second kind's entry for the same pull request.
+    /// Pull requests sent or linked to steps, including a second artifact type's entry for the same pull request.
     pub async fn linked_changes(
         &self,
         space: &str,
@@ -405,7 +405,7 @@ impl Store {
         Ok(found)
     }
 
-    /// The pull requests of only the other changes of its task, under each kind that knows them. They are not for
+    /// The pull requests of only the other changes of its task, under each artifact type that knows them. They are not for
     /// whoever works on this step. One that designs is of no change, so all of them are for it.
     pub async fn of_other_changes(&self, space: &str, phase: &str) -> Result<BTreeSet<String>> {
         let all: Vec<String> = sqlx::query_scalar(

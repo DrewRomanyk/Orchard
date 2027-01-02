@@ -15,7 +15,7 @@ use crate::{
     wishes::{CreateRule, Gives, Stops, StoredBound, ToCreate},
 };
 
-/// What the owner says yes to beside the design: the place, the kind that opens one there with the digest
+/// What the owner says yes to beside the design: the place, the artifact type that opens one there with the digest
 /// of how, and the whole sentence.
 #[derive(Clone, Copy, Debug)]
 pub struct DraftRight<'a> {

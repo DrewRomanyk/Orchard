@@ -1069,7 +1069,7 @@ fn stored_rule(case: &str) {
         }
     }
     look();
-    let file = desk.place.data().join("kinds/pull/main.mjs");
+    let file = desk.place.data().join("artifact-types/pull/main.mjs");
     let was = fs::read(&file).unwrap();
     let first = kind(&host, KIND);
     let agreed = || {
@@ -1084,7 +1084,7 @@ fn stored_rule(case: &str) {
             until("another type", || !agreed());
         }
         "type missing" => {
-            let f = desk.place.data().join("kinds/pull");
+            let f = desk.place.data().join("artifact-types/pull");
             fs::rename(&f, desk.place.data().join("pull.away")).unwrap();
         }
         "closed" => at_github(&desk, |one| one["state"] = "closed".into()),
@@ -1206,7 +1206,7 @@ fn stored_rule(case: &str) {
         }
         "type missing" => fs::rename(
             desk.place.data().join("pull.away"),
-            desk.place.data().join("kinds/pull"),
+            desk.place.data().join("artifact-types/pull"),
         )
         .unwrap(),
         "place who" | "place own" => desk.set("kind-no-place", false),
@@ -1313,7 +1313,7 @@ fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
     if !paused {
         go_on(&host, &project);
     }
-    let file = desk.place.data().join("kinds/pull/main.mjs");
+    let file = desk.place.data().join("artifact-types/pull/main.mjs");
     let was = fs::read(&file).unwrap();
     let first = kind(&host, KIND);
     let agreed = || {
