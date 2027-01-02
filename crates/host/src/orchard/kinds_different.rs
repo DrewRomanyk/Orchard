@@ -471,6 +471,7 @@ impl Orchard {
             eprintln!("Nobody looked at a new place: {}", refusal.message);
         }
         self.rules_soon(artifact);
+        self.create_soon();
         self.show_artifact(&all, artifact).await
     }
 

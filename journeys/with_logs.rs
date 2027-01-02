@@ -13,6 +13,7 @@ const LOG: &str = "logs: shop.log, at most 4 reads, ask me after 2 hours\n";
 
 /// Whom the owner chose, and who reads now.
 pub struct Reading {
+    at: orchard_core::effective::Where,
     known_as: Option<&'static str>,
     artifact: String,
     agent: Agent,
@@ -39,7 +40,7 @@ impl Reading {
         Fetched {
             from,
             until,
-            agent: self.why_not.map_or(Ok(agent), Err),
+            agent: self.why_not.map_or(Ok((agent, &self.at)), Err),
         }
     }
 }
@@ -52,6 +53,7 @@ impl Menu {
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let log = link(store, "home", linked("shop.log", &menu.task)).await?;
         menu.logs = Some(Reading {
+            at: Default::default(),
             known_as: None,
             artifact: log.artifact,
             agent: Agent {
@@ -601,6 +603,20 @@ async fn logs_from_another_time_start_nobody() -> Result<()> {
     let old = hands(LogsHere::Here(logs.fetched(from - 1, menu.now))).await?;
     assert_eq!(old, FlagMove::LookAtLogs(from));
     assert_eq!(menu.agents().await?, 1);
+    for before in [None, Some("shop.log".into())] {
+        let away = orchard_core::effective::Where {
+            place: Some("away".into()),
+            before,
+        };
+        let mut other = logs.fetched(from, menu.now);
+        other.agent.as_mut().unwrap().1 = &away;
+        assert_eq!(
+            menu.decide_reading(turn, flag, AtPlace::NotYet, LogsHere::Here(other))
+                .await?,
+            FlagMove::LookAtLogs(from)
+        );
+        assert_eq!(menu.agents().await?, 1);
+    }
     let right = hands(LogsHere::Here(logs.fetched(from, menu.now))).await?;
     assert!(matches!(right, FlagMove::Reads(_)), "{right:?}");
     Ok(())
@@ -1574,5 +1590,96 @@ async fn returning_reader(
         assert_eq!(menu.wrote, [10.0]);
     }
     unchecked_schedule(&page, &menu.task, true);
+    Ok(())
+}
+
+pub(super) async fn after_move(action: &str, step: moved_place::Movement) -> Result<()> {
+    use moved_place::Movement::*;
+    let mut menu = match action {
+        "rollout" => Menu::at_ten().await?,
+        "log" => {
+            let mut menu = Menu::with_logs().await?;
+            done(menu.lets_go("codex", true).await?);
+            done(menu.approve(1, 1, 0, true).await?);
+            menu.merge().await?;
+            menu.runs = Contains::Yes;
+            menu.look_at_place().await?;
+            assert_eq!(menu.tick().await?, watching(0, DAY));
+            menu
+        }
+        _ => unreachable!(),
+    };
+    let id = menu
+        .logs
+        .as_ref()
+        .map_or(&menu.flag, |l| &l.artifact)
+        .clone();
+    let read = async |menu: &mut Menu, place: &str| -> Result<()> {
+        if let Some(log) = menu.logs.as_mut() {
+            log.at = log.at.after(Some(place));
+            let mut reading = look("shop.log", "1".into(), vec![], None);
+            reading.place = Some(place.into());
+            menu.keep(&id, &OfKind::default(), Seen::Reading(&reading))
+                .await?;
+        } else {
+            menu.outside.place = Some(place.into());
+            menu.look_at_flag().await?;
+        }
+        Ok(())
+    };
+    read(&mut menu, "A").await?;
+    menu.now += DAY;
+    let mut last = "B";
+    for place in ["B"].into_iter().chain((step == Twice).then_some("C")) {
+        last = place;
+        read(&mut menu, place).await?;
+        menu.tick().await?;
+        if step == Reopen {
+            if action == "rollout" {
+                menu.outside.share = Some(0.0);
+                menu.outside.version += 1;
+                menu.tick().await?;
+                menu.outside.share = Some(10.0);
+                menu.outside.version += 1;
+            } else {
+                menu.keep(&id, &OfKind::default(), Seen::Gone("The log is missing."))
+                    .await?;
+            }
+            menu.desk.restart().await?;
+            read(&mut menu, place).await?;
+            menu.tick().await?;
+        }
+        let view = menu
+            .desk
+            .store
+            .artifact("home", &id)
+            .await?
+            .unwrap()
+            .artifact;
+        assert_eq!(view.place.before.as_deref(), Some("A"));
+        assert_eq!(view.place.place.as_deref(), Some(place));
+        assert_eq!(menu.wrote, [10.0]);
+        assert_eq!(menu.agents().await?, 0);
+    }
+    if action == "rollout" {
+        if step == Return {
+            read(&mut menu, "A").await?;
+            menu.tick().await?;
+        }
+        return Ok(());
+    }
+    if step == Return {
+        read(&mut menu, "A").await?;
+    } else {
+        done(menu.desk.store.confirm_place(tap(), &id, last).await?);
+        if let Some(log) = menu.logs.as_mut() {
+            log.at.before = None;
+        }
+    }
+    menu.tick().await?;
+    assert_eq!(menu.agents().await?, 1);
+    assert!(menu.answers(Says::Clear, "All is well.").await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
     Ok(())
 }

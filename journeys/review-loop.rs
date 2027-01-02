@@ -619,6 +619,11 @@ fn review_build(place: &Place) -> PathBuf {
 }
 
 #[test]
+fn a_review_answer_waits_for_the_place() {
+    review_permissions(Some(true), Some("moved"));
+}
+
+#[test]
 fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() {
     review_permissions(Some(true), None);
 }
@@ -1120,6 +1125,11 @@ fn a_waiting_request_can_spend_a_try_when_one_is_available_again() {
 }
 
 #[test]
+fn a_waiting_request_recovers_after_an_interrupted_look() {
+    review_permissions(Some(true), Some("tries_interrupted"));
+}
+
+#[test]
 fn answering_a_builders_question_keeps_the_same_repair_and_reply() {
     review_permissions(Some(true), Some("question"));
 }
@@ -1255,7 +1265,20 @@ fn offer_earlier(orchard: &Orchard, task: &str, commit: &Value) {
     assert_eq!(orchard.refused(&path, &body).0, 409);
 }
 
+mod moved_place;
+const FIXTURE: &str = "reviews";
+
+fn after_move(action: &str, step: moved_place::Movement) {
+    assert_eq!(action, "review");
+    review_with_move(Some(true), Some("moved"), step);
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
+    review_with_move(answer, stop, moved_place::Movement::Away)
+}
+
+fn review_with_move(answer: Option<bool>, stop: Option<&str>, movement: moved_place::Movement) {
+    use moved_place::Movement::*;
     let place = if stop == Some("manual_account") {
         Place::lasting()
     } else {
@@ -1318,7 +1341,7 @@ finish
     let question = matches!(stop, Some("question" | "question_end"));
     let reset = stop.is_some_and(|s| s.starts_with("reset"));
     let wait = match stop {
-        Some("tries_return" | "tries_pause") => Some((
+        Some("tries_return" | "tries_pause" | "tries_interrupted") => Some((
             "tries",
             "No tries remain for this repair.",
             "UPDATE beforehand SET tries=0",
@@ -1648,6 +1671,21 @@ finish
     }
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    if stop == Some("moved") {
+        assert!(!next_reviews(&place, &task).is_empty());
+        place.sql("UPDATE artifacts SET place_before='github.com/old/timer'");
+        assert!(next_reviews(&place, &task).is_empty());
+        place.sql("UPDATE artifacts SET place_before=NULL");
+        let change = match movement {
+            Return => "place_before=place, place='github.com/away/timer'",
+            Twice => "place_before='github.com/old/timer', place='github.com/middle/timer'",
+            _ => "place_before='github.com/old/timer'",
+        };
+        place.rows(&format!(
+            "CREATE TRIGGER move_after_read AFTER UPDATE OF opinion ON review_questions
+            WHEN new.opinion='question' BEGIN UPDATE artifacts SET {change}; END"
+        ));
+    }
     if stop == Some("merge") {
         merge_tap(
             &place,
@@ -1667,6 +1705,65 @@ finish
     } else {
         start()
     };
+    if stop == Some("moved") {
+        until("the review is read", || {
+            place.number("SELECT count(*) FROM review_questions WHERE opinion='question'")
+                == Some(1)
+        });
+        orchard.stop();
+        assert!(next_reviews(&place, &task).is_empty());
+        assert!(service.questions("act").is_empty());
+        let mut orchard = start();
+        if movement == Reopen {
+            let all = service.folder.join("all");
+            let open = fs::read(&all).unwrap();
+            let mut closed: Value = serde_json::from_slice(&open).unwrap();
+            closed[0]["state"] = "closed".into();
+            let new = all.with_extension("new");
+            fs::write(&new, closed.to_string()).unwrap();
+            fs::rename(new, &all).unwrap();
+            look(&orchard, &change);
+            orchard.stop();
+            assert!(next_reviews(&place, &task).is_empty());
+            assert!(service.questions("act").is_empty());
+            fs::write(&all, open).unwrap();
+            orchard = start();
+            look(&orchard, &change);
+        }
+        if movement == Twice {
+            let card = look(&orchard, &change);
+            assert_ne!(card["place"], "github.com/middle/timer");
+            assert!(service.questions("act").is_empty());
+        }
+        if movement == Return {
+            assert!(look(&orchard, &change)["placeBefore"].is_null());
+        } else {
+            let moved = orchard.get(&change);
+            assert_eq!(moved["placeBefore"], "github.com/old/timer");
+            for action in ["reply_reviews", "update_draft"] {
+                assert!(
+                    moved["byItself"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|a| a["action"] == action),
+                    "{moved}"
+                );
+            }
+            orchard.tap(
+                &format!("{change}/place"),
+                &json!({"place":moved["place"],"byItself":moved["byItself"]}),
+            );
+            look(&orchard, &change);
+        }
+        until("the reply goes out", || {
+            !service.questions("act").is_empty()
+        });
+        assert_eq!(service.questions("act").len(), 1);
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+        orchard.stop();
+        return;
+    }
     if let Some(action) = interrupt {
         until("a reader starts", || {
             place.number("SELECT count(*) FROM review_batches") == Some(1)
@@ -1752,6 +1849,14 @@ finish
                 stopped_on_resume(&orchard.get(&path), &task);
                 return;
             }
+            if why == "tries" {
+                // The other referral takes its own look. Stopping during it leaves the
+                // request ineligible until a new look completes.
+                until("the other request reaches the owner", || {
+                    place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-1'")
+                        == Some(1)
+                });
+            }
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
             if why == "tries" {
@@ -1762,6 +1867,20 @@ finish
                         .any(|one| one.next == orchard_core::review_requests::Next::Repair),
                     "{due:?}"
                 );
+                if stop == Some("tries_interrupted") {
+                    let database = place.data().join("private/orchard.db");
+                    // The Host stopped mid-look and the next reading is due when it restarts.
+                    tokio::runtime::Runtime::new().unwrap().block_on(async {
+                        let store = orchard_store::Store::open(&database).await.unwrap();
+                        store
+                            .begin_look("home", text(&first["artifactId"]), 1)
+                            .await
+                            .unwrap()
+                            .unwrap();
+                        store.close().await;
+                    });
+                    assert!(next_reviews(&place, &task).is_empty());
+                }
                 start()
             } else {
                 let restarted = start();

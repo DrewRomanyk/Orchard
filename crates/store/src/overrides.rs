@@ -120,6 +120,14 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
+        sqlx::query(
+            "UPDATE rollouts SET asked_at=0 WHERE space=?1 AND ended IS NULL
+            AND (artifact=?2 OR id IN (SELECT rollout FROM log_readers WHERE space=?1 AND artifact=?2))",
+        )
+        .bind(tap.space)
+        .bind(artifact)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, artifact, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

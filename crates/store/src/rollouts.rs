@@ -134,6 +134,7 @@ const ENDS: [(RolloutEnd, &str); 4] = [
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RolloutView {
+    pub place_rest: Option<&'static str>,
     pub id: String,
     pub task: String,
     pub project: String,
@@ -198,6 +199,20 @@ pub enum AtPlace {
     Looked(i64),
     /// Nobody could look, so what is known of it counts for nothing now.
     Failed,
+}
+
+/// Only the request handling an Off tap can carry it. A background retry
+/// never inherits this permission, even when the schedule still wants Off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlagPass {
+    Schedule,
+    OffTap,
+}
+
+impl FlagPass {
+    fn live_off(self, off: bool) -> bool {
+        self == Self::OffTap && off
+    }
 }
 
 /// Everything that was read outside for one decision.
@@ -880,6 +895,9 @@ pub(crate) async fn begin(
         let parts: Vec<_> = parts.chain(one.numbers.iter().map(|id| &**id)).collect();
         if !fits || !are_linked(tx, space, task, &parts).await? {
             return Ok(Err(Refusal::Outdated));
+        }
+        if let Some(why) = wait_to_schedule(tx, space, one.flag).await? {
+            return Ok(Err(why));
         }
         // A flag has one that moves it, and another task can have it too.
         let taken: Option<String> = sqlx::query_scalar(
@@ -1858,7 +1876,11 @@ async fn forecast(
         turn,
         reads: schedule.logs.is_some(),
     };
-    if row.try_get::<Option<i64>, _>("paused")?.is_some() {
+    if row.try_get::<Option<i64>, _>("paused")?.is_some()
+        || crate::artifacts::place_rest_in(tx, space, target)
+            .await?
+            .is_some()
+    {
         return Ok(FlagForecast::Owner);
     }
     let Some(artifact) = artifacts.iter().find(|one| one.id == target) else {
@@ -2180,6 +2202,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     let seen = observed(row)?.0;
     Ok(RolloutView {
+        place_rest: crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?,
         unread_place: unread_place(tx, row, seen).await?,
         logs,
         last_report: from_json(row.try_get("missing_since")?)?,
@@ -2638,7 +2661,13 @@ impl Store {
     }
 
     /// Decides with what was just read, and saves a move as running before its program starts.
-    pub async fn move_on(&self, space: &str, looked: Looked<'_>, now: i64) -> Result<FlagMove> {
+    pub async fn move_on(
+        &self,
+        space: &str,
+        looked: Looked<'_>,
+        pass: FlagPass,
+        now: i64,
+    ) -> Result<FlagMove> {
         let mut tx = self.write().await?;
         let Some(row) = row(&mut tx, space, looked.rollout).await? else {
             return Ok(FlagMove::Stale);
@@ -2702,6 +2731,27 @@ impl Store {
             return Ok(FlagMove::LookAtNumbers);
         }
         let (at, mut said) = next(&schedule, &given);
+        // Keep the look, including the share and the clocks for missing numbers.
+        // Only the write or the start of a reader has to wait.
+        if crate::artifacts::place_rest_in(&mut tx, space, flag)
+            .await?
+            .is_some()
+        {
+            // Someone can open a flag before the schedule sees it. A live Off
+            // asks its source even when the schedule last recorded zero.
+            if pass.live_off(stood.off)
+                && given.off == Off::Agreed
+                && !given
+                    .tried
+                    .is_some_and(|tried| tried.ended == Ended::Running)
+            {
+                if !matches!(said, Next::Off(_)) {
+                    said = Next::Off(None);
+                }
+            } else if matches!(said, Next::Up(_) | Next::Off(_) | Next::Reads(_)) {
+                said = Next::Stands(Why::Hold(Hold::NeedsPerson));
+            }
+        }
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before
         // fetching the log. Taking the setting away does not answer that question.
@@ -2717,6 +2767,14 @@ impl Store {
             }
             said = Next::Asks(Ask::LogsUnknown(*to));
         }
+        if matches!(said, Next::Reads(_))
+            && let Some(log) = row.try_get::<Option<&str>, _>("log")?
+            && crate::artifacts::place_rest_in(&mut tx, space, log)
+                .await?
+                .is_some()
+        {
+            said = Next::Stands(Why::Hold(Hold::NeedsPerson));
+        }
         if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
             said = Next::Stands(Why::LogsAreFetched);
         }
@@ -2725,6 +2783,13 @@ impl Store {
                 LogsHere::Here(fetched) if fetched.from == at.since => fetched,
                 _ => return Ok(FlagMove::LookAtLogs(at.since)),
             };
+            if let Ok((_, place)) = fetched.agent {
+                let log = row.try_get("log")?;
+                let current = crate::artifacts::place_in(&mut tx, space, log).await?;
+                if crate::log_readers::log_rest(place, &current).is_some() {
+                    return Ok(FlagMove::LookAtLogs(at.since));
+                }
+            }
             let project: &str = row.try_get("project")?;
             let agent = reader.may_begin(&mut tx, project, &fetched).await?;
             let failed = given.logs.last.filter(|last| last.says == Says::CannotTell);
@@ -2888,7 +2953,13 @@ impl Store {
 
     /// Records permission before the program can write. For a kind that asks, this is its last
     /// question. Otherwise it is before launch. Turning off needs only that it still counts.
-    pub async fn may_still_move(&self, space: &str, action: &str, now: i64) -> Result<bool> {
+    pub async fn may_still_move(
+        &self,
+        space: &str,
+        action: &str,
+        pass: FlagPass,
+        now: i64,
+    ) -> Result<bool> {
         self.before_request(async |tx| {
             let found = sqlx::query(&format!(
                 "{COLUMNS} JOIN rollout_moves m ON m.space=r.space AND m.rollout=r.id
@@ -2912,6 +2983,9 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             let digest: String = row.try_get("digest")?;
+            if !pass.live_off(to <= 0.0) && crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
+                return Ok(false);
+            }
             // A step of the right before is none of this one.
             let goes = to <= 0.0
                 || number > 0
@@ -2996,7 +3070,7 @@ impl Store {
         id: &str,
         wants: RolloutTap<'_>,
         now: i64,
-    ) -> Result<Tapped<()>> {
+    ) -> Result<Tapped<FlagPass>> {
         let space = tap.space;
         let what = json(&match wants {
             RolloutTap::Pause => ("rollout", id, "pause", "", ""),
@@ -3023,6 +3097,13 @@ impl Store {
         {
             return Ok(Refusal::Outdated.into());
         }
+        let mut pass = FlagPass::Schedule;
+        let wait = match wants {
+            RolloutTap::GoOn(_) | RolloutTap::Yes { .. } => {
+                wait_to_schedule(&mut tx, space, row.try_get("artifact")?).await?
+            }
+            RolloutTap::Off | RolloutTap::Pause | RolloutTap::Leave(_) => None,
+        };
         let mut at = at_of(&row)?;
         let mut paused: Option<i64> = row.try_get("paused")?;
         let mut is_live: Option<String> = row.try_get("is_live")?;
@@ -3030,9 +3111,15 @@ impl Store {
         let mut left = None;
         match wants {
             RolloutTap::Pause => paused = Some(row.try_get::<i64, _>("turn")? + 1),
-            RolloutTap::GoOn(_) => paused = None,
+            RolloutTap::GoOn(_) => {
+                if let Some(why) = wait {
+                    return Ok(why.into());
+                }
+                paused = None;
+            }
             RolloutTap::Leave(_) => left = Some("left"),
             RolloutTap::Off => {
+                pass = FlagPass::OffTap;
                 (at.off, by_owner) = (true, true);
                 // Somebody else can have opened it, and then it is not what Orchard gave.
                 let last = last_move(&mut tx, space, id).await?;
@@ -3050,6 +3137,12 @@ impl Store {
                 let Some((Next::Asks(asked), _)) = asked else {
                     return Ok(Refusal::Outdated.into());
                 };
+                if let Some(why) = wait {
+                    if !matches!(asked, Ask::MayTurnOff(_)) {
+                        return Ok(why.into());
+                    }
+                    pass = FlagPass::OffTap;
+                }
                 match asked {
                     Ask::IsLive(ref change) => is_live = Some(change.clone()),
                     Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => at.next = true,
@@ -3106,8 +3199,23 @@ impl Store {
         let project = project_of(&mut tx, space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(pass))
     }
+}
+
+async fn wait_to_schedule(
+    tx: &mut SqliteConnection,
+    space: &str,
+    flag: &str,
+) -> Result<Option<Refusal>> {
+    let at = crate::artifacts::place_in(tx, space, flag).await?;
+    Ok(crate::place_rest(&at).map(|why| {
+        let why = match at.place {
+            Some(_) => "Open the flag and choose “This is right” to confirm its new place first.",
+            None => why,
+        };
+        Refusal::Schedule(why.into())
+    }))
 }
 
 /// Who has it by the last look. If that says nothing, everybody: whoever wants it off wants it off for all.

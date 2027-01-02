@@ -32,7 +32,7 @@ pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Confirmed(Box<super::confirmed::Order>),
     Tap(Box<store::OfKind>),
-    Rollout,
+    Rollout(store::FlagPass),
     /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
     /// tap began.
     End(String, store::DeleteNow),
@@ -377,9 +377,9 @@ impl Orchard {
                                 );
                             }
                         }
-                        Last::Rollout => {
+                        Last::Rollout(pass) => {
                             let id = id.as_deref().ok_or("Missing move.")?;
-                            let may = orchard.store.may_still_move(SPACE, id, now());
+                            let may = orchard.store.may_still_move(SPACE, id, *pass, now());
                             let may = host.block_on(may);
                             if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
                                 return Err("Something changed before it could be sent.".into());
@@ -428,7 +428,7 @@ impl Orchard {
                 Ok(())
             };
             // A kind that never asks can write as soon as it starts.
-            if matches!(asked.last, Last::Rollout | Last::Rule(_))
+            if matches!(asked.last, Last::Rollout(_) | Last::Rule(_))
                 && immediate
                 && let Err(why) = decide(false)
             {
@@ -902,4 +902,40 @@ pub(super) fn by(by: store::ActionBy) -> ActionBy {
         store::ActionBy::Kind => ActionBy::Kind,
         store::ActionBy::Rule => ActionBy::Rule,
     }
+}
+
+#[test]
+fn each_artifact_handoff_has_a_place_decision() {
+    use std::collections::BTreeSet;
+    // Labels are ordinary actions. Tap and End carry the owner's own decision.
+    let flags = include_str!("rollouts.rs");
+    assert_eq!(flags.matches("FlagPass::OffTap").count(), 2);
+    assert!(flags.contains("if let Did::Now(pass) = did"));
+    assert!(flags.contains("let sent = self.move_with(rollout, None, pass)"));
+    let acting = include_str!("acting.rs");
+    let variants = acting
+        .split_once("enum Last {")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let names = variants
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with(char::is_uppercase))
+        .map(|s| s.split(['(', ',']).next().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "Tap",
+            "Rule",
+            "Confirmed",
+            "Review",
+            "Rollout",
+            "End",
+            "Already"
+        ])
+    );
 }

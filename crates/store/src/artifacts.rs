@@ -1112,6 +1112,38 @@ pub(crate) async fn views(
     rows.iter().map(view).collect()
 }
 
+/// A move suspends every automatic action, including ones identical in both places.
+/// A type that has never reported a place has no move to confirm.
+pub fn place_rest(at: &Where) -> Option<&'static str> {
+    at.before.as_ref()?;
+    Some(if at.place.is_some() {
+        "Confirm where it is first."
+    } else {
+        "Rules wait until the place is back."
+    })
+}
+
+pub(crate) async fn place_rest_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Option<&'static str>> {
+    Ok(place_rest(&place_in(tx, space, artifact).await?))
+}
+
+pub(crate) async fn place_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Where> {
+    let row = sqlx::query("SELECT place, place_before FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(tx)
+        .await?;
+    place_of(&row)
+}
+
 pub(crate) fn place_of(row: &SqliteRow) -> Result<Where> {
     Ok(Where {
         place: row.try_get("place")?,

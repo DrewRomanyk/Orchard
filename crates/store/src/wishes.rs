@@ -240,6 +240,7 @@ impl ToCreate {
 /// Why a right does not go on with what it began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stops {
+    Place(&'static str),
     Declined,
     /// The owner took it back, or gave another one.
     RuleEnded,

@@ -1168,6 +1168,23 @@ fn stored_rule(case: &str) {
             assert_eq!(row["task"], "Can't tell", "{case}: {row}");
         }
     }
+    if case.starts_with("place") {
+        let back = format!("only if the artifact returns to “{at}”");
+        assert!(says.contains(&back), "{case}: {says}");
+        pause(&host, &project);
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(
+            plan["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| text(&a["says"]).contains(&back)),
+            "{case}: {plan}"
+        );
+        go_on(&host, &project);
+        look();
+        assert!(acted().is_empty(), "{case}");
+    }
     if case == "merged" {
         let plan = host.get(&format!("/api/projects/{project}/pause"));
         assert!(plan["actions"].is_null(), "{plan}");
@@ -1601,8 +1618,9 @@ fn resume_notices_each_new_silent_result_and_a_forgotten_list() {
 fn check_resume_sources(host: &str, flags: &str, sends: &str, core: &str) {
     let readers = include_str!("../crates/store/src/log_readers.rs");
     silent_results(flags, "fn forecast(", "FlagForecast", 5, 1);
-    silent_results(sends, "fn retry(", "Retry", 3, 4);
-    silent_results(readers, "fn may_dispatch(", "Stop", 1, 0);
+    // A moved draft or log waits for the owner to confirm the place.
+    silent_results(sends, "fn retry(", "Retry", 4, 4);
+    silent_results(readers, "fn may_dispatch(", "Stop", 2, 0);
     silent_results(core, "fn after_pause(&self", "PauseStop", 1, 1);
     silent_results(core, "pub fn after_pause(", "PauseStop", 3, 3);
     silent_results(core, "fn ask_after_pause(", "PauseStop", 1, 0);
@@ -1748,10 +1766,10 @@ fn check_resume_sources(host: &str, flags: &str, sends: &str, core: &str) {
     resume_exits(
         include_str!("../crates/store/src/draft_rights.rs"),
         &["due", "find"],
-        8,
-        &[],
+        10,
+        &["place_rest_in(tx,space,id).await?.is_some(){continue;"],
     );
-    resume_exits(sends, &["retry"], 5, &["SendingState::Half{..}=>{}"]);
+    resume_exits(sends, &["retry"], 6, &["SendingState::Half{..}=>{}"]);
     let limits = include_str!("../crates/store/src/limits.rs");
     // Keep the dispatch inventory separate. A missing sign-in holds the start,
     // but it must never hide a wait from Resume.
@@ -1777,10 +1795,10 @@ fn check_resume_sources(host: &str, flags: &str, sends: &str, core: &str) {
     resume_exits(
         flags,
         &["after_pause", "forecast"],
-        25,
+        26,
         &["FlagForecast::Owner|FlagForecast::Ended=>{}", "Ok(())=>{}"],
     );
-    resume_exits(readers, &["may_dispatch"], 4, &[]);
+    resume_exits(readers, &["may_dispatch"], 5, &[]);
     resume_exits(core, &["after_pause", "ask_after_pause"], 4, &[]);
     resume_exits(
         include_str!("../crates/core/src/resume.rs"),

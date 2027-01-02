@@ -78,6 +78,7 @@ fn because(old: Old) -> &'static str {
 /// For a page that also says that it did not finish, and what is at GitHub already.
 fn stopped(why: Stops) -> &'static str {
     match why {
+        Stops::Place(why) => why,
         Stops::Declined => "You stopped it.",
         Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
         Stops::Paused => "This project was paused.",

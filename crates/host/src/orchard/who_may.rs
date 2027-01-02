@@ -256,15 +256,27 @@ pub(super) fn unchecked_opening(then: &[Following]) -> String {
     says
 }
 
-pub(super) fn unchecked_rules<'a>(actions: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn unchecked_rules<'a>(
+    actions: impl Iterator<Item = &'a str>,
+    return_to: Option<&str>,
+) -> String {
     let names = actions.collect::<std::collections::BTreeSet<_>>();
     let single = names.len() == 1;
     let names = names.into_iter().collect::<Vec<_>>().join(", ");
-    if single {
-        format!("Your rule for {names} can't be checked now. It may act later.")
+    let (subject, who) = if single {
+        ("rule", "It")
     } else {
-        format!("Your rules for {names} can't be checked now. They may act later.")
+        ("rules", "They")
+    };
+    let mut says = format!("Your {subject} for {names} can't be checked now. {who} may act");
+    if let Some(place) = return_to {
+        says.push_str(&format!(
+            " without another tap only if the artifact returns to “{place}”."
+        ));
+    } else {
+        says.push_str(" later.");
     }
+    says
 }
 
 pub(super) fn follows_rule(rule: &RuleView, title: &str, fields: &[Titled]) -> Following {
@@ -403,7 +415,10 @@ impl Orchard {
             .await?;
         let at = self.for_task(&look.task_id).await?;
         Ok(RuleLook {
-            decision: at.decision(needs.always.is_some(), access, choice.who, &action.title),
+            decision: store::place_rest(&there.place).map_or_else(
+                || at.decision(needs.always.is_some(), access, choice.who, &action.title),
+                |why| format!("{} — “{}” waits. {why}", at.name, action.title),
+            ),
             rule: for_access(
                 access,
                 rule_words(action.rule(&choice, reach, &fields), needs.asks_to_merge),
@@ -776,30 +791,53 @@ impl Orchard {
         let mut all: Vec<RuleHere> = Vec::new();
         let mut names = BTreeMap::new();
         let mut auto_merge = Vec::new();
-        for one in here.await? {
-            let standing = one.standing;
-            let action = of_kind.acts.get(&one.rule.action);
-            let later = action.and_then(|one| one.later.as_ref());
-            let part = later.and_then(|one| one.later.part.as_deref());
+        let conditions = |one: &store::RuleHere, of_kind: &store::OfKind, titled: &[Titled]| {
             let choice = &one.rule.choice;
-            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
-                let unmet = choice.conditions.iter().filter(|condition| {
-                    let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
-                    let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
-                        merge.checked.contains(condition)
-                            || merge.reviewed.contains(condition)
-                            || merge.unopposed.contains(condition)
-                    });
-                    !ordinary
-                        && condition.holds(&one.fields) != Some(true)
-                        && !(own_part && standing.is_next_try())
+            let standing = one.standing;
+            let part = of_kind
+                .acts
+                .get(&one.rule.action)
+                .and_then(|a| a.later.as_ref())
+                .and_then(|l| l.later.part.as_deref());
+            let unmet = choice.conditions.iter().filter(|condition| {
+                let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
+                let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
+                    merge.checked.contains(condition)
+                        || merge.reviewed.contains(condition)
+                        || merge.unopposed.contains(condition)
                 });
-                auto_merge.push(
-                    unmet
-                        .map(|one| condition_says(one, &titled))
-                        .collect::<Vec<_>>()
-                        .join(" and "),
-                );
+                !ordinary
+                    && condition.holds(&one.fields) != Some(true)
+                    && !(own_part && standing.is_next_try())
+            });
+            unmet
+                .map(|one| condition_says(one, titled))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        if let Some(before) = &there.place.before
+            && known.may_run()
+        {
+            let mut back = there.clone();
+            back.place = there.place.after(Some(before));
+            let kind = known.of_kind(&back);
+            let titles = known.fields_at(&back);
+            for rule in self
+                .store
+                .merges_on_return(SPACE, &there.id, &kind, now())
+                .await?
+            {
+                let more = conditions(&rule, &kind, &titles);
+                let mut when = format!("the artifact returns to “{before}”");
+                if !more.is_empty() {
+                    when.push_str(&format!(" and {more}"));
+                }
+                auto_merge.push(when);
+            }
+        }
+        for one in here.await? {
+            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
+                auto_merge.push(conditions(&one, &of_kind, &titled));
             }
             let store::RuleHere {
                 rule,
@@ -842,7 +880,11 @@ impl Orchard {
                 }
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             };
-            let decision = at.decision(person.is_some(), access, rule.choice.who, title);
+            let wait = store::place_rest(&there.place);
+            let decision = wait.map_or_else(
+                || at.decision(person.is_some(), access, rule.choice.who, title),
+                |why| format!("{} — “{title}” waits. {why}", at.name),
+            );
             all.push(RuleHere {
                 decision: Some(decision),
                 missing: access.missing().map(str::to_owned),
@@ -850,6 +892,7 @@ impl Orchard {
                 conditions: conditions.collect(),
                 waits_for,
                 rests: match access {
+                    _ if let Some(why) = wait => Some(why.into()),
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
                     store::RuleAccess::PossibleMerge {
                         before_approval: false,
@@ -1026,12 +1069,95 @@ impl Orchard {
         place: &str,
     ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
-        if known.names_later(there) {
-            return Ok(all);
+        if !known.names_later(there) {
+            for link in there.links.iter().filter(|link| link.confirmed) {
+                let at = store::RulesFor::Task(&link.task, Some(&there.id));
+                all.extend(
+                    self.acts_for(
+                        known,
+                        vec![Place::At(place)],
+                        at,
+                        &[Who::ByItself, Who::Lead, Who::Worker],
+                        &[],
+                    )
+                    .await?,
+                );
+            }
         }
-        for link in there.links.iter().filter(|link| link.confirmed) {
-            let at = store::RulesFor::Task(&link.task, Some(&there.id));
-            all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
+        let mut later = |task: String, action: &str, title: &str, shown: String| {
+            all.push(ActsThen {
+                task_id: Some(task),
+                action: action.into(),
+                title: title.into(),
+                shown,
+                decision: Some(format!("{title}.")),
+                who: None,
+                asks: None,
+                asks_to_merge: None,
+                waits_for_link: None,
+                permission: None,
+            });
+        };
+        for review in self
+            .store
+            .reviews_after_move(SPACE, &there.id)
+            .await?
+            .into_iter()
+            .filter(|r| r.armed)
+        {
+            let (action, title) = super::behind::review_name(review.action);
+            later(review.task, action, title, review.identity);
+        }
+        for (task, number, accepts, retries) in
+            self.store.checks_after_move(SPACE, &there.id).await?
+        {
+            let title = match (accepts, retries) {
+                (true, true) => "Use the pull request checks to accept work or retry a failed step",
+                (true, false) => "Use the pull request checks to accept work",
+                (false, true) => "Use the pull request checks to retry a failed step",
+                (false, false) => "Use the pull request checks before starting the next step",
+            };
+            later(task, "request_checks", title, number.to_string());
+        }
+        for (task, number) in self.store.drafts_after_move(SPACE, &there.id).await? {
+            later(
+                task,
+                "update_draft",
+                "Update the draft with new work",
+                number.to_string(),
+            );
+        }
+        if let Some(yes) = self.store.confirmation(SPACE, &there.id).await?
+            && yes.ended.is_none()
+            && matches!(
+                yes.progress,
+                orchard_core::merging::confirmed::Progress::Pending
+                    | orchard_core::merging::confirmed::Progress::MadeReady
+            )
+        {
+            let title = if there.fields.get("draft") == Some(&Value::YesNo(true)) {
+                "If your earlier confirmation still applies, make the draft ready and merge it when checks and reviews pass"
+            } else {
+                "If your earlier confirmation still applies, merge when checks and reviews pass"
+            };
+            later(yes.task, "confirmed_merge", title, yes.number.to_string());
+        }
+        for rollout in self.store.rollouts(SPACE).await?.into_iter().filter(|r| {
+            r.flag == there.id || r.logs.as_ref().is_some_and(|l| l.artifact == there.id)
+        }) {
+            let title = if rollout.flag != there.id {
+                "Read these logs before a flag step"
+            } else if rollout.logs.is_some() {
+                "Read logs and follow the flag schedule"
+            } else {
+                "Follow the flag schedule"
+            };
+            later(
+                rollout.task,
+                "flag",
+                title,
+                format!("{}@{}", rollout.id, rollout.digest),
+            );
         }
         Ok(in_order(all))
     }
@@ -1899,9 +2025,16 @@ impl AllKinds {
             }
         }
         let unchecked = (!unknown.is_empty()).then(|| {
-            let says = unchecked_rules(unknown.iter().map(|r| r.action.as_str()));
+            let says = unchecked_rules(
+                unknown.iter().map(|r| r.action.as_str()),
+                there.place.before.as_deref(),
+            );
             let keys: Vec<_> = unknown.iter().map(|r| &r.identity).collect();
-            let key = crate::hash(&serde_json::to_string(&keys).expect("rule identities are text"));
+            let mut identity = serde_json::to_string(&keys).expect("rule identities are text");
+            if let Some(place) = &there.place.before {
+                identity.push_str(place);
+            }
+            let key = crate::hash(&identity);
             AcceptanceEffect {
                 says,
                 fact: AcceptanceFact {
@@ -1992,6 +2125,7 @@ mod tests {
 
     fn merge_rule() -> store::RuleHere {
         store::RuleHere {
+            moved: false,
             source: None,
             unreadable: false,
             draft: Default::default(),
@@ -2149,6 +2283,10 @@ mod tests {
                         c.rule.came_back = None;
                         c.rule.rests_until_change = false;
                     })
+                }
+                Moved => {
+                    r.moved = true;
+                    Tap(|c| c.rule.moved = false)
                 }
                 Unplaced => {
                     at.unplaced = true;

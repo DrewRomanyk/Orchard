@@ -389,6 +389,12 @@ async fn current(
             continue;
         }
         let artifact: String = row.try_get("artifact")?;
+        if crate::artifacts::place_rest_in(tx, space, &artifact)
+            .await?
+            .is_some()
+        {
+            continue;
+        }
         let entries: &str = row.try_get("entries")?;
         let comments: Vec<(String, String)> = sqlx::query_as(
             "SELECT coalesce(e.by_name,''), e.text FROM json_each(?1) i

@@ -813,6 +813,12 @@ async fn what_stops(
     let (Some(one), Some(project)) = (one.filter(|one| one.id == id), project) else {
         return Ok(Some(Stops::Changed));
     };
+    if rule.is_some()
+        && let Some(id) = &one.artifact
+        && let Some(why) = crate::artifacts::place_rest_in(tx, space, id).await?
+    {
+        return Ok(Some(Stops::Place(why)));
+    }
     if !of_design && !still_accepted(tx, space, &task, &one.what).await? {
         return Ok(Some(Stops::Changed));
     }
@@ -1108,6 +1114,13 @@ impl Store {
         };
         if (&*old.id, old.tries) != shown {
             return Ok(Retry::Ended);
+        }
+        if let Some(id) = &old.artifact
+            && crate::artifacts::place_rest_in(tx, space, id)
+                .await?
+                .is_some()
+        {
+            return Ok(Retry::Owner);
         }
         match old.state {
             SendingState::Opened { .. } => return Ok(Retry::Ended),

@@ -180,7 +180,9 @@ async fn find(
     after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number, a.kind
+        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number, a.kind,
+            (SELECT s.artifact FROM sendings s WHERE s.space=p.space AND s.line=p.line
+                AND s.state<>'set_aside' AND s.later IS NULL) artifact
         FROM draft_rights a
         JOIN phases p ON p.space=a.space AND p.task=a.task AND p.read_only=0
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
@@ -207,9 +209,17 @@ async fn find(
     .bind(space)
     .bind(task)
     .bind(after_pause)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    let one = |row: &sqlx::sqlite::SqliteRow| {
+    let mut due = Vec::new();
+    for row in &rows {
+        if let Some(id) = row.try_get::<Option<&str>, _>("artifact")?
+            && crate::artifacts::place_rest_in(tx, space, id)
+                .await?
+                .is_some()
+        {
+            continue;
+        }
         let one = ToCreate {
             kind: row.try_get("kind")?,
             project: row.try_get("project")?,
@@ -223,9 +233,9 @@ async fn find(
             came_back: None,
             needs: None,
         };
-        Ok((one, row.try_get("files")?))
-    };
-    rows.iter().map(one).collect()
+        due.push((one, row.try_get("files")?));
+    }
+    Ok(due)
 }
 
 /// Why this one does nothing now, or `None` if it counts.
@@ -342,6 +352,24 @@ pub(crate) async fn view(
 }
 
 impl Store {
+    pub async fn drafts_after_move(
+        &self,
+        space: &str,
+        artifact: &str,
+    ) -> Result<Vec<(String, i64)>> {
+        sqlx::query_as(&format!(
+            "SELECT DISTINCT a.task,a.number FROM draft_rights a JOIN sendings s
+            ON s.space=a.space AND s.by_design=a.number AND s.task=a.task
+            WHERE a.space=? AND s.artifact=? AND s.later IS NULL AND NOT s.let_be
+            AND (s.state='opened' AND s.is_draft AND s.stood='open' AND s.as_sent
+                OR s.state IN ('sending','half') AND NOT s.rule_ended) AND {COUNT}"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await
+    }
+
     /// The one that counts for this task now.
     pub async fn draft_right(&self, space: &str, task: &str) -> Result<Option<DraftRightView>> {
         view(&mut *self.0.begin().await?, space, task).await

@@ -107,6 +107,7 @@ impl RuleView {
 /// A rule, and how things stand for it at one artifact that is linked to one task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleHere {
+    pub moved: bool,
     pub source: Option<(InOrchard, String)>,
     pub unreadable: bool,
     pub draft: DraftKept,
@@ -158,6 +159,7 @@ impl RuleHere {
                 Reason::AsksFirst
             },
         );
+        decision.add(self.moved, Reason::Moved);
         decision.add(self.needs.is_some(), Reason::ProjectLimit);
         decision.add(self.asked_owner && !self.asks_anew, Reason::Question);
         if self.standing.unplaced && self.access == RuleAccess::Owner {
@@ -668,6 +670,7 @@ fn grounds(text: &str) -> Result<Grounds> {
 
 /// The last reading, as far as a rule can rest on it.
 struct Now {
+    moved: bool,
     kind: String,
     look: i64,
     /// Without any field if nobody could read it the last time, because then nobody knows them.
@@ -943,6 +946,33 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
+        Self::rules_for_card(tx, space, artifact, kind, now, false).await
+    }
+
+    /// What releasing a hold may allow without another tap, if the source returns to its previous place.
+    pub async fn merges_on_return(
+        &self,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+    ) -> Result<Vec<RuleHere>> {
+        let mut tx = self.0.begin().await?;
+        let rules = Self::rules_for_card(&mut tx, space, artifact, kind, now, true).await?;
+        Ok(rules
+            .into_iter()
+            .filter(|r| r.merges_by_itself || r.merges_after_lower)
+            .collect())
+    }
+
+    async fn rules_for_card(
+        tx: &mut SqliteConnection,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+        returning: bool,
+    ) -> Result<Vec<RuleHere>> {
         let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
@@ -1018,7 +1048,8 @@ impl Store {
                 );
                 let asks = for_question(standing, access);
                 let may = answer(asks);
-                let after_hold = if merges
+                let after_hold = if (!there.moved || returning)
+                    && merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
                     && questions.always.is_none()
@@ -1027,6 +1058,7 @@ impl Store {
                     && rule.choice.after_wait(
                         Standing {
                             merging: Merging::Free,
+                            unplaced: !returning && standing.unplaced,
                             ..standing
                         },
                         fields,
@@ -1036,6 +1068,7 @@ impl Store {
                     None
                 };
                 all.push(RuleHere {
+                    moved: there.moved,
                     source,
                     unreadable: !there.readable,
                     draft: there.draft,
@@ -1318,6 +1351,11 @@ impl Store {
                         "Somebody holds this merge, or nobody can tell."
                     }
                 }
+                Err(NotNow::Rule(No::Unplaced)) => {
+                    crate::artifacts::place_rest_in(tx, space, what.artifact)
+                        .await?
+                        .unwrap_or("The place is unknown.")
+                }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
                 Err(NotNow::NeedsPerson(_)) => "You chose that this needs a person here.",
                 Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
@@ -1579,6 +1617,9 @@ async fn last_permission(
         ));
     }
     if by_rule {
+        if let Some(why) = crate::artifacts::place_rest_in(tx, space, &artifact).await? {
+            return Ok(Err(why));
+        }
         let now = says_now(tx, space, &artifact).await?;
         let (free, _) = merging(tx, here, of_kind, what, (&version, &now)).await?;
         match free {
@@ -2628,7 +2669,7 @@ async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Resu
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
     let row = sqlx::query(&format!(
-        "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
+        "SELECT kind, kept, version, fields, place, place_before, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
             link, was_draft, drafted_again, {HAS_YES}
         FROM artifacts a WHERE space=? AND id=?"
     ))
@@ -2639,6 +2680,7 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     let Some(row) = row else { return Ok(None) };
     let readable = row.try_get("readable")?;
     Ok(Some(Now {
+        moved: crate::place_rest(&crate::artifacts::place_of(&row)?).is_some(),
         kind: row.try_get("kind")?,
         look: row.try_get("kept")?,
         draft: kept_of(&row)?,
@@ -2782,7 +2824,7 @@ async fn standing(
             merging,
             paused,
             rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
-            unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),
+            unplaced: there.moved || (kind.acts.get(action)).is_some_and(|act| act.may_differ),
             acted_on_version,
             same_grounds: same_grounds(tx, place, rule, there, kind).await?,
             last_ago: before.map(|before| now - before),

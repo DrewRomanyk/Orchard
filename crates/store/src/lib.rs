@@ -107,7 +107,7 @@ pub use artifact_links::{
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
-    OwnAction, Seen, ToLook, WholeArtifact,
+    OwnAction, Seen, ToLook, WholeArtifact, place_rest,
 };
 pub use beforehand::{
     ByItself, CheckSignIn, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown,
@@ -193,9 +193,9 @@ pub use review_requests::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView,
-    PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way,
-    asks,
+    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, FlagPass, Looked, MayMove,
+    MoveView, PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag,
+    Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{

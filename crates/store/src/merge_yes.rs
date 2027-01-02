@@ -1311,6 +1311,7 @@ mod tests {
                 "pause",
                 "new tip",
                 "ordinary tap",
+                "moved",
                 "another publication",
                 "refusal",
             ] {
@@ -1334,6 +1335,11 @@ mod tests {
                     places: &[],
                 };
                 let tap = |request| Tap::new("s", "owner", request);
+                if event == "moved" {
+                    sqlx::query("UPDATE artifacts SET place='now'")
+                        .execute(&mut db)
+                        .await?;
+                }
                 let needs_owner = async || {
                     let there = store.artifact("s", "a").await?.unwrap().artifact;
                     store
@@ -1376,6 +1382,28 @@ mod tests {
                     at,
                     operation: "op",
                 };
+                if event == "moved" {
+                    let pending = store.confirmations_after_hold("s", "a").await?;
+                    assert_eq!(pending.len(), 1);
+                    assert_eq!(crate::place_rest(&pending[0]), None);
+                    sqlx::query("UPDATE artifacts SET place_before='before'")
+                        .execute(&mut db)
+                        .await?;
+                    assert!(store.confirmation_pending("s", "a").await?);
+                    let pending = store.confirmations_after_hold("s", "a").await?;
+                    assert_eq!(pending.len(), 1);
+                    assert!(crate::place_rest(&pending[0]).is_some());
+                    assert_eq!(pending[0].before.as_deref(), Some("before"));
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, Some(&words), 5)
+                            .await?
+                            .is_none()
+                    );
+                    sqlx::query("UPDATE artifacts SET place_before=NULL")
+                        .execute(&mut db)
+                        .await?;
+                }
                 if event == "another publication" {
                     // A confirmation belongs to its result on its original design,
                     // even if the same change returns with identical files.
@@ -1426,6 +1454,7 @@ mod tests {
                 }
                 let mut changed = target.clone();
                 let sql = match event {
+                    "moved" => "UPDATE artifacts SET place_before='before'",
                     "hold" => "UPDATE artifacts SET hold='yes'",
                     "withdraw" => {
                         assert_eq!(

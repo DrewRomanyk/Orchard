@@ -590,6 +590,7 @@ pub struct PhaseSummary {
     pub request_checks: Stands,
     /// A pass on this commit still needs another reading. It grants nothing yet.
     pub confirming_request_checks: bool,
+    pub request_place_rest: Option<&'static str>,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
     pub repair_stop: Option<&'static str>,
@@ -2950,6 +2951,7 @@ async fn phase_summaries(
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
+            request_place_rest: request.as_ref().and_then(|one| one.place_rest),
             request_checks: request.map_or(Stands::NotThere, |one| one.stands),
             number: row.try_get("place")?,
             line: row.try_get("line")?,

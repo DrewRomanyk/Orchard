@@ -2971,6 +2971,47 @@ fn a_hold_after_confirmation_waits_for_release_and_a_fresh_look() {
 }
 
 #[test]
+fn releasing_a_confirmed_merge_while_away_still_warns() {
+    let (desk, host, _, at, stop) = reviewed_change();
+    let shown = host.get(&format!("{at}/review-merge"));
+    stop.on();
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    stop.until_there();
+    let page = host.tap(&format!("{at}/hold"), &json!({}));
+    stop.go_on();
+    assert!(
+        text(&page["hold"]["afterHold"]).contains("confirmed"),
+        "{page}"
+    );
+    assert_eq!(desk.merges(), 0);
+    assert!(desk.read("make_readys").is_empty());
+    desk.place
+        .sql("UPDATE artifacts SET place_before='github.com/old/timer'");
+    let page = host.get(&at);
+    let words = text(&page["hold"]["afterHold"]);
+    assert!(
+        words.contains("confirmed") && words.contains("github.com/old/timer"),
+        "{page}"
+    );
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":page["hold"]["own"]["number"],"afterHold":page["hold"]["afterHold"]}),
+    );
+    host.tap(&format!("{at}/look"), &json!({}));
+    assert!(desk.read("make_readys").is_empty());
+    assert_eq!(desk.merges(), 0);
+    desk.place.sql("UPDATE artifacts SET place_before=NULL");
+    host.tap(&format!("{at}/look"), &json!({}));
+    until("the confirmed merge after return", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+}
+
+#[test]
 fn changing_the_target_and_back_never_renews_the_confirmation() {
     let (desk, host, _, at, _) = reviewed_change();
     host.tap(&format!("{at}/hold"), &json!({}));
@@ -3587,4 +3628,48 @@ fn resume_leaves_out_a_confirmation_ended_by_another_head() {
     assert_eq!(desk.place.rows("SELECT ended FROM merge_yes"), ["head"]);
     assert!(desk.read("make_readys").is_empty());
     assert_eq!(desk.merges(), 0);
+}
+
+#[test]
+fn an_update_to_a_draft_waits_for_the_place() {
+    for reserved in [false, true] {
+        let (desk, orchard, project, hold) = held("create pushes");
+        let task = drafts(&orchard, &project, "Alarms");
+        let first = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+        let at = format!("/api/artifacts/{}", text(&first["artifactId"]));
+        let moved = || {
+            desk.place
+                .sql("UPDATE artifacts SET place_before='github.com/old/timer'")
+        };
+        if reserved {
+            hold.on();
+        } else {
+            moved();
+        }
+        let work = again(&orchard, &task, "Quieter.");
+        if reserved {
+            hold.until_there();
+            moved();
+            hold.go_on();
+            until("the update stopped", || {
+                desk.place
+                    .number("SELECT count(*) FROM sendings WHERE state='half' AND stopped>0")
+                    == Some(1)
+            });
+        } else {
+            orchard.until(&task, "Implement", checks_ended);
+            assert_eq!(desk.place.number("SELECT count(*) FROM sendings"), Some(1));
+        }
+        assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
+        let page = orchard.get(&at);
+        assert_eq!(page["byItself"][0]["action"], "update_draft");
+        orchard.tap(
+            &format!("{at}/place"),
+            &json!({"place":page["place"],"byItself":page["byItself"]}),
+        );
+        let second = has(&desk, &orchard, &task, &work);
+        assert_ne!(second["commit"], first["commit"]);
+        assert_eq!(desk.asked("create").len(), 1);
+        orchard.stop();
+    }
 }

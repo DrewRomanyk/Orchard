@@ -1341,6 +1341,16 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
   });
 }
 
+test("when the source stops naming a place there is nothing to confirm", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.get("art-pull");
+  pull.placeBefore = PLACE;
+  delete pull.place;
+  await orchard.open(PULL);
+  await expect(page.getByText(/Rules wait until the place is back/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "This is right" })).toHaveCount(0);
+  await audit(page);
+});
+
 test("what is somewhere else now waits for the owner's word", async ({ page, orchard }) => {
   orchard.mock.artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
   await orchard.open(PULL);

@@ -949,6 +949,7 @@ reasons! {
     ReviewInOrchard => AnotherReading, "the review in Orchard is clear";
     Acceptance => AnotherReading, "the work is accepted";
     Unlisted => AnotherReading, "Orchard sees a change since you let the rules act";
+    Moved => Owner, "you confirm the new place";
     Unplaced => AnotherReading, "Orchard knows where it is";
     OtherCard => Wait, "the hold on the other card no longer applies";
     SourceHold => Wait, "nobody holds it at GitHub";

@@ -207,7 +207,9 @@ fn plan(
         if there.gone {
             return Some("It is not there any more.".into());
         }
-        match way(known, there, &schedule) {
+        match store::place_rest(&there.place)
+            .map_or_else(|| way(known, there, &schedule), |why| Err(why.into()))
+        {
             Err(why) => Some(why),
             Ok(way) if there.why.is_some() || way.share.now(&there.fields).is_none() => {
                 Some("Nobody knows who gets it now. Look at it again.".into())
@@ -618,8 +620,9 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The flag, its place, its log or a number is not linked to this task any more."
                     .into()
             }
-            // It never stands still for this, but goes on measuring and then asks.
-            Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
+            // A real question is Next::Asks. The place can have been confirmed
+            // or returned since the look that held the schedule.
+            Why::Hold(Hold::NeedsPerson) => "Orchard will check the flag again.".into(),
             Why::NotMerged => "It waits until this change is merged.".into(),
             Why::NotLive(why) | Why::CannotTellLive(why)
                 if one.schedule.needs != [rule::THIS_CHANGE] =>
@@ -865,7 +868,11 @@ fn can(one: &RolloutView) -> Vec<RolloutDoes> {
         (RolloutDoes::Yes, said.and_then(yes_to).is_some()),
         (RolloutDoes::GoOn, one.paused),
         (RolloutDoes::Pause, !one.paused && !one.at.off && !asks),
-        (RolloutDoes::Off, one.may_be_open),
+        (
+            RolloutDoes::Off,
+            one.may_be_open
+                || one.place_rest.is_some() && one.seen.is_some_and(|share| share > 0.0),
+        ),
         (RolloutDoes::Leave, true),
     ];
     let all = all.into_iter().filter(|(_, can)| *can);
@@ -933,6 +940,16 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let said = one.stands.as_ref().filter(|_| one.ended.is_none());
     let state = state(one);
     let now = match (&said, state) {
+        _ if let Some(why) = one.place_rest
+            && one.ended.is_none() =>
+        {
+            match said {
+                Some((question @ Next::Asks(_), _)) => {
+                    format!("{} {why}", now_says(one, &numbers, question))
+                }
+                _ => why.into(),
+            }
+        }
         (Some((said, _)), _) => now_says(one, &numbers, said),
         _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
@@ -940,6 +957,25 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         (None, RolloutState::Replaced) => "You approved another version.".into(),
         (None, RolloutState::Over) => "Orchard does not move it any more.".into(),
         (None, _) => "Orchard has not looked at it yet.".into(),
+    };
+    let now = match one.logs.as_ref().and_then(|log| log.place_rest) {
+        Some(why) if one.ended.is_none() => {
+            let log = format!("The log moved. {why}");
+            if one.place_rest.is_none()
+                && matches!(
+                    said,
+                    Some((
+                        Next::Stands(Why::LogsAreFetched | Why::Hold(Hold::NeedsPerson)),
+                        _
+                    ))
+                )
+            {
+                log
+            } else {
+                format!("{now} {log}")
+            }
+        }
+        _ => now,
     };
     let measured = one.measured.iter().copied().chain(std::iter::repeat(None));
     let watched = one.schedule.watch.iter().zip(&one.numbers).zip(&numbers);
@@ -1282,11 +1318,17 @@ impl Orchard {
     }
 
     pub(super) async fn move_and_say(&self, id: &str) {
-        self.move_with(id, None).await;
+        self.move_with(id, None, store::FlagPass::Schedule).await;
     }
 
-    async fn move_with(&self, id: &str, to_hand: Option<ToHand>) {
-        if let Err(refusal) = self.move_flag(id, to_hand).await {
+    async fn move_with(
+        &self,
+        id: &str,
+        to_hand: Option<ToHand>,
+        pass: store::FlagPass,
+    ) -> Option<String> {
+        let moved = self.move_flag(id, to_hand, pass).await;
+        if let Err(ref refusal) = moved {
             eprintln!("A flag could not be moved: {}", refusal.message);
         }
         if let Err(error) = self.store.report_flags(SPACE, id).await {
@@ -1294,6 +1336,7 @@ impl Orchard {
         }
         self.changed();
         self.maybe_free.notify_one();
+        moved.ok().flatten()
     }
 
     /// In a task of its own, because the source of a log can take minutes, and meanwhile a limit can be
@@ -1307,12 +1350,20 @@ impl Orchard {
                     return;
                 };
                 fault::point("logs fetched");
-                orchard.move_with(&one.id, Some(to_hand)).await;
+                orchard
+                    .move_with(&one.id, Some(to_hand), store::FlagPass::Schedule)
+                    .await;
             });
         }
     }
 
-    async fn move_flag(&self, id: &str, mut to_hand: Option<ToHand>) -> Reply<()> {
+    async fn move_flag(
+        &self,
+        id: &str,
+        mut to_hand: Option<ToHand>,
+        mut pass: store::FlagPass,
+    ) -> Reply<Option<String>> {
+        let mut sent = None;
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
         let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
@@ -1321,11 +1372,11 @@ impl Orchard {
         }
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
-                return Ok(());
+                return Ok(sent);
             }
             let one = self.store.rollout(SPACE, id).await?;
             let Some(one) = one.filter(|one| one.ended.is_none()) else {
-                return Ok(());
+                return Ok(sent);
             };
             let (all, now) = (self.all_kinds().await?, self.clock());
             // As long as nobody has it, a number says nothing about it.
@@ -1385,11 +1436,11 @@ impl Orchard {
                 operation: &operation,
                 words: &said,
             };
-            let moved = self.store.move_on(SPACE, looked, now).await?;
+            let moved = self.store.move_on(SPACE, looked, pass, now).await?;
             // Whoever has this turn never waits for that of an artifact.
             let _own = own.filter(|_| matches!(moved, FlagMove::Reads(_)));
             let (id, action, version, input) = match moved {
-                FlagMove::Stands => return Ok(()),
+                FlagMove::Stands => return Ok(sent),
                 FlagMove::Stale | FlagMove::LookAgain => continue,
                 FlagMove::LookAtNumbers => {
                     may_be_open = true;
@@ -1397,7 +1448,9 @@ impl Orchard {
                 }
                 FlagMove::LookAtPlace => {
                     drop(turn);
-                    let Some(at) = &one.place else { return Ok(()) };
+                    let Some(at) = &one.place else {
+                        return Ok(sent);
+                    };
                     let turn = self.artifacts.turn(at).await;
                     place = match self.look_with(&turn, &all, at).await {
                         Ok(look) => AtPlace::Looked(look),
@@ -1418,7 +1471,7 @@ impl Orchard {
                     if let Some(to_hand) = to_hand {
                         self.begin_to_read(&one, handed.worker, to_hand);
                     }
-                    return Ok(());
+                    return Ok(sent);
                 }
                 FlagMove::Now {
                     id,
@@ -1429,12 +1482,15 @@ impl Orchard {
             };
             fault::point("a flag moves");
             let (Some(known), Some(action)) = (known, action_of(&action)) else {
-                return Ok(());
+                return Ok(sent);
             };
             let merges = store::merges((&known.kind.name, &of_kind), &action.name, &input);
+            if pass == store::FlagPass::OffTap {
+                sent = Some(id.clone());
+            }
             let asked = Asked {
                 id: Some(id),
-                last: Last::Rollout,
+                last: Last::Rollout(pass),
                 account: account_of(&there),
                 theirs: there.theirs.clone(),
                 version,
@@ -1446,10 +1502,11 @@ impl Orchard {
                 merges,
                 operation: operation.clone(),
             };
+            pass = store::FlagPass::Schedule;
             self.carry_out(known, asked, &one.flag, turn).await;
             may_be_open = true;
         }
-        Ok(())
+        Ok(sent)
     }
 
     /// How a number was in this time. `None` if nobody can say it, whatever the reason.
@@ -1742,13 +1799,29 @@ impl Orchard {
             .store
             .tap_rollout(tap, rollout, wants, self.clock())
             .await?)?;
-        if matches!(did, Did::Now(())) {
+        if let Did::Now(pass) = did {
             self.changed();
             fault::point("a flag was tapped");
-            match wants {
+            match pass {
                 // Off is what somebody waits for at the page, so it answers once that was tried.
-                RolloutTap::Off => self.move_and_say(rollout).await,
-                _ => self.flags_soon(&known.task).await?,
+                store::FlagPass::OffTap => {
+                    let sent = self.move_with(rollout, None, pass).await;
+                    let after = self.store.rollout(SPACE, rollout).await?;
+                    let after = after.ok_or_else(|| nothing_here("flag"))?;
+                    if (known.place_rest.is_some() || after.place_rest.is_some())
+                        && !after.moves.iter().any(|m| {
+                            Some(&m.action) == sent.as_ref()
+                                && m.becomes <= 0.0
+                                && m.ended == Ended::Did
+                        })
+                    {
+                        return Err(Refusal::new(
+                            Problem::Blocked,
+                            "Orchard could not confirm that it turned the flag off. Check the flag and try again.",
+                        ));
+                    }
+                }
+                store::FlagPass::Schedule => self.flags_soon(&known.task).await?,
             }
         }
         self.full_task(&known.task).await
@@ -1833,6 +1906,7 @@ mod tests {
 
     fn at(share: f64, said: Next) -> RolloutView {
         RolloutView {
+            place_rest: None,
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

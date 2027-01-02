@@ -342,6 +342,9 @@ impl Orchard {
         };
         let there = found.artifact;
         let known = all.usable(&there.kind)?;
+        if orchard_store::place_rest(&there.place).is_some() {
+            return Ok(());
+        }
         let Some(action) = known.action_at(&there, "answer") else {
             return self.refer_review(one, Owner::NoAnswer).await;
         };

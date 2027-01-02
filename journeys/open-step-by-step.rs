@@ -9,10 +9,21 @@
 mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+mod moved_place;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 mod with_logs;
 
+const FIXTURE: &str = "flags";
+
+fn after_move(action: &str, step: moved_place::Movement) {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(with_logs::after_move(action, step))
+        .unwrap();
+}
+
+use orchard_store::FlagPass::Schedule;
 use std::collections::BTreeMap;
 
 use cuts::{Cuts, cut_short};
@@ -107,6 +118,7 @@ fn words() -> ActionWords {
 /// The flag outside. Its version counts everything that anybody wrote.
 #[derive(Clone, Debug)]
 struct Flag {
+    place: Option<String>,
     share: Option<f64>,
     variant: &'static str,
     version: i64,
@@ -169,6 +181,7 @@ impl Menu {
             desk,
             task,
             outside: Flag {
+                place: None,
                 share: Some(0.0),
                 variant: "old",
                 version: 1,
@@ -379,7 +392,8 @@ impl Menu {
             ("variant", Value::Text(self.outside.variant.into())),
         ];
         let version = self.outside.version.to_string();
-        let look = look("menu", version, fields.into(), None);
+        let mut look = look("menu", version, fields.into(), None);
+        look.place = self.outside.place.clone();
         self.keep(&self.flag, &flags(), Seen::Reading(&look)).await
     }
 
@@ -541,7 +555,10 @@ impl Menu {
             operation: &outside::request(),
             words: &|_, given, _| Ok((given.clone(), words())),
         };
-        self.desk.store.move_on("home", looked, self.now).await
+        self.desk
+            .store
+            .move_on("home", looked, Schedule, self.now)
+            .await
     }
 
     /// What the program of the flag does. It gets the version that Orchard saw.
@@ -604,7 +621,7 @@ impl Menu {
                         unreachable!()
                     };
                     let store = &self.desk.store;
-                    assert!(store.may_still_move("home", id, self.now).await?);
+                    assert!(store.may_still_move("home", id, Schedule, self.now).await?);
                     self.write(&moved);
                     self.ends(&moved, ActionState::Did).await?;
                 }
@@ -621,7 +638,13 @@ impl Menu {
     async fn taps(&self, wants: RolloutTap<'_>) -> Result<Tapped<()>> {
         let id = self.view().await?.id;
         let store = &self.desk.store;
-        store.tap_rollout(tap(), &id, wants, self.now).await
+        Ok(
+            match store.tap_rollout(tap(), &id, wants, self.now).await? {
+                Tapped::Done(_) => Tapped::Done(()),
+                Tapped::Refused(why) => Tapped::Refused(why),
+                Tapped::Repeat(id) => Tapped::Repeat(id),
+            },
+        )
     }
 
     /// From a page that is up to date. The question can be an older one.
@@ -897,7 +920,7 @@ async fn only_a_move_stopped_before_permission_is_known_not_to_have_run() -> Res
             assert!(
                 menu.desk
                     .store
-                    .may_still_move("home", &id, menu.now)
+                    .may_still_move("home", &id, Schedule, menu.now)
                     .await?
             );
         }
@@ -908,7 +931,11 @@ async fn only_a_move_stopped_before_permission_is_known_not_to_have_run() -> Res
             1
         );
         let action = store.action("home", &id).await?.unwrap();
-        assert!(!store.may_still_move("home", &id, menu.now).await?);
+        assert!(
+            !store
+                .may_still_move("home", &id, Schedule, menu.now)
+                .await?
+        );
         if allowed {
             assert_eq!(action.state, ActionState::Unsure);
             assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Unsure));
@@ -2010,11 +2037,22 @@ async fn only_the_changes_of_the_flag_let_it_open_but_all_let_it_end() -> Result
             (menu.runs, menu.second_runs) = (first, Some(second));
             menu.look_at_place().await?;
             menu.look_at_flag().await?;
-            assert!(!menu.desk.store.may_still_move("home", id, menu.now).await?);
+            assert!(
+                !menu
+                    .desk
+                    .store
+                    .may_still_move("home", id, Schedule, menu.now)
+                    .await?
+            );
             (menu.runs, menu.second_runs) = (Contains::Yes, Some(Contains::Yes));
             menu.look_at_place().await?;
             menu.look_at_flag().await?;
-            assert!(menu.desk.store.may_still_move("home", id, menu.now).await?);
+            assert!(
+                menu.desk
+                    .store
+                    .may_still_move("home", id, Schedule, menu.now)
+                    .await?
+            );
         }
     }
     menu.write(&moved);
@@ -2650,7 +2688,7 @@ async fn a_tap_stops_what_did_not_write_yet() -> Result<()> {
         });
         let store = &menu.desk.store;
         assert!(
-            !store.may_still_move("home", id, menu.now).await?,
+            !store.may_still_move("home", id, Schedule, menu.now).await?,
             "{wants:?}"
         );
     }
@@ -3369,7 +3407,7 @@ async fn off_that_runs_while_the_owner_has_the_flag_is_no_step() -> Result<()> {
             let FlagMove::Now { id, .. } = &off else {
                 unreachable!()
             };
-            assert!(store.may_still_move("home", id, menu.now).await?);
+            assert!(store.may_still_move("home", id, Schedule, menu.now).await?);
             done(menu.leaves().await?);
             menu.approves_other_steps().await?;
             assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
@@ -3534,7 +3572,7 @@ async fn a_step_that_runs_while_another_design_is_approved_is_not_taken_for_undo
             unreachable!()
         };
         let store = &menu.desk.store;
-        assert!(store.may_still_move("home", id, menu.now).await?);
+        assert!(store.may_still_move("home", id, Schedule, menu.now).await?);
         menu.approves_other_steps().await?;
         assert!(menu.view().await?.may_be_open);
         assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
@@ -3569,7 +3607,7 @@ async fn a_step_of_the_old_right_does_not_begin_under_the_new_one() -> Result<()
     let FlagMove::Now { id, .. } = &up else {
         unreachable!()
     };
-    assert!(!store.may_still_move("home", id, menu.now).await?);
+    assert!(!store.may_still_move("home", id, Schedule, menu.now).await?);
     menu.ends(&up, ActionState::Refused).await?;
     menu.later(HOUR).await?;
     menu.later(DAY).await?;
@@ -3584,7 +3622,7 @@ async fn a_step_of_the_old_right_does_not_begin_under_the_new_one() -> Result<()
     let FlagMove::Now { id, .. } = &off else {
         unreachable!()
     };
-    assert!(store.may_still_move("home", id, menu.now).await?);
+    assert!(store.may_still_move("home", id, Schedule, menu.now).await?);
     Ok(())
 }
 
@@ -4124,7 +4162,11 @@ async fn a_schedule_moves_nothing_that_is_a_draft() -> Result<()> {
             operation: &outside::request(),
             words: &|_, given, _| Ok((given.clone(), words())),
         };
-        let moved = menu.desk.store.move_on("home", looked, menu.now).await?;
+        let moved = menu
+            .desk
+            .store
+            .move_on("home", looked, Schedule, menu.now)
+            .await?;
         let begins = matches!(moved, FlagMove::Now { .. });
         assert_eq!(begins, !unfinished, "{moved:?}");
     }
@@ -4194,7 +4236,10 @@ async fn a_flag_stops_for_a_setting_in_between_and_goes_on_only_if_chosen() -> R
             .store
             .always_needs_person(tap(), here, Action::Flag);
         let number = done(kept.await?);
-        let still = menu.desk.store.may_still_move("home", id, menu.now);
+        let still = menu
+            .desk
+            .store
+            .may_still_move("home", id, Schedule, menu.now);
         assert!(!still.await?, "it did not write yet");
         menu.ends(&moved, ActionState::Refused).await?;
         let first = Next::Asks(Ask::NextStep(10.0));
@@ -4424,7 +4469,10 @@ async fn a_step_that_stopped_at_the_last_moment_is_named() -> Result<()> {
         .store
         .always_needs_person(tap(), here, Action::Flag);
     let number = done(kept.await?);
-    let goes = menu.desk.store.may_still_move("home", id, menu.now);
+    let goes = menu
+        .desk
+        .store
+        .may_still_move("home", id, Schedule, menu.now);
     assert!(!goes.await?);
     menu.ends(&moved, ActionState::Refused).await?;
     let then = menu.desk.store.goes_on_then("home", number).await?.unwrap();
@@ -4522,7 +4570,11 @@ async fn a_schedule_merges_nothing() -> Result<()> {
             operation: &outside::request(),
             words: &|_, given, _| Ok((given.clone(), words())),
         };
-        let moved = menu.desk.store.move_on("home", looked, menu.now).await?;
+        let moved = menu
+            .desk
+            .store
+            .move_on("home", looked, Schedule, menu.now)
+            .await?;
         let merges = runs == "merge_it";
         assert_eq!(matches!(moved, FlagMove::Now { .. }), !merges, "{moved:?}");
         let says = "SELECT says FROM artifact_actions";
@@ -4747,7 +4799,9 @@ async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()
         );
         menu.desk.merged(&menu.task, true).await?;
         assert_eq!(
-            store.may_still_move("home", &id, menu.now).await?,
+            store
+                .may_still_move("home", &id, Schedule, menu.now)
+                .await?,
             off,
             "off={off}"
         );
@@ -4758,9 +4812,17 @@ async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()
                     .await?
                     .unwrap(),
             );
-            assert!(!store.may_still_move("home", &id, menu.now).await?);
+            assert!(
+                !store
+                    .may_still_move("home", &id, Schedule, menu.now)
+                    .await?
+            );
             menu.look_at_place().await?;
-            assert!(store.may_still_move("home", &id, menu.now).await?);
+            assert!(
+                store
+                    .may_still_move("home", &id, Schedule, menu.now)
+                    .await?
+            );
         }
     }
     Ok(())
@@ -4890,7 +4952,7 @@ async fn the_owners_no_to_a_required_merge_stops_an_increase_already_chosen() ->
         !menu
             .desk
             .store
-            .may_still_move("home", &id, menu.now)
+            .may_still_move("home", &id, Schedule, menu.now)
             .await?
     );
     Ok(())
@@ -4930,7 +4992,7 @@ async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()
         !menu
             .desk
             .store
-            .may_still_move("home", &id, menu.now)
+            .may_still_move("home", &id, Schedule, menu.now)
             .await?
     );
     Ok(())
@@ -4965,7 +5027,7 @@ async fn the_task_limit_holds_a_named_flag_after_the_changes_arrive_and_at_launc
                 !menu
                     .desk
                     .store
-                    .may_still_move("home", &id, menu.now)
+                    .may_still_move("home", &id, Schedule, menu.now)
                     .await?
             );
         } else {
@@ -5196,5 +5258,107 @@ async fn resume_names_a_refused_move_that_can_be_observed_later() -> Result<()> 
     menu.later(DAY).await?;
     assert_eq!(menu.wrote, [50.0]);
     unchecked_schedule(&page, &menu.task, false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reserved_step_waits_for_the_place_before_writing() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.now += DAY;
+    let FlagMove::Now { id, .. } = menu.begins().await? else {
+        unreachable!()
+    };
+    let store = &menu.desk.store;
+    assert!(
+        store
+            .may_still_move("home", &id, Schedule, menu.now)
+            .await?
+    );
+    sqlx::query("UPDATE artifacts SET place_before='previous' WHERE id=?")
+        .bind(&menu.flag)
+        .execute(&menu.desk.raw)
+        .await?;
+    assert!(
+        !store
+            .may_still_move("home", &id, Schedule, menu.now)
+            .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automatic_off_waits_for_the_place_at_both_checks() -> Result<()> {
+    for reserved in [false, true] {
+        let mut menu = Menu::at_ten().await?;
+        menu.outside.place = Some("A".into());
+        menu.look_at_flag().await?;
+        menu.worst = 0.4;
+        menu.now += DAY;
+        if reserved {
+            let FlagMove::Now { id, .. } = menu.begins().await? else {
+                unreachable!()
+            };
+            menu.outside.place = Some("B".into());
+            menu.look_at_flag().await?;
+            assert!(
+                !menu
+                    .desk
+                    .store
+                    .may_still_move("home", &id, Schedule, menu.now)
+                    .await?
+            );
+        } else {
+            menu.outside.place = Some("B".into());
+            menu.tick().await?;
+            assert_eq!(menu.wrote, [10.0]);
+            assert_eq!(menu.started().await?, 1);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_moved_flag_takes_no_schedule_or_step_approval() -> Result<()> {
+    let whole = block(STEPS);
+    let mut menu = Menu::designed(&design(&whole)).await?;
+    menu.outside.place = Some("A".into());
+    menu.look_at_flag().await?;
+    menu.outside.place = Some("B".into());
+    menu.look_at_flag().await?;
+    let refused = |tap| {
+        let Tapped::Refused(Refusal::Schedule(why)) = tap else {
+            panic!("{tap:?}")
+        };
+        assert!(why.contains("This is right"), "{why}");
+    };
+    refused(menu.approve(1, 1, 0, true).await?);
+    done(menu.approve(1, 1, 0, false).await?);
+    refused(lets(&menu, (1, 1), &[(&menu.flag, &whole)]).await?);
+    assert!(menu.before().await?.is_none());
+    menu.outside.place = Some("A".into());
+    menu.look_at_flag().await?;
+    done(lets(&menu, (1, 1), &[(&menu.flag, &whole)]).await?);
+
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.place = Some("A".into());
+    done(
+        menu.desk
+            .store
+            .always_needs_person(tap(), NeedsAt::Space, Action::Flag)
+            .await?,
+    );
+    assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::NextStep(50.0)));
+    let asks = menu.asked().await?;
+    menu.outside.place = Some("B".into());
+    menu.look_at_flag().await?;
+    let before = menu.view().await?;
+    refused(menu.yes(&asks).await?);
+    assert_eq!(menu.view().await?, before);
+    menu.outside.place = Some("A".into());
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(50.0)));
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
     Ok(())
 }
