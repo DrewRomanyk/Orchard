@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
@@ -169,8 +169,10 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   };
   // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
   const support = kind?.agreedAt && artifact.reviewFiles === kind.shown && artifact.state !== "gone" ? kind.supports : undefined;
-  const diff = useRead(support?.parts.includes("diff") && here && artifact.state === "known"
-    ? paths.read.artifactDiff(artifact.id, here.id, artifact.reading) : undefined);
+  const comparisonPath = () => support?.parts.includes("diff") && here && artifact.state === "known"
+    ? host.comparisonPath(artifact, here.id) : undefined;
+  const path = useSyncExternalStore(host.subscribe, comparisonPath, comparisonPath);
+  const diff = useRead(path);
   const comparison = decoded<ReviewPart>(diff.value?.part);
   const denied = comparison?.source === true;
   useLayoutEffect(() => {
@@ -325,7 +327,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
         )}
 
         {support &&
-          <ArtifactReview artifact={artifact} support={support} link={here?.id} retry={lookAgain} stateShown={Boolean(state || first.some((one) => one.name === support.state))} />}
+          <ArtifactReview artifact={artifact} support={support} link={path ? here?.id : undefined} retry={lookAgain} stateShown={Boolean(state || first.some((one) => one.name === support.state))} />}
         {!kind?.supports && pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} pull={verifiedAddress(artifact)} />}
         {!kind?.supports && pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} pull={verifiedAddress(artifact)} />}
 

@@ -3471,6 +3471,32 @@ test("an answer with a state that the page does not know counts as none, from a 
   assert.equal(host.peek(task).value, undefined);
 });
 
+test("an open review waits for the reading after an action before requesting a new diff", async () => {
+  const { host, wire } = await open();
+  const item = read.artifact("item");
+  const path = (reading: number) => host.comparisonPath({ id: "item", reading }, "link");
+  const before = read.artifactDiff("item", "link", 2);
+  const close = host.watch(before);
+  const stop = host.watch(item);
+  await settle();
+  wire.held.add(`GET ${item}`);
+  wire.held.add(`POST ${item}/act`);
+  const action = host.change(`${item}/act`, {});
+  await settle();
+  assert.equal(path(2), before);
+  assert.equal(path(3), undefined);
+  wire.posts().at(-1)!.answer(200, {});
+  await action;
+  await settle();
+  assert.equal(path(3), undefined);
+  wire.calls.filter((one) => one.path === item).at(-1)!.answer(200, { reading: 4 });
+  await settle();
+  assert.equal(path(3), undefined);
+  assert.equal(path(4), read.artifactDiff("item", "link", 4));
+  close();
+  stop();
+});
+
 test("one open review shares a diff and never polls it or shows it after closing", async () => {
   const { host, wire } = await open();
   const path = read.artifactDiff("item", "link", 2);

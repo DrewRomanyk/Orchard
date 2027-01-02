@@ -381,6 +381,17 @@ export class Host {
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
 
+  /** An action can publish an intermediate reading before its final look. Never start a comparison on that reading. */
+  comparisonPath({ id, reading }: Pick<Artifact, "id" | "reading">, link: string) {
+    const path = read.artifactDiff(id, link, reading);
+    const item = read.artifact(id);
+    const current = this.peek(item).value?.reading;
+    if (current !== undefined && current !== reading) return undefined;
+    if (this.#entries.get(path)?.users) return path;
+    if (this.isBusy(`${item}/act`) || this.isBusy(`${item}/confirm-merge`) || this.isRenewing()) return undefined;
+    return path;
+  }
+
   /** A new reading loads its own comparison. An unchanged one still has the old refusal. */
   retryOutdatedDiff({ id, reading, state }: Pick<Artifact, "id" | "reading" | "state">, link: string) {
     const path = read.artifactDiff(id, link, reading);
