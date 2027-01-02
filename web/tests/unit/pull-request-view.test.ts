@@ -543,6 +543,11 @@ test("the checks step distinguishes skipped, absent and unread results", async (
   const current = none.split("</li>").find((step) => step.includes('aria-current="step"'));
   assert.match(current ?? "", />Merged</);
   assert.match(await draw(), /Unknown/);
+  of.reviewCounts = { passed: 2 };
+  const passed = await draw("passed", "passed");
+  assert.match(textOf(passed), /Checks\s*Passed \(2\)/);
+  assert.match(passed, /<svg/);
+  assert.match(textOf(await draw("passed_some_skipped", "passed, some skipped")), /Passed, some skipped \(2 passed\)/);
   for (const state of ["waiting", "stopped"] as const) {
     of.reviewCounts = { passed: 2, [state]: 1 };
     const html = await draw("waiting");

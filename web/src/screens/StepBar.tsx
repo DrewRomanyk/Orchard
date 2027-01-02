@@ -25,13 +25,18 @@ export function StepBar({ of }: { of: ArtifactSummary }) {
         const unknown = checks && field?.value === undefined && !counts.length;
         const label = none ? "No checks" : unknown ? "Unknown" : field?.value !== undefined ? fieldSaid(field) : undefined;
         const reached = step.reached && !failed && !unknown && !none;
+        const only = counts.length === 1 ? counts[0] : undefined;
+        const passed = checks && reached && only?.label === "passed" &&
+          (field?.value === "passed" || field?.value === "passed_some_skipped");
         return (
           <li key={i} aria-current={i === next ? "step" : undefined} className="min-w-0 flex-1">
             <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", failed ? "bg-destructive" : reached ? "bg-done" : i === next ? "bg-input" : "bg-border")} />
             <span className={cn("block wrap-anywhere", failed ? "font-semibold text-destructive" : i === next ? "font-semibold text-foreground" : "text-muted-foreground")}>{reached && <Check className="mr-1 inline size-3 align-[-.1em] text-done" />}<Inert text={step.title} /></span>
-            {counts.length > 0 && (!failed || counts[0]?.bad)
+            {!passed && counts.length > 0 && (!failed || counts[0]?.bad)
               ? <ReviewCounts counts={counts} />
-              : label !== undefined && <span className={cn("block wrap-anywhere", failed ? "text-destructive" : "text-muted-foreground")}><Inert text={label} /></span>}
+              : label !== undefined && <span className={cn("block wrap-anywhere", failed ? "text-destructive" : "text-muted-foreground")}>
+                <Inert text={label} />{passed && ` (${only.count}${field.value === "passed" ? "" : " passed"})`}
+              </span>}
             {!none && <span className="sr-only">{reached ? ", reached" : ", not reached"}</span>}
           </li>
         );
