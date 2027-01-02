@@ -19,6 +19,8 @@ on:
         type: string
       parent:
         type: string
+      repetitions:
+        type: string
     outputs:
       state:
         value: ${{ jobs.result.outputs.state }}
@@ -30,6 +32,8 @@ on:
         value: ${{ jobs.result.outputs.failures }}
       passed:
         value: ${{ jobs.result.outputs.passed }}
+      red:
+        value: ${{ jobs.result.outputs.red }}
       reason:
         value: ${{ jobs.result.outputs.reason }}
 permissions:
@@ -43,6 +47,7 @@ defaults:
     shell: bash
 env:
   DIVISION: ${{ inputs.division }}
+  REPETITIONS: ${{ inputs.repetitions }}
   JUDGE: ${{ inputs.judge || github.event.merge_group.base_sha }}
   BASE: ${{ inputs.parent || github.event.merge_group.base_sha }}
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -286,6 +291,7 @@ jobs:
       failures: ${{ steps.join.outputs.failures }}
       passed: ${{ steps.join.outputs.passed }}
       reason: ${{ steps.join.outputs.reason }}
+      red: ${{ steps.join.outputs.red }}
       chance: ${{ steps.join.outputs.chance }}
     steps:
       - *fetch

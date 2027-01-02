@@ -30,6 +30,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
+import { remainingPages } from "./github/repetitions.mjs";
 import { layout } from "./github/divisions.mjs";
 import { isDivided, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
@@ -173,7 +174,7 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
-const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, DIVISION: selected, ...outside } = process.env;
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, DIVISION: selected, VERIFIED, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
@@ -214,6 +215,7 @@ const allPrograms = packages.flatMap(({ name, targets }) => targets.filter(hasTe
   .map(target => ({ crate: name, target: target.name, kind: target.kind[0], source: relative(cwd, target.src_path) })));
 const chosenPrograms = parts => parts.flatMap(one => ["--only", one.name]);
 
+const verified = new Set(flags.row && VERIFIED ? JSON.parse(VERIFIED) : []);
 const repeats = { rust: [], pages: [] };
 if (isBranch || flags.row || flags.joint && !flags.mac) {
   since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
@@ -234,7 +236,7 @@ if (isBranch || flags.row || flags.joint && !flags.mac) {
 const repeatRust = (after, which) => {
   if (repeats.rust.length === 0) return;
   const name = "Rust: new and changed tests, 5 times";
-  const only = parts => rustTests(name, "--times", "5", ...repeats.rust.filter(one => parts.some(({ file }) => file === one.file)).flatMap(one => one.tests).flatMap(one => ["--only", one]), "--", ...which);
+  const only = parts => rustTests(name, "--times", "5", ...(verified.size ? ["--verified", VERIFIED] : []), ...repeats.rust.filter(one => parts.some(({ file }) => file === one.file)).flatMap(one => one.tests).flatMap(one => ["--only", one]), "--", ...which);
   const wants = flags.quick && changedOfRust().map(one => ({ ...one, rank: worth(one) }));
   const parts = repeats.rust.map(one => ({ ...repeated(one), sources: one.tests.map(test => test.split(" ")[0]) }));
   step(name, wants ? rustTests(name, "--times", "5", ...wants.flatMap(one => ["--only", one.what]), "--", ...which) : only(parts),
@@ -342,7 +344,7 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/failed-pages.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
+if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/failed-pages.test.mjs", "scripts/github/parts.test.mjs", "scripts/github/queue.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
 else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 if (withMac) {
@@ -588,7 +590,9 @@ function itemsOf(one) {
   Object.assign(one, { whole: all, all: all.map(keyOf) });
   // The budget for repeats charges each case the same, so only the first play uses measured times.
   const secondsOf = item => one.repeats ? item.seconds : WEIGHTS.pages[keyOf(item)] ?? 1;
-  return one.items = share(all, part, { keyOf, secondsOf, groupOf: item => together.has(item.test.file) ? `[${item.test.project}] ${item.test.file}` : keyOf(item) });
+  const groupOf = item => together.has(item.test.file) ? `[${item.test.project}] ${item.test.file}` : keyOf(item);
+  const remaining = often > 1 && verified.size ? remainingPages(all, verified, keyOf, groupOf) : all;
+  return one.items = share(remaining, part, { keyOf, secondsOf, groupOf });
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);

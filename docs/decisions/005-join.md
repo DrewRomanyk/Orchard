@@ -265,6 +265,16 @@ The scripts of the base name the division at review, so a group introducing a ne
 
 The joined commit gets the whole result and its run link. Advancing `main` to that commit needs no second run. A push without that evidence gets its own whole run at GitHub. The owner's computers stay out of both. The quick checks and checks after a merge below apply when the queue rule is off, so enabling and rolling back use the same code.
 
+### Comparing affected jobs
+
+The full queue still decides. After the decision, [the observer](../../scripts/github/shadow.mjs) compares the jobs that ran with the jobs needed by every link since the reviewed `main`. It keeps whole jobs, including all Rust and Host shares for a change of Rust. A deletion, an uncertain input, a change of tools or a strict review keeps the whole suite. Required Macs stay. If an entry disappears without landing, the second read refuses the change and the comparison has no result.
+
+Save the JSON after `SHADOW ` in the decision log for each group. A failure in an omitted job counts even if twenty replays passed. Missing evidence gives `missed: null`. The comparison uses the recorded intervals of the build and test jobs. Estimated elapsed savings assume unchanged start times and take the difference between the last finish with and without omitted jobs.
+
+After landing, run `mise exec -- node scripts/github/shadow.mjs <report.json> …` for the sample. It adds setup and decision time from completed jobs and measures time from the start of the group to the merge of that exact commit. Read the sample sizes, missed failures, unknown results and retries alongside the medians and runner minutes. A missing or cancelled attempt is no clean comparison. Savings are estimates.
+
+Switching needs separate owner approval. First require a full run on every push to `main` without letting a targeted result write the whole status. Keep the first failure, repair rules, exact review, guards and platform checks. Only then consider a smaller queue after investigating every miss and gap. To roll back the comparison, remove its last step from `queue.yml`. To restore every repeat, remove the verification step and its output from review and leave the optional input empty. Neither needs a branch rule change.
+
 ### Information outside the queue
 
 GitHub can keep the test merge of a pull request across changes to `main`. A label then starts older workflows. Before requesting admission, the keeper’s script checks that the test merge has the workflows that Git would give the current change and base, including changes to the workflows themselves.
@@ -362,8 +372,9 @@ To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with t
 
 ## A try at GitHub is no check
 
-**A builder can play single tests on a computer of GitHub, and nothing that decides a merge knows of it.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
+**A builder can play single tests on a computer of GitHub. A try gives no permission to merge.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
 
+- **Only extra copies can count.** With `--times 20`, the [review job](../../scripts/github/repetitions.mjs) looks at up to six matching runs among the latest hundred dispatches. It needs a successful first attempt on the reviewed `main`, the exact branch head, the same entire Git tree as the group, and one complete report. Each Rust program and case or Playwright file, title and screen must have twenty passes without a failure, skip, retry or untried case. A missing report, mixed page commands or changed tools leave repeats in place. The full suite still runs each case and the join checks the ordinary result before accepting any missing copies. A failure there still needs its own twenty replays.
 - **The mark belongs to main.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`. The run summary and the local command say how the tests went under “Try (no check)”. The command exits with 1 if a test failed.
 - **Only the scripts of `main` read what somebody asks for.** All else comes from the branch, as in a check: the tests, the build, and the `mise.toml` that chooses the tools. The order may name files of tests, plain names, how often and which project. The script looks at it before it sends it, and once more where it runs, because whoever may write here can send something else. It stands in no line for a shell, but `pnpm` hands the names of a page's tests to one, in quotes. So the list of letters that a name may have stays short.
 - **It has the least rights:** it may read what is public, and GitHub lets only somebody start it who may write. No test gets its token. The step that gets the tools has it, and reads the branch's `mise.toml`, but it opens nothing that is not public. The job may use no store of GitHub (`cache-mode: none`), because it runs for `main` and could else write there what a later run of `main` reads.

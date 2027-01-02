@@ -22,6 +22,7 @@ import { availableParallelism, homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { digest } from "./github/repetitions.mjs";
 import { UNTIMED } from "./budget.mjs";
 import { readPart, secondsOfRust, share } from "./divide.mjs";
 import { chosenOf } from "./on-a-mac.mjs";
@@ -29,7 +30,7 @@ import { chosenOf } from "./on-a-mac.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, always: { type: "string", default: "0" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, "by-hand": { type: "boolean" }, built: { type: "string" }, part: { type: "string" }, verbose: { type: "boolean" } },
+  options: { verified: { type: "string" }, "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, always: { type: "string", default: "0" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, "by-hand": { type: "boolean" }, built: { type: "string" }, part: { type: "string" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
@@ -121,7 +122,9 @@ for (const { name } of empty) console.log(`Not tried: ${name} has no test that r
 const all = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}`, key: `${program.source} ${name}` })));
 // Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
 const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
-const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
+const verified = new Set(flags.part && times === 5 && flags.verified ? JSON.parse(flags.verified) : []);
+const remaining = verified.size ? all.filter(test => !verified.has(digest(test.key))) : all;
+const mine = flags.part ? share(remaining, readPart(`rust:${flags.part}`), { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
 const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");

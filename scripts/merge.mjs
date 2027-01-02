@@ -442,12 +442,14 @@ function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
     const paths = ["scripts", ".github", ".config", ".mise*", "mise*", ".tool-versions", ".npmrc"];
     if (git("diff", "--name-only", judge, parent, "--", ...paths)) refuse("An earlier group changes how checks run. Wait for it to land.");
   }
-  const data = [];
+  const data = [], scope = new Set();
   let base = judge, change;
   for (const link of links) {
     if (![base, judge].includes(link.base)) refuse(`${TRUNK} moved or a queue link is missing.`);
     if (active.includes(link)) {
       change = reviewed(String(link.number), undefined, true);
+      for (const area of change.areas) scope.add(area);
+      if (change.mac.canMiss) scope.add("mac");
       if (change.head !== link.head) refuse("The queued head moved.");
     }
     const expected = joined(base, link.head).tree;
@@ -462,6 +464,7 @@ function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
     }
     base = link.commit;
   }
+  if (process.env.SHADOW === "yes") appendFileSync(process.env.GITHUB_OUTPUT, `scope=${JSON.stringify([...scope])}\n`);
   return { ...change, chain, parent };
 }
 
