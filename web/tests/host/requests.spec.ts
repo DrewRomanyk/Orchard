@@ -16,8 +16,9 @@ async function add(page: Page, link: string) {
   if (!await field.isVisible()) await more(page, "Add an artifact…");
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
-  // Only the merge rule can run on the new link without another tap.
-  await expect(page.getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
+  // A page-wide match backtracks over every task separator and blocks the browser while the answer arrives.
+  const permissions = page.getByRole("region", { name: "What linking allows" });
+  await expect(permissions.getByText(/^(ridgeline-web · \S+ “Show free places before signing in”) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\.$/)).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 
