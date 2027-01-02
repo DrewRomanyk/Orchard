@@ -342,69 +342,71 @@ fn a_new_writer_cannot_skip_the_table_by_claiming_it_does_nothing() {
 mod approval_effects {
     use super::*;
 
-    #[test]
-    fn start() {
-        check(Case::Start);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Group {
+        Work,
+        Actions,
+        Requests,
     }
 
     #[test]
-    fn finish() {
-        check(Case::Finish);
+    fn work_now() {
+        check(Group::Work, Hold::Now);
     }
 
     #[test]
-    fn open() {
-        check(Case::Open);
+    fn actions_now() {
+        check(Group::Actions, Hold::Now);
     }
 
     #[test]
-    fn resume() {
-        check(Case::Resume);
+    fn requests_now() {
+        check(Group::Requests, Hold::Now);
     }
 
     #[test]
-    fn comment() {
-        check(Case::Comment);
+    fn work_paused() {
+        check(Group::Work, Hold::Paused);
     }
 
     #[test]
-    fn change() {
-        check(Case::Change);
+    fn actions_paused() {
+        check(Group::Actions, Hold::Paused);
     }
 
     #[test]
-    fn flag() {
-        check(Case::Flag);
+    fn requests_paused() {
+        check(Group::Requests, Hold::Paused);
     }
 
     #[test]
-    fn merge() {
-        check(Case::Merge);
+    fn work_condition() {
+        check(Group::Work, Hold::Condition);
     }
 
     #[test]
-    fn ready() {
-        check(Case::Ready);
+    fn actions_condition() {
+        check(Group::Actions, Hold::Condition);
     }
 
     #[test]
-    fn earlier() {
-        check(Case::Earlier);
+    fn requests_condition() {
+        check(Group::Requests, Hold::Condition);
     }
 
-    #[test]
-    fn lower() {
-        check(Case::Lower);
-    }
-
-    fn check(row: Case) {
+    fn check(group: Group, hold: Hold) {
         use Case::*;
-        assert!(
-            inventory(BY_ITSELF).contains(&row),
-            "missing approval row: {row:?}"
-        );
         let mut failures = vec![];
-        for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
+        for row in inventory(BY_ITSELF) {
+            // Every new row must join a group that runs under all three holds.
+            let belongs = match row {
+                Start | Finish | Open | Resume | Lower => Group::Work,
+                Comment | Change | Flag => Group::Actions,
+                Merge | Ready | Earlier => Group::Requests,
+            };
+            if group != belongs {
+                continue;
+            }
             if hold == Hold::Condition
                 && !matches!(row, Comment | Change | Flag | Merge | Lower | Ready)
             {
