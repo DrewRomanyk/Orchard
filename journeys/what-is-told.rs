@@ -1694,15 +1694,32 @@ fn a_brief_holds_the_earlier_results_that_the_workflow_names() {
 
 /// Every row of every table.
 fn everything(place: &Place) -> Vec<String> {
-    let tables = place.rows("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
-    let rows = tables.iter().flat_map(|table| {
-        let columns = format!("SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')");
-        let columns = place.rows(&columns).join("||' '||");
-        place.rows(&format!(
-            "SELECT '{table} '||{columns} FROM \"{table}\" ORDER BY 1"
-        ))
-    });
-    rows.collect()
+    // One connection per snapshot. Opening one per query would also start a new
+    // Tokio runtime twice for every table, on every check for late writes.
+    place.in_database(async |database| {
+        let tables: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+        let mut rows = Vec::new();
+        for table in tables {
+            let columns =
+                format!("SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')");
+            let columns: Vec<String> = sqlx::query_scalar(&columns)
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+            let columns = columns.join("||' '||");
+            let query = format!("SELECT '{table} '||{columns} FROM \"{table}\" ORDER BY 1");
+            let data: Vec<String> = sqlx::query_scalar(&query)
+                .fetch_all(&mut *database)
+                .await
+                .unwrap();
+            rows.extend(data);
+        }
+        rows
+    })
 }
 
 /// An agent tool may replace the conversation by a summary, and the brief with it. So a worker
@@ -3810,6 +3827,42 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
 }
 
+// These cases already have separate Hosts. Partition the same table so that
+// a new route still has to be exercised, whichever journey it belongs to.
+fn task_and_outside_taps() -> (Vec<taps::Tap>, Vec<taps::Tap>) {
+    taps::table().into_iter().partition(|tap| {
+        !matches!(
+            tap.route.split('/').nth(2),
+            Some("artifacts" | "actions" | "links" | "kinds" | "rollouts")
+        ) && !matches!(
+            tap.route.as_str(),
+            "POST /api/projects/:id/may-create"
+                | "POST /api/projects/:id/rules"
+                | "POST /api/projects/:id/rules/end"
+                | "POST /api/tasks/:id/wish/put-away"
+                | "POST /api/tasks/:id/wish/let-rule-count"
+                | "POST /api/tasks/:id/end-drafts"
+                | "POST /api/tasks/:id/log-readers"
+                | "POST /api/tasks/:id/rollouts"
+                | "POST /api/tasks/:id/decide-changes"
+                | "POST /api/tasks/:id/let-rules-act"
+                | "POST /api/initiatives/:id/let-rules-act"
+        )
+    })
+}
+
+#[test]
+fn every_outside_tap_is_for_the_screen_it_was_made_on() {
+    let (_, mut left) = task_and_outside_taps();
+    tap_who_may_open(&mut left);
+    tap_a_flag(&mut left);
+    tap_things_outside(&mut left);
+    tap_a_confirmed_merge(&mut left);
+    tap_what_came_back(&mut left);
+    let left: Vec<_> = left.iter().map(|tap| &tap.route).collect();
+    assert!(left.is_empty(), "nobody tapped {left:?}");
+}
+
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of
 /// those fields is wrong once, on a task that goes through every tap.
 #[test]
@@ -3846,7 +3899,7 @@ finish
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
-        left: taps::table(),
+        left: task_and_outside_taps().0,
         sent: vec![],
     };
     let source = orchard.fingerprint(BUILD_A_CHANGE);
@@ -4197,11 +4250,6 @@ finish
     end_work(&mut taps, &project, &id);
     tap_a_first_lead(&mut taps.left);
     tap_the_storage(&mut taps.left);
-    tap_who_may_open(&mut taps.left);
-    tap_a_flag(&mut taps.left);
-    tap_things_outside(&mut taps.left);
-    tap_a_confirmed_merge(&mut taps.left);
-    tap_what_came_back(&mut taps.left);
     tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 

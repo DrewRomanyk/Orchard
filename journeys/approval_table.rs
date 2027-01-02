@@ -339,11 +339,71 @@ fn a_new_writer_cannot_skip_the_table_by_claiming_it_does_nothing() {
     inventory(&[(ByItself::No("nothing happens by it"), &["invented_quiet"])]);
 }
 
-#[test]
-fn each_effect_of_an_approval_matches_what_happens() {
-    use Case::*;
-    let mut failures = vec![];
-    for row in inventory(BY_ITSELF) {
+mod approval_effects {
+    use super::*;
+
+    #[test]
+    fn start() {
+        check(Case::Start);
+    }
+
+    #[test]
+    fn finish() {
+        check(Case::Finish);
+    }
+
+    #[test]
+    fn open() {
+        check(Case::Open);
+    }
+
+    #[test]
+    fn resume() {
+        check(Case::Resume);
+    }
+
+    #[test]
+    fn comment() {
+        check(Case::Comment);
+    }
+
+    #[test]
+    fn change() {
+        check(Case::Change);
+    }
+
+    #[test]
+    fn flag() {
+        check(Case::Flag);
+    }
+
+    #[test]
+    fn merge() {
+        check(Case::Merge);
+    }
+
+    #[test]
+    fn ready() {
+        check(Case::Ready);
+    }
+
+    #[test]
+    fn earlier() {
+        check(Case::Earlier);
+    }
+
+    #[test]
+    fn lower() {
+        check(Case::Lower);
+    }
+
+    fn check(row: Case) {
+        use Case::*;
+        assert!(
+            inventory(BY_ITSELF).contains(&row),
+            "missing approval row: {row:?}"
+        );
+        let mut failures = vec![];
         for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
             if hold == Hold::Condition
                 && !matches!(row, Comment | Change | Flag | Merge | Lower | Ready)
@@ -371,11 +431,11 @@ fn each_effect_of_an_approval_matches_what_happens() {
                 failures.push((row, hold));
             }
         }
+        assert!(
+            failures.is_empty(),
+            "approval rows that failed: {failures:?}"
+        );
     }
-    assert!(
-        failures.is_empty(),
-        "approval rows that failed: {failures:?}"
-    );
 }
 
 fn receipts(place: &Place) -> Vec<String> {

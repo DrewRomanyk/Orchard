@@ -2766,15 +2766,57 @@ async fn two_hundred_histories_on_the_way_to_a_retry() -> Result<()> {
 
 /// A rule may have reserved its turn before the owner or the worker acts.
 /// GitHub may already have the head even when its answer has not come back.
-#[tokio::test]
-async fn a_replacement_is_not_a_withdrawal_at_any_stage_of_a_merge() -> Result<()> {
-    for how in ["rule", "bot", "retry", "queued"] {
-        for withdrawn in [false, true] {
-            for change in ["same", "another commit", "other files"] {
-                for state in ["sending", "half", "opened", "merged"] {
-                    for owner in [true, false] {
-                        check_replacement(how, withdrawn, change, state, owner).await?;
-                    }
+mod replacement {
+    use super::*;
+
+    #[tokio::test]
+    async fn rule() -> Result<()> {
+        replacements("rule").await
+    }
+
+    #[tokio::test]
+    async fn bot() -> Result<()> {
+        replacements("bot").await
+    }
+
+    #[tokio::test]
+    async fn retry() -> Result<()> {
+        replacements("retry").await
+    }
+
+    #[tokio::test]
+    async fn queued() -> Result<()> {
+        replacements("queued").await
+    }
+}
+
+async fn replacements(how: &str) -> Result<()> {
+    let start = World::can_send().await?;
+    let desk = &start.desk;
+    let task = &start.task;
+    let last = desk.phases(task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(task, position).await?;
+    }
+    let handed = done(desk.start(task, last).await?);
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let first = desk.propose(&handed).await?;
+    // No case writes to this desk. Include the first proposal in every private copy.
+    let busy: i64 = sqlx::query_scalar("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(busy, 0);
+    let prepared = Proposal {
+        start,
+        last,
+        worker: handed.worker,
+        first,
+    };
+    for withdrawn in [false, true] {
+        for change in ["same", "another commit", "other files"] {
+            for state in ["sending", "half", "opened", "merged"] {
+                for owner in [true, false] {
+                    check_replacement(&prepared, how, withdrawn, change, state, owner).await?;
                 }
             }
         }
@@ -2782,31 +2824,48 @@ async fn a_replacement_is_not_a_withdrawal_at_any_stage_of_a_merge() -> Result<(
     Ok(())
 }
 
+struct Proposal {
+    start: World,
+    last: usize,
+    worker: orchard_store::Worker,
+    first: String,
+}
+
 async fn check_replacement(
+    prepared: &Proposal,
     how: &str,
     withdrawn: bool,
     change: &str,
     state: &str,
     owner: bool,
 ) -> Result<()> {
+    let start = &prepared.start;
+    let last = prepared.last;
+    let first = &prepared.first;
+    let task = &start.task;
     let case = format!("{how} {withdrawn} {change} {state} {owner}");
-    let mut world = World::can_send().await?;
+    let mut world = World {
+        desk: start.desk.copy().await?,
+        kind: start.kind.clone(),
+        task: start.task.clone(),
+        ids: start.ids.clone(),
+        now: start.now.clone(),
+        version: start.version.clone(),
+        state: start.state.clone(),
+        checks: start.checks.clone(),
+        place: start.place.clone(),
+        changed: start.changed.clone(),
+        runs: start.runs.clone(),
+        unasked: start.unasked.clone(),
+    };
     if how == "rule" {
         world.only_does();
     }
     let desk = &world.desk;
     let store = &desk.store;
-    let task = &world.task;
     let artifact = &world.ids.artifact;
-    let last = desk.phases(task).await?.len() - 1;
-    for position in 0..last {
-        desk.accept(task, position).await?;
-    }
-    let handed = done(desk.start(task, last).await?);
-    store.lease(&handed.worker, order().policy).await?;
-    let first = desk.propose(&handed).await?;
     if withdrawn {
-        done(desk.decide(store, tap(), &first).await?);
+        done(desk.decide(store, tap(), first).await?);
     }
     let send = async |result: &str, head: &str| {
         sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
@@ -2825,9 +2884,9 @@ async fn check_replacement(
     // An earlier version could reserve the merge before it knew the
     // sending. Reproduce that race by linking it after the reservation.
     if withdrawn {
-        send(&first, "c1").await?;
+        send(first, "c1").await?;
     } else if how != "queued" {
-        send(&first, "c1").await?;
+        send(first, "c1").await?;
         assert_eq!(
             world.holds(MERGE).await?,
             NotNow::Rule(No::Merging(Merging::Unaccepted)),
@@ -2853,7 +2912,7 @@ async fn check_replacement(
         desk.take_back(task).await?;
     } else {
         if how == "queued" {
-            send(&first, "c1").await?;
+            send(first, "c1").await?;
         } else {
             sqlx::query("UPDATE sendings SET artifact=?,number=12")
                 .bind(artifact)
@@ -2861,15 +2920,15 @@ async fn check_replacement(
                 .await?;
         }
         let receiver = orchard_store::Receiver {
-            generation: handed.worker.generation,
+            generation: prepared.worker.generation,
             working: false,
-            outdates: Some(&first),
+            outdates: Some(first),
         };
         done(
             store
                 .note(
                     tap(),
-                    &handed.worker.phase,
+                    &prepared.worker.phase,
                     "What about the menu?",
                     1,
                     receiver,
