@@ -1101,6 +1101,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         shown: sending(one),
         state,
         result_id: what.result.clone(),
+        holds_accepted: one.accepted.is_some(),
         changed: matches!(
             &one.state,
             store::SendingState::Opened { as_sent: false, .. }
@@ -3029,16 +3030,6 @@ fn own_request(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
         SendingState::Half { .. } if sent.let_be => rests,
         SendingState::Half { .. } => AfterYes::GoesOn,
     }
-}
-
-/// The accepted result of an active change, from the same reading that decided what can go on.
-pub fn last_result<'a>(task: &'a store::TaskSummary, change: &str) -> Option<&'a str> {
-    task.plan
-        .changes
-        .iter()
-        .find(|one| one.id == change)?
-        .result
-        .as_deref()
 }
 
 /// Something that would ask the owner.

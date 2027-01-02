@@ -18,7 +18,16 @@ use crate::{
     tasks::project_of,
     values::{json, new_id},
     wishes::{self, Gives, Stops, ToCreate},
+    words::SENT_FOR,
 };
+
+/// What each change has accepted and what its task sent, read together for Home.
+pub struct Sendings {
+    /// What a rule can still open, as in [`Store::to_create`].
+    pub due: Vec<ToCreate>,
+    pub accepted: BTreeMap<String, String>,
+    pub by_task: BTreeMap<String, Vec<SendingView>>,
+}
 
 /// Everything that is sent, as the owner saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +116,7 @@ pub struct Before {
     /// How it was when Orchard asked last.
     pub stood: Stood,
     pub what: NewSending,
+    pub accepted: Option<String>,
     /// As in [`SendingView`].
     pub named: Option<String>,
     pub artifact: Option<String>,
@@ -201,6 +211,8 @@ pub struct SendingView {
     /// The change of the task whose work it is.
     pub line: String,
     pub what: NewSending,
+    /// The current accepted result of this change, if this sending holds it.
+    pub accepted: Option<String>,
     /// The kind that the owner's yes names, as long as the pull request is what they agreed to.
     pub named: Option<String>,
     pub state: SendingState,
@@ -330,8 +342,15 @@ fn named(row: &SqliteRow) -> Result<Option<String>> {
     Ok(confirms.filter(|_| verified || state != "opened"))
 }
 
+fn with_accepted() -> String {
+    format!(
+        "SELECT s.*, (SELECT a.result FROM task_results a WHERE {SENT_FOR}) AS accepted FROM sendings s"
+    )
+}
+
 fn opened_before(row: &SqliteRow) -> Result<Before> {
     Ok(Before {
+        accepted: row.try_get("accepted")?,
         named: named(row)?,
         artifact: row.try_get("artifact")?,
         id: row.try_get("id")?,
@@ -351,19 +370,19 @@ pub(crate) async fn sending(
     space: &str,
     line: &str,
 ) -> Result<Option<SendingView>> {
-    let row = sqlx::query(
-        "SELECT * FROM sendings WHERE space=? AND line=? AND state<>'set_aside' AND later IS NULL",
-    )
+    let select = with_accepted();
+    let row = sqlx::query(&format!(
+        "{select} WHERE space=? AND line=? AND state<>'set_aside' AND later IS NULL"
+    ))
     .bind(space)
     .bind(line)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else { return Ok(None) };
     let task: String = row.try_get("task")?;
-    let before = sqlx::query(
-        "SELECT * FROM sendings WHERE space=? AND line=? AND later IS NOT NULL
-        ORDER BY rowid DESC LIMIT 1",
-    )
+    let before = sqlx::query(&format!(
+        "{select} WHERE space=? AND line=? AND later IS NOT NULL ORDER BY rowid DESC LIMIT 1"
+    ))
     .bind(space)
     .bind(line)
     .fetch_optional(&mut *tx)
@@ -428,6 +447,7 @@ pub(crate) async fn sending(
         }
     };
     Ok(Some(SendingView {
+        accepted: row.try_get("accepted")?,
         allowed,
         of_design,
         id: row.try_get("id")?,
@@ -623,8 +643,10 @@ fn begun(
     (task, line): (&str, &str),
     what: NewSending,
     named: Option<String>,
+    of_design: bool,
 ) -> SendingView {
     SendingView {
+        accepted: (!of_design).then(|| what.result.clone()),
         id: id.into(),
         task: task.into(),
         line: line.into(),
@@ -642,7 +664,7 @@ fn begun(
         before: None,
         artifact: None,
         allowed: None,
-        of_design: false,
+        of_design,
     }
 }
 
@@ -700,6 +722,7 @@ async fn follow(
     let before = earlier.and_then(|old| match old.state {
         SendingState::Opened { number, stood, .. } => Some(Before {
             id: old.id,
+            accepted: old.accepted,
             stood,
             number,
             what: old.what,
@@ -961,7 +984,7 @@ impl Store {
             left,
             before,
             artifact,
-            ..begun(id, (task, &line), new, named)
+            ..begun(id, (task, &line), new, named, false)
         }))
     }
 
@@ -1044,11 +1067,10 @@ impl Store {
         let named = new.confirms.clone();
         Ok(Some(SendingView {
             allowed,
-            of_design,
             left,
             before,
             artifact,
-            ..begun(&id, (task, line), new, named)
+            ..begun(&id, (task, line), new, named, of_design)
         }))
     }
 
@@ -1525,23 +1547,35 @@ impl Store {
         Ok(all)
     }
 
-    /// What was sent last for each change of these tasks, in the order in which they are built. A task for
-    /// which nothing was is not in it.
-    pub async fn sendings_of(
-        &self,
-        space: &str,
-        tasks: &[&str],
-    ) -> Result<BTreeMap<String, Vec<SendingView>>> {
+    /// Every accepted result by change, including work with no sending yet. The sendings of each
+    /// task are in the order in which its changes are built, including drafts before acceptance.
+    pub async fn sendings_of(&self, space: &str, tasks: &[&str]) -> Result<Sendings> {
         let mut tx = self.0.begin().await?;
-        let mut all: BTreeMap<String, Vec<_>> = BTreeMap::new();
-        for task in tasks {
-            for line in lines::of_task(&mut tx, space, task).await? {
-                if let Some(one) = sending(&mut tx, space, &line).await? {
-                    all.entry((*task).to_owned()).or_default().push(one);
-                }
+        let lines: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT l.task, l.id, (SELECT a.result FROM task_results a
+                WHERE a.space=l.space AND a.task=l.task AND a.line=l.id)
+            FROM lines l WHERE l.space=? AND l.task IN (SELECT value FROM json_each(?))
+            AND l.out_by IS NULL ORDER BY l.task, l.number",
+        )
+        .bind(space)
+        .bind(json(tasks))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut accepted = BTreeMap::new();
+        let mut by_task: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for (task, line, result) in lines {
+            if let Some(one) = sending(&mut tx, space, &line).await? {
+                by_task.entry(task).or_default().push(one);
+            }
+            if let Some(result) = result {
+                accepted.insert(line, result);
             }
         }
-        Ok(all)
+        Ok(Sendings {
+            due: wishes::due(&mut tx, space, None, None).await?,
+            accepted,
+            by_task,
+        })
     }
 
     /// All that was opened for one change or went onto one that was open, the newest first.
@@ -1566,14 +1600,15 @@ impl Store {
     /// The other pull requests of the change of `id`, each as it was sent last, besides those that were
     /// merged. Somebody can open every one of them again.
     pub async fn others_opened(&self, space: &str, id: &str) -> Result<Vec<Before>> {
-        let all = sqlx::query(
-            "SELECT o.* FROM sendings o JOIN sendings n ON n.space=o.space AND n.line=o.line
-            WHERE o.space=? AND n.id=? AND o.id<>n.id AND o.state='opened' AND o.stood<>'merged'
-                AND NOT EXISTS (SELECT 1 FROM sendings m WHERE m.space=o.space AND m.task=o.task
-                    AND (m.host,m.repository,m.number)=(o.host,o.repository,o.number)
-                    AND m.rowid>o.rowid)
-            ORDER BY o.rowid DESC",
-        )
+        let all = sqlx::query(&format!(
+            "{} JOIN sendings n ON n.space=s.space AND n.line=s.line
+            WHERE s.space=? AND n.id=? AND s.id<>n.id AND s.state='opened' AND s.stood<>'merged'
+                AND NOT EXISTS (SELECT 1 FROM sendings m WHERE m.space=s.space AND m.task=s.task
+                    AND (m.host,m.repository,m.number)=(s.host,s.repository,s.number)
+                    AND m.rowid>s.rowid)
+            ORDER BY s.rowid DESC",
+            with_accepted()
+        ))
         .bind(space)
         .bind(id)
         .fetch_all(&self.0)
@@ -1805,6 +1840,7 @@ mod tests {
                 task: String::new(),
                 line: String::new(),
                 id: "sending".into(),
+                accepted: None,
                 what: new.clone(),
                 named: None,
                 state: SendingState::Half {

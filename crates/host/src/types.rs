@@ -1498,8 +1498,10 @@ sent! {
         /// Send it back with Finish, or with one that comes after it.
         shown: SendingShown,
         state: SendingState,
-        /// The accepted result that it has. The task can have a later one.
+        /// The result it was sent for.
         result_id: Id,
+        /// It holds the current accepted result, even after a second review of the same work.
+        holds_accepted: bool,
         host: String,
         repository: String,
         base: String,
@@ -1521,7 +1523,7 @@ sent! {
         onto: bool,
         /// It was opened as a draft, or should be.
         draft: bool,
-        /// The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+        /// The approved design let Orchard send it, and this change has no accepted result yet.
         /// `result_id` can then be one that waits for its checks, or that was sent back.
         before_yes: bool,
         /// The save whose files it has, as in `PhaseResult.commit`.

@@ -3105,6 +3105,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         onto: false,
         draft: open,
         before_yes: open,
+        holds_accepted: !open,
         work: s("c1"),
         not_linked: false,
         allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),

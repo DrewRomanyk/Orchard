@@ -47,7 +47,7 @@ pub struct AcceptedCommit {
 
 // A second acceptance on unchanged files need not make another commit. Its
 // record belongs only to that sending at that head. Older sendings have no history.
-const SENT_FOR: &str = "s.space=a.space AND s.task=a.task AND s.line=a.line AND
+pub(crate) const SENT_FOR: &str = "s.space=a.space AND s.task=a.task AND s.line=a.line AND
     (s.result=a.result OR (s.files=a.files AND s.commit_id<>'' AND EXISTS (
         SELECT 1 FROM sending_results h WHERE h.space=s.space AND h.sending=s.id
             AND h.commit_id=s.commit_id AND h.result=a.result)))";

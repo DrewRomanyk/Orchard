@@ -955,6 +955,32 @@ fn only_accept(orchard: &Orchard, task: &str) {
     orchard.tap(&path, &body);
 }
 
+#[test]
+fn only_accept_after_drafts_end_leaves_the_repair_to_send() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = drafts(&orchard, &project, "Alarms");
+    let first = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    end(&orchard, (&project, &task), Ends::AskFirst);
+    let repair = again(&orchard, &task, "Quieter.");
+    assert_ne!(repair["commit"], first["work"]);
+    only_accept(&orchard, &task);
+    let now = orchard.accept_all(&task);
+    let sent = &now["pullRequest"];
+    assert_eq!(sent["commit"], first["commit"]);
+    assert_eq!(sent["holdsAccepted"], false);
+    let inbox = orchard.get("/api/inbox");
+    assert!(
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["taskId"] == task && one["kind"] == "to_open"),
+        "{inbox}"
+    );
+    assert_eq!(orchard.get(&pull_request(&task))["sends"]["onto"], 7);
+    assert_eq!(sent["beforeYes"], false);
+}
+
 fn only_accept_at(point: &str) {
     let (desk, orchard, project, hold) = held(point);
     let task = drafts(&orchard, &project, "Alarms");

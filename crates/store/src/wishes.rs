@@ -1255,14 +1255,15 @@ impl Store {
             let there = view(&mut tx, space, &row).await?;
             return Ok(Wished::There(Box::new(there)));
         }
-        let sent: bool = sqlx::query_scalar(
+        let sent: bool = sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM sendings s
-            LEFT JOIN task_results t ON t.space=s.space AND t.task=s.task AND t.result=s.result
+            LEFT JOIN task_results a ON {}
             LEFT JOIN results o ON o.space=s.space AND o.phase=?3 AND o.generation=?4
             WHERE s.space=?1 AND s.line=?2 AND s.state<>'set_aside' AND s.later IS NULL
             AND s.stood IS NOT 'closed'
-            AND (t.result IS NOT NULL OR s.by_design IS NOT NULL AND s.files=o.files))",
-        )
+            AND (a.result IS NOT NULL OR s.by_design IS NOT NULL AND s.files=o.files))",
+            crate::words::SENT_FOR
+        ))
         .bind(space)
         .bind(&line)
         .bind(&phase)
