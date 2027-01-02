@@ -1,6 +1,6 @@
 # Where Orchard stands
 
-At the end of version 6.1, January 1, 2027. If this page and the code differ, fix the page with the change. The [December 25 notes](handoff-2026-12-25.md) are history.
+The product notes cover version 6.1, January 1, 2027. If this page and the code differ, fix the page with the change. The [December 25 notes](handoff-2026-12-25.md) are history.
 
 **Orchard lets agents work on tasks whose design a person approved.** It runs on your own computer, starts the agent tools that you have, tests what they make, and asks you where a decision is yours. It is used to build itself.
 
@@ -53,11 +53,11 @@ Orchard [makes a copy before upgrading](../journeys/go-back.rs). You can [go bac
 
 ## Next
 
-See the [roadmap](roadmap.md) and [open issues](https://github.com/Zulbi-Labs/Orchard/issues). [CONTRIBUTING](../CONTRIBUTING.md) says who may open or answer them. [Decided for the owner](decided-for-the-owner.md) records choices still to confirm.
+The [roadmap](roadmap.md) gives the delivery order by theme. The [issues](https://github.com/Zulbi-Labs/Orchard/issues) give the acceptance criteria. [CONTRIBUTING](../CONTRIBUTING.md) says who may open or answer them. [Decided for the owner](decided-for-the-owner.md) records choices still to confirm.
 
 ## How a change gets in
 
-An independent reviewer reads the change. The keeper puts it in the queue, which checks the whole change joined with `main`. Data, rights and what starts an agent need strict review. [Merge a change](first-tasks/README.md#merge-a-change) has the steps and [decision 005](decisions/005-join.md#the-merge-queue) the reasons.
+GitHub checks affected jobs on pull requests, including drafts. An independent reviewer reads the change. The keeper puts it in the queue, which requires checks on the combined change with earlier entries and current `main`. Data, rights and what starts an agent need strict review and the full suite before merge. Every push to `main` gets its own full run. [Merge a change](first-tasks/README.md#merge-a-change) has the steps and [decision 005](decisions/005-join.md#the-merge-queue) the reasons.
 
 ## Reading order
 
