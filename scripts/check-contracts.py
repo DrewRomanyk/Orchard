@@ -313,6 +313,11 @@ class ContractTests(unittest.TestCase):
                     question.validate(case["ask"])
                 for one in case["answers"]:
                     answer.validate(one)
+                if path.name == "flag.json":
+                    flag = case["answers"][0]
+                    for status in ["partial", "complete"]:
+                        flag["reading"]["details"]["parts"]["targeting"] = {"status": status, "items": []}
+                        self.assertFalse(answer.is_valid(flag))
 
     def test_kinds_of_artifacts(self):
         kind = validator("artifact", "artifact-type.schema.json")

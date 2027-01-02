@@ -66,6 +66,50 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+#[test]
+fn changed_deployment_reader_needs_a_fresh_approval() {
+    const ID: &str = "cafe/deployment";
+    let place = Place::new();
+    let types = place.data().join("artifact-types");
+    let folder = types.join("deployment");
+    copy(of_orchard("deployment").as_ref(), &folder);
+    for path in [&place.data(), &types] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = folder.join("artifact-type.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert!(manifest.get("share").is_none() && manifest.get("actions").is_none());
+    manifest["name"] = json!(ID);
+    fs::write(file, manifest.to_string()).unwrap();
+    let host = Orchard::start(&place);
+    let shown = || {
+        host.get("/api/kinds")["attached"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == ID)
+            .unwrap()
+            .clone()
+    };
+    agree(&host, ID);
+    let before = shown();
+    assert!(before["agreedAt"].is_string());
+    let reader = folder.join("github.mjs");
+    let text = fs::read_to_string(&reader).unwrap();
+    fs::write(reader, format!("{text}\n")).unwrap();
+    let pending = shown();
+    assert_ne!(before["shown"], pending["shown"]);
+    assert!(pending.get("agreedAt").is_none());
+    assert_eq!(pending["changed"], json!(["github.mjs"]));
+    assert_eq!(pending["actions"], json!([]));
+    assert_eq!(pending["uses"], json!([]));
+    agree(&host, ID);
+    let after = shown();
+    assert!(after["agreedAt"].is_string());
+    assert_eq!(after["changed"], json!([]));
+    host.stop();
+}
+
 /// Orchard tells a program nothing of a stand-in. So this copy of the artifact type asks a file where it is,
 /// and has a name of its own beside the one that comes along.
 #[test]

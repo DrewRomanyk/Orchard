@@ -377,8 +377,11 @@ export class Host {
     for (const { taskId } of links) {
       this.renew(read.task(taskId), (task) => ({
         ...task,
-        artifacts: task.artifacts.map((row) => row.artifact.id !== id ? row :
-          { ...row, artifact: summary, held: [], waiting: [] }),
+        artifacts: task.artifacts.map((row) => {
+          if (row.artifact.id !== id) return row;
+          const { conversations: _comments, conversationCount: _count, ...rest } = row;
+          return { ...rest, artifact: summary, held: [], waiting: [], conversationsUnread: true };
+        }),
       }));
     }
   }

@@ -1662,11 +1662,23 @@ impl Kind {
         })?;
         let (mut entries, mut signed) = (vec![], vec![]);
         let mut ids = BTreeSet::new();
+        let discussion_denied = body
+            .get("details")
+            .and_then(|d| d.pointer("/parts/discussion/status"))
+            .is_some_and(|s| s == "denied");
         for one in listed {
             let (entry, by) = self.entry(one)?;
             ensure(ids.insert(entry.id.clone()), || {
                 "two entries have the same ID".into()
             })?;
+            if discussion_denied
+                && !self.events.iter().any(|event| {
+                    event.role.is_some()
+                        && matches!(&event.event.when, When::Entry(sort) if sort == &entry.sort)
+                })
+            {
+                continue;
+            }
             entries.push(entry);
             signed.push(by);
         }

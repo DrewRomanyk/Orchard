@@ -536,6 +536,16 @@ async function reviewComparison() {
   assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "unknown" });
   patchDenied.outside.at(-1).status = 401;
   assert.equal((await play(patchDenied))[0].denied, true);
+  const readDenied = { ...step, outside: [{ ...step.outside[0] }] };
+  for (const expired of [readDenied, patchDenied]) {
+    Object.assign(expired.outside.at(-1), {
+      status: 401, body: { message: "Expired" },
+      headers: { "retry-after": "30", date: "Fri, 25 Dec 2026 08:00:00 GMT" },
+    });
+    const [result] = await play(expired);
+    assert.equal(result.denied, true);
+    assert.equal(result.notBefore, "2026-12-25T08:00:30.000Z");
+  }
   for (const type of ["NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"]) {
     const refused = structuredClone(step);
     refused.outside.at(-1).body = { data: { viewer, node: null }, errors: [{ type, message: "Private" }] };

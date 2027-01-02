@@ -195,7 +195,7 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
   } else {
     const checks = fieldOf(artifact, "checks");
     if (checks === "failed") parts.push("A check failed");
-    else if (checks === "waiting") parts.push("Checks running");
+    else if (checks === "waiting") parts.push(Number(fieldOf(artifact, "checks_running")) > 0 ? "Checks running" : "Checks pending");
   }
 
   const changesRequested = typeof fieldOf(artifact, "changes_requested") === "number" ? Number(fieldOf(artifact, "changes_requested")) : 0;

@@ -2380,16 +2380,55 @@ async fn review_entries_follow_the_window_and_never_cross_access_changes() -> Re
 }
 
 #[tokio::test]
+async fn a_shorter_window_cannot_reveal_a_denied_discussion() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (_, ids) = desk.working("write").await?;
+    let id = &ids.artifact;
+    let mut files = letters("files");
+    files.review = true;
+    let mut note = first().remark("note", "writer", "Check the total").look();
+    note.details =
+        Some(r#"{"parts":{"discussion":{"status":"complete","items":[{"entry":"note"}]}}}"#.into());
+    outside::see_as(&desk, ("home", id), 2, &files, &note).await?;
+    let seq = desk.artifact("home", id).await?.unwrap().news[0].id;
+    let mut blocked = note.clone();
+    blocked.reading.more = true;
+    blocked.reading.entries.clear();
+    blocked.signed.clear();
+    blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
+    for now in [3, 4] {
+        outside::see_as(&desk, ("home", id), now, &files, &blocked).await?;
+        let shown = desk.artifact("home", id).await?.unwrap();
+        assert!(shown.entries.is_empty());
+        assert_eq!(shown.news.len(), 1);
+        assert_eq!(shown.news[0].event, GAP);
+    }
+    outside::see_as(&desk, ("home", id), 5, &files, &note).await?;
+    assert!(
+        desk.artifact("home", id)
+            .await?
+            .unwrap()
+            .news
+            .iter()
+            .any(|n| n.id == seq)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
-    for (stage, recovered) in [
-        ("waiting", "same"),
-        ("ready", "same"),
-        ("started", "same"),
-        ("leased", "same"),
-        ("ready", "account"),
-        ("ready", "author"),
-        ("ready", "edited"),
-        ("ready", "missing"),
+    for (stage, recovered, discussion) in [
+        ("waiting", "same", false),
+        ("ready", "same", false),
+        ("started", "same", false),
+        ("leased", "same", false),
+        ("ready", "account", false),
+        ("ready", "author", false),
+        ("ready", "edited", false),
+        ("ready", "missing", false),
+        ("ready", "same", true),
+        ("leased", "same", true),
+        ("ready", "edited", true),
     ] {
         let desk = Desk::open().await?;
         let (worker, ids) = desk.working("write").await?;
@@ -2397,6 +2436,12 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
         let mut files = letters("files");
         files.review = true;
         let mut note = first().remark("note", "writer", "Check the total").look();
+        if discussion {
+            note.details = Some(
+                r#"{"parts":{"discussion":{"status":"complete","items":[{"entry":"note"}]}}}"#
+                    .into(),
+            );
+        }
         note.acts_as = Some("a  b".into());
         assert_eq!(
             desk.wait(&worker, (&ids, 1), &["remarked"], 1).await?,
@@ -2422,16 +2467,44 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
             let batch = desk.lease(next.as_ref().unwrap(), CHATGPT).await?.unwrap();
             assert_eq!(events(&batch), ["remarked"]);
         }
-        let look = desk.begin_look("home", id, MINUTE + 1).await?.unwrap();
-        desk.keep_look(
-            "home",
-            id,
-            look,
-            &files,
-            Seen::Denied("Private", None),
-            MINUTE + 1,
-        )
-        .await?;
+        if discussion {
+            let mut blocked = note.clone();
+            blocked.reading.entries.clear();
+            blocked.signed.clear();
+            blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
+            outside::see_as(&desk, ("home", id), MINUTE + 1, &files, &blocked).await?;
+            let shown = desk.artifact("home", id).await?.unwrap();
+            assert!(shown.entries.is_empty() && shown.news.iter().all(|n| n.id != seq));
+            let look = desk.begin_look("home", id, MINUTE + 2).await?.unwrap();
+            desk.keep_look(
+                "home",
+                id,
+                look,
+                &files,
+                Seen::Unknown("Offline", None),
+                MINUTE + 2,
+            )
+            .await?;
+        } else {
+            let look = desk.begin_look("home", id, MINUTE + 1).await?.unwrap();
+            desk.keep_look(
+                "home",
+                id,
+                look,
+                &files,
+                Seen::Denied("Private", None),
+                MINUTE + 1,
+            )
+            .await?;
+        }
+        assert!(
+            desk.artifact("home", id)
+                .await?
+                .unwrap()
+                .news
+                .iter()
+                .all(|n| n.id != seq)
+        );
         assert_eq!(desk.queues("write").await?, (0, 0));
         assert!(desk.entries_there("home", id).await?.is_empty());
         assert!(desk.to_continue("home").await?.is_empty());

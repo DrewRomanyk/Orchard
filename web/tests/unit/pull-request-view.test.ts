@@ -1,5 +1,6 @@
 // Guards tap: when a merge is the button that helps next
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -306,7 +307,14 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
     links: [link("t1")],
     fields: fields.map((one) => ({ ...one, title: one.name, type: "text" as const })),
   });
-  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), { says: "Checks running" });
+  const waiting = [{ name: "state", value: "open" }, { name: "checks", value: "waiting" }];
+  assert.deepEqual(onItsWay("t1", [pr([...waiting, { name: "checks_running", value: 1 }])]), { says: "Checks running" });
+  assert.deepEqual(onItsWay("t1", [pr(waiting)]), { says: "Checks pending" });
+  const old = JSON.parse(readFileSync(new URL("../../../artifact-types/pull-request/cases/old-run.json", import.meta.url), "utf8"));
+  const reading = old.steps[0].answers[0].reading;
+  const pending = pr(Object.entries<string | number | boolean>(reading.fields).flatMap(([name, value]) => value === null ? [] : [{ name, value }]));
+  assert.deepEqual(onItsWay("t1", [pending]), { says: "Checks pending" });
+  assert.match(prNextStep({ ...pending, actions: [], rules: [] }, parsePrData(JSON.stringify(reading.data))) ?? "", /1 required check did not start/);
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), { says: "A check failed", wrong: true });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), { says: "Waiting for approval" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), { says: "Not ready for review yet" });
@@ -522,7 +530,7 @@ test("the checks step distinguishes skipped, absent and unread results", async (
   const of = mock.artifacts.shown("art-pull");
   of.reviewFiles = "allowed";
   const draw = async (value?: string, valueTitle?: string) => {
-    of.steps = [{ title: "Checks", shows: "checks", reached: value !== undefined }, { title: "Merged", reached: false }];
+    of.steps = [{ title: "Checks", shows: "checks", reached: value !== undefined && value !== "waiting" }, { title: "Merged", reached: false }];
     of.fields = value ? [{ name: "checks", title: "Checks", type: "choice", value, ...(valueTitle && { valueTitle }) }] : [];
     return renderScreen("StepBar", "StepBar", { of }, [], { "/api/session": { signedIn: true, owner: "owner" } });
   };
@@ -535,6 +543,12 @@ test("the checks step distinguishes skipped, absent and unread results", async (
   const current = none.split("</li>").find((step) => step.includes('aria-current="step"'));
   assert.match(current ?? "", />Merged</);
   assert.match(await draw(), /Unknown/);
+  for (const state of ["waiting", "stopped"] as const) {
+    of.reviewCounts = { passed: 2, [state]: 1 };
+    const html = await draw("waiting");
+    assert.match(textOf(html), new RegExp(`1 ${state}.*2 passed`));
+    assert.doesNotMatch(html, /<svg|bg-done/);
+  }
 });
 
 test("a draft shows the GitHub login and falls back to the exact account ID", async () => {

@@ -785,7 +785,15 @@ async fn keep_reading(
                 .collect::<BTreeSet<_>>(),
         )
     });
-    let retain = ids.as_deref().filter(|_| !reading.more || access_changed);
+    // A refused discussion cannot leave older comments visible through news or a shorter window.
+    let discussion_denied = look
+        .details
+        .as_deref()
+        .map(from_json::<serde_json::Value>)
+        .transpose()?
+        .is_some_and(|d| d["parts"]["discussion"]["status"] == "denied");
+    let recheck_entries = access_changed || discussion_denied;
+    let retain = ids.as_deref().filter(|_| !reading.more || recheck_entries);
     let entries = keep_entries(tx, space, id, look, retain).await?;
     let returned = ids.filter(|_| tracks_access);
     let before_this = place_of(row)?;
@@ -859,7 +867,7 @@ async fn keep_reading(
     .bind(next.source_at)
     .bind(&look.details)
     .bind(returned)
-    .bind(access_changed)
+    .bind(recheck_entries)
     .bind(account_changed)
     .execute(&mut *tx)
     .await?;

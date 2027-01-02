@@ -2050,6 +2050,7 @@ fn changed_terms_hold_an_inherited_grant_until_another_save() {
     let menu = desk.link("menu");
     let mine = over(by_bot(json!({"may": "by_itself"})), json!({}));
     desk.set(&mine);
+    desk.allow(&menu, "change");
     let file = desk
         .place
         .data()
@@ -2062,6 +2063,7 @@ fn changed_terms_hold_an_inherited_grant_until_another_save() {
     .unwrap();
     let uses = desk.kind()["uses"].clone();
     desk.agree();
+    desk.allow(&menu, "change");
     desk.change("menu", json!({"column": "Open", "version": 2}));
     desk.waits(&menu);
     assert!(desk.comments("menu").is_empty());
@@ -2074,9 +2076,11 @@ fn changed_terms_hold_an_inherited_grant_until_another_save() {
     );
     fs::write(&file, before).unwrap();
     desk.agree();
+    desk.allow(&menu, "change");
     desk.waits(&menu);
     assert!(desk.comments("menu").is_empty());
     desk.set(&mine);
+    desk.allow(&menu, "change");
     desk.look(&menu);
     until("asked the bot", || {
         (desk.comments("menu") == ["/finish"]).then_some(())

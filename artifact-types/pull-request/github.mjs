@@ -10,7 +10,10 @@ export class Refused extends Error {}
 
 const denied = (message, invalidSignIn = false) => Object.assign(new Refused(message), { denied: true, invalidSignIn });
 function checkSignIn(host, answer) {
-  if (answer.status === 401) throw denied(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`, true);
+  if (answer.status !== 401) return;
+  const refusal = denied(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`, true);
+  if (stopped) stopped = Object.assign(refusal, { notBefore: stopped.notBefore });
+  throw refusal;
 }
 
 /** gh keeps a token in the keyring of the system if there is one, and a program that Orchard starts may not reach that. */
@@ -87,8 +90,8 @@ export async function send(host, method, path, body) {
     if (stopped) error.notBefore = stopped.notBefore;
     throw error;
   }
-  if (stopped) throw stopped;
   checkSignIn(host, answer);
+  if (stopped) throw stopped;
   if (answer.ok && said) return said;
   if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
   if (answer.status === 404) throw denied(HIDDEN);
@@ -104,8 +107,8 @@ const MOST_TEXT = 16 * 1024 * 1024;
 export async function textOf(host, path) {
   const token = tokenOf(host);
   const answer = await reach(address(host, path), { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` } });
-  checkSignIn(host, answer);
   if (!answer.ok && answer.status !== 302) limit(answer.headers, "");
+  checkSignIn(host, answer);
   const there = answer.status === 302 ? answer.headers.get("location") : null;
   if (!there?.startsWith("https://")) throw new Error("GitHub gave no text.");
   const text = await reach(there);

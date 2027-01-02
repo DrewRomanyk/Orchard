@@ -477,6 +477,8 @@ sent! {
     struct ReviewCounts {
         ;
         failed: u32,
+        stopped: u32,
+        waiting: u32,
         running: u32,
         passed: u32,
         opposed: u32,

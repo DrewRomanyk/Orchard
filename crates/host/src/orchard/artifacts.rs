@@ -1637,6 +1637,8 @@ fn review_evidence(details: &str, version: &str, github: bool) -> Option<ReviewE
             }
             let count = match check["result"].as_str() {
                 Some("failed") => &mut counts.failed,
+                Some("stopped") => &mut counts.stopped,
+                Some("waiting") => &mut counts.waiting,
                 Some("running") => &mut counts.running,
                 Some("passed") => &mut counts.passed,
                 Some("skipped") => {
@@ -1656,7 +1658,7 @@ fn review_evidence(details: &str, version: &str, github: bool) -> Option<ReviewE
                 continue;
             }
             // GitHub keeps the current objection in force across pushes.
-            let standing = github && vote["vote"] == "opposed" && vote["counts"] == "yes";
+            let standing = github && vote["vote"] == "opposed";
             if !standing && vote["version"].as_str()? != version {
                 continue;
             }
@@ -1695,7 +1697,9 @@ impl ReviewEvidence {
             return false;
         };
         let counts = self.counts.as_ref();
-        if counts.is_some_and(|c| c.failed.is_some() || c.running.is_some()) {
+        if counts.is_some_and(|c| {
+            c.failed.is_some() || c.running.is_some() || c.waiting.is_some() || c.stopped.is_some()
+        }) {
             return false;
         }
         let passed = counts.is_some_and(|c| c.passed.is_some());
@@ -2054,6 +2058,43 @@ mod tests {
         assert!(evidence.counts.is_none());
         for state in ["passed", "passed_some_skipped", "none"] {
             assert!(!evidence.checks_passed(Some(&Value::Text(state.into()))));
+        }
+    }
+
+    #[test]
+    fn review_counts_include_unfinished_checks_and_uncertain_objections() {
+        use serde_json::{Value as Json, json};
+        let case: Json = serde_json::from_str(include_str!(
+            "../../../../artifact-types/pull-request/cases/checks.json"
+        ))
+        .unwrap();
+        let read = &case["steps"][0]["answers"][0]["reading"];
+        let version = read["version"].as_str().unwrap();
+        let mut details = read["details"].clone();
+        for state in ["waiting", "stopped"] {
+            details["parts"]["checks"]["items"][0]["result"] = json!(state);
+            let evidence = review_evidence(&details.to_string(), version, true).unwrap();
+            assert!(!evidence.checks_passed(Some(&Value::Text("passed_some_skipped".into()))));
+            assert_eq!(json!(evidence.counts), json!({state: 1, "passed": 2}));
+        }
+        let mut details = json!({"parts":{"votes":{"status":"complete","items":[
+            {"voter":"one","version":version,"vote":"approved","counts":"yes"},
+            {"voter":"two","version":"old","vote":"opposed","counts":"unknown"}
+        ]}}});
+        for (eligibility, expected) in [
+            ("unknown", Json::Null),
+            ("yes", json!({"approved":1,"opposed":1})),
+            ("no", json!({"approved":1})),
+        ] {
+            details["parts"]["votes"]["items"][1]["counts"] = json!(eligibility);
+            assert_eq!(
+                json!(
+                    review_evidence(&details.to_string(), version, true)
+                        .unwrap()
+                        .counts
+                ),
+                expected
+            );
         }
     }
 

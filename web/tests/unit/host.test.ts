@@ -3520,7 +3520,7 @@ test("review access loss hides the previous reading, task, list and patch togeth
   const artifact = { id: "item", kindId: "sample/proposal", reading: 2, title: "Private title", data: "Private data", details: "Private comments",
     links: [{ taskId: "task" }], entries: [{ text: "Private entry" }], state: "known" };
   for (const [path, body] of [
-    [item, artifact], [read.artifacts, [artifact]], [task, { artifacts: [{ artifact, held: ["Private news"] }] }],
+    [item, artifact], [read.artifacts, [artifact]], [task, { artifacts: [{ artifact, held: ["Private news"], waiting: ["Private event"], conversations: [{ text: "Private conversation" }], conversationCount: 5, conversationsUnread: false }] }],
     [diff, { part: "Private patch" }],
   ] as const) {
     wire.held.add(`GET ${path}`);
@@ -3539,4 +3539,8 @@ test("review access loss hides the previous reading, task, list and patch togeth
     assert.doesNotMatch(JSON.stringify(host.peek(path as Read<unknown>)), /Private/);
   }
   assert.equal(host.peek(item).value?.state, "unknown");
+  const row = host.peek(task).value?.artifacts[0];
+  assert.equal(row?.conversationsUnread, true);
+  assert.equal(row?.conversations, undefined);
+  assert.equal(row?.conversationCount, undefined);
 });

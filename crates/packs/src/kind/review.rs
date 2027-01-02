@@ -128,7 +128,7 @@ impl Kind {
                 } else {
                     200
                 };
-                count(name, items.len(), 0, max)?;
+                count(name, items.len(), usize::from(name == "targeting"), max)?;
                 for item in items {
                     check_item(name, item)?;
                     if item.get("testMerge").is_some() {
@@ -320,6 +320,35 @@ mod tests {
                     .unwrap_or_else(|why| panic!("{name}: {why}"));
             }
         }
+    }
+
+    #[test]
+    fn review_targeting_has_one_item_when_reported() {
+        let mut case = sample("flag");
+        case["manifest"].as_object_mut().unwrap().remove("share");
+        let kind = load(&case["manifest"]).unwrap();
+        let body = &mut case["answers"][0]["reading"];
+        for status in ["partial", "complete"] {
+            body["details"]["parts"]["targeting"] = json!({"status":status,"items":[]});
+            assert!(kind.reading(&ToLook::default(), body).is_err());
+        }
+    }
+
+    #[test]
+    fn denied_discussion_retains_only_separate_requests() {
+        let mut case = sample("outside-git");
+        let kind = load(&case["manifest"]).unwrap();
+        let body = &mut case["answers"][0]["reading"];
+        body["details"]["parts"] = json!({"discussion":{"status":"denied"}});
+        body["entries"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"ask","type":"request","text":"Please review"}));
+        let look = kind.reading(&ToLook::default(), body).unwrap();
+        assert_eq!(look.reading.entries.len(), 1);
+        assert_eq!(look.reading.entries[0].id, "ask");
+        assert_eq!(look.signed.len(), 1);
+        assert_eq!(look.signed[0].by_id, None);
     }
 
     #[test]

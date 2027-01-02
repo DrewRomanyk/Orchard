@@ -243,7 +243,7 @@ const SMALL: &str = "code conversationCount even left minutes most percent round
 const APPROVAL: &str = "changes reviewers reviewRuns runs";
 
 /// The Host counts only the checks and votes of one reading, at most 200 of each.
-const REVIEW: &str = "failed running passed opposed approved";
+const REVIEW: &str = "failed stopped waiting running passed opposed approved";
 
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";

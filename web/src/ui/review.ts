@@ -40,6 +40,8 @@ export function outcomes(artifact: Pick<ArtifactSummary, "state" | "reviewCounts
   const counts: Outcome[] = [];
   if (field === "checks") {
     if (totals.failed) counts.push({ label: "failed", count: totals.failed, bad: true });
+    if (totals.stopped) counts.push({ label: "stopped", count: totals.stopped });
+    if (totals.waiting) counts.push({ label: "waiting", count: totals.waiting });
     if (totals.running) counts.push({ label: "running", count: totals.running });
     if (totals.passed) counts.push({ label: "passed", count: totals.passed });
   } else if (field === "review" && totals.opposed) {

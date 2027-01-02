@@ -1173,6 +1173,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
             vec![
                 json(&new_one.review_counts),
                 json(&ReviewCounts {
+                    stopped: Some(1),
+                    waiting: Some(2),
                     running: Some(1),
                     opposed: Some(1),
                     approved: Some(2),
