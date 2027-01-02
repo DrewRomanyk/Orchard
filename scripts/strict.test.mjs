@@ -3,7 +3,7 @@
 // Which changes are strict, with changes that are made up. check.test.mjs and merge.test.mjs have what follows from that.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -449,8 +449,10 @@ test("the tests inside of the files that hold the rules of an area guard it too"
 
 test("each area has guards, and all of them are there", () => {
   for (const area of AREAS) assert(guardsOfAreas([area]).length > 3, area);
-  for (const name of guardsOfAreas(AREAS)) assert(["journeys", "crates/runner/tests", "crates/host/tests", "crates/packs/tests"].some(folder => existsSync(join(root, folder, `${name}.rs`))), name);
+  const folders = ["journeys", ...readdirSync(join(root, "crates")).map(crate => `crates/${crate}/tests`)];
+  for (const name of guardsOfAreas(AREAS)) assert(folders.some(folder => existsSync(join(root, folder, `${name}.rs`))), name);
   for (const file of hostTestsOfAreas(AREAS)) assert(existsSync(join(root, file)), file);
+  assert(guardsOfAreas(["data"]).includes("migration-files"));
   assert(guardsOfAreas(["rights"]).includes("let-a-bot-merge") && guardsOfAreas(["start"]).includes("only_gateway") && guardsOfAreas(["data"]).includes("killed-host"));
 });
 
