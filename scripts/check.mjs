@@ -240,7 +240,7 @@ if (isBranch || flags.row || flags.joint && !flags.mac) {
   repeats.pages.push(...nearby.map(file => ({ file, tests: [file.slice("web/".length)], times: 3 })));
 }
 // Every part reports discovery separately from the steps, so dropping a repeat from the plan cannot excuse it.
-const selection = profile && { profile, repeatInputs: { changed: [...changedKinds].sort(), nearby: nearby.length > 0 } };
+const selection = flags.row && { profile, repeatInputs: { changed: [...changedKinds].sort(), nearby: nearby.length > 0 } };
 const repeatRust = (after, which) => {
   if (repeats.rust.length === 0) return;
   const name = `Rust: new and changed tests, ${repeatCount} times`;

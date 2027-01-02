@@ -22,6 +22,7 @@ import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { isDivided, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas, saidStrict } from "../strict.mjs";
+import { repeatsAt } from "../repeat.mjs";
 import { LINUX } from "../places.mjs";
 import { digest, forGroup, repeated } from "./repetitions.mjs";
 import { layout } from "./divisions.mjs";
@@ -53,6 +54,8 @@ export function partsOf({ steps, division = "ordinary" }) {
   return { build: names(all.filter(one => one.kind === "build")), behind: names(behind), alone: names(others.toSorted((a, b) => (b.kind === "pages") - (a.kind === "pages"))) };
 }
 
+const tried = (share, key) => !share.skipped?.includes(key)
+  && !share.untried?.some(test => test.slice(test.indexOf(" ") + 1) === key.slice(key.indexOf(" ") + 1));
 const countsCopies = name => isDivided(name) || name === "Browser: test:panel, 20 times";
 const unique = some => [...new Set(some)];
 const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
@@ -106,29 +109,31 @@ export function gaps({ plan, told, commit, verified = [], wanted = Object.values
       continue;
     }
     // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
-    const isGood = ({ is, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
+    const isGood = ({ is, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran?.length && (is === "none" ? isDivided(name) && share?.all?.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
     // One that failed says so by itself, and can have ended before it named its tests. If all named them, one that nobody ran still shows.
     if (!countsCopies(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
     if (kind === "rust" && !ran.every(one => Array.isArray(one.share?.untried))) wrong.push(`no part says which tests of "${name}" could not be tried`);
     const { all } = ran[0].share ?? {};
-    if (!all || !ran.every(one => isSame(one.share?.all, all))) {
+    if (!Array.isArray(all) || !ran.every(one => isSame(one.share?.all, all) && Array.isArray(one.share.ran))) {
       wrong.push(`the parts of "${name}" do not agree on its tests`);
       continue;
     }
+    if (!all.length || all.some(key => typeof key !== "string" || !key.trim())) wrong.push(`"${name}" has no valid list of tests`);
     // Only an ordinary check can run out of time for repeats.
     const late = isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
     const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
     const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
+    if (copies === 1 && !ran.some(({ share }) => share.ran.some(key => tried(share, key))))
+      wrong.push(`no test of "${name}" was tried`);
     // The list still includes every required test. Only extra copies can be covered elsewhere.
-    if (copies === 20 && (!all.length || ran.some(step => step.share.skipped?.length || step.share.untried?.length || /Not tried: /i.test(step.said))))
+    if (copies === 20 && ran.some(step => step.share.skipped?.length || step.share.untried?.length || /Not tried: /i.test(step.said)))
       wrong.push(`a changed test was skipped in "${name}"`);
     const normal = /^Rust: new and changed tests, (5|20) times$/.test(name) ? "Rust: the tests"
       : /^(Browser: test:(browser|host)), (3|10|20) times$/.exec(name)?.[1];
     const ordinary = normal && verified.length ? told.flatMap(one => one.steps).filter(step => step.name === normal) : [];
     const covered = key => ordinary.length && verified.includes(digest(key))
-      && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && !step.share.skipped?.includes(key)
-        && !step.share.untried?.some(test => test.slice(test.indexOf(" ") + 1) === key.slice(key.indexOf(" ") + 1)));
+      && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && tried(step.share, key));
     const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key) && !covered(key));
     if (expected.size !== all.length) wrong.push(`the list of "${name}" names a test twice`);
     if (without.length > 0) wrong.push(`no part ran ${without.length} of ${all.length} tests of "${name}", such as ${without[0]}`);
@@ -203,50 +208,70 @@ const required = {
   pages: ["Browser: test:browser", "Browser: test:panel", "Web: build the page"], host: ["Browser: test:host"],
 };
 
+// The queue judge has the base checked out. Inspect the proposed tree without loading code from it.
+function discovered(plan, names, profile, wholeTry, cwd) {
+  if (profile && ![plan.commit, plan.since].every(id => typeof id === "string" && /^[a-f0-9]{40}$/.test(id))) return false;
+  const checks = profile ? execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", plan.commit, "--", "kinds"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+    .split("\0").flatMap(file => /^kinds\/([^/]+)\/check\.mjs$/.exec(file)?.slice(1) ?? [])
+    : readdirSync(path(cwd, "kinds")).filter(name => existsSync(path(cwd, "kinds", name, "check.mjs")));
+  if (checks.some(name => !names.has("Kind: " + name))) return false;
+  const repeats = [];
+  if (profile || wholeTry) {
+    const { changed, nearby } = plan.repeatInputs ?? {};
+    if (!Array.isArray(changed) || typeof nearby !== "boolean") return false;
+    if (profile) {
+      const expected = repeatsAt(cwd, plan.since, plan.commit);
+      if (expected.changed.some(kind => !changed.includes(kind)) || expected.nearby && !nearby) return false;
+    }
+    for (const kind of changed) {
+      if (!["rust", "browser", "host", "panel"].includes(kind)) return false;
+      repeats.push(kind === "rust" ? `Rust: new and changed tests, ${profile ? 20 : 5} times` : `Browser: test:${kind}, ${profile ? 20 : 10} times`);
+    }
+    if (nearby) repeats.push("Browser: test:browser, 3 times");
+  } else if (plan.repeatInputs) return false;
+  return isSame(repeats.sort(), [...names].filter(name => /, \d+ times$/.test(name)).sort());
+}
+
 // The expected jobs come from the trusted review. Even a consistent set of artifacts cannot excuse a skipped job.
-export function complete(plan, profile, jobs, pushKinds) {
-  if (plan.profile !== profile || !jobs || !profile && !pushKinds) return false;
+export function complete(plan, profile, jobs, cwd = root) {
+  const wholeTry = !profile && plan.division !== "ordinary";
+  if (plan.profile !== (profile || undefined) || !jobs && !wholeTry) return false;
   const kinds = !profile || profile === "all" ? Object.keys(required) : profile.split(",");
   const names = new Set(plan.steps.map(step => step.name));
   if (names.size !== plan.steps.length || !["lint", "small"].every(kind => kinds.includes(kind))
     || !kinds.every(kind => required[kind]?.every(name => names.has(name)))) return false;
   const { kindOf } = layout(plan.division);
   if (plan.steps.some(step => step.kind !== kindOf(step.name) || step.isRepeat)) return false;
-  const repeats = [];
-  if (profile) {
-    const { changed, nearby } = plan.repeatInputs ?? {};
-    if (!Array.isArray(changed) || typeof nearby !== "boolean") return false;
-    for (const kind of changed) {
-      if (!["rust", "browser", "host", "panel"].includes(kind)) return false;
-      repeats.push(kind === "rust" ? "Rust: new and changed tests, 20 times" : `Browser: test:${kind}, 20 times`);
-    }
-    if (nearby) repeats.push("Browser: test:browser, 3 times");
-  } else if (plan.repeatInputs || pushKinds.some(kind => !names.has("Kind: " + kind))) return false;
-  if (!isSame(repeats.sort(), [...names].filter(name => /, \d+ times$/.test(name)).sort())) return false;
+  try {
+    if (!discovered(plan, names, profile, wholeTry, cwd)) return false;
+  } catch {
+    // The judge must be able to read both revisions. An unreadable input cannot excuse a missing suite.
+    return false;
+  }
   const parts = partsOf(plan), found = new Set(Object.values(parts).flat().map(name => readPart(name).kind));
-  if (found.size !== kinds.length || kinds.some(kind => !found.has(kind))) return false;
+  const selected = kinds.filter(kind => kind !== "plugins" || plan.division !== "pages-10");
+  if (found.size !== selected.length || selected.some(kind => !found.has(kind))) return false;
+  if (wholeTry && !jobs) return true;
   return ["announce", "plan", "build", "behind", "alone"].every(name =>
     jobs[name]?.result === (parts[name]?.length === 0 ? "skipped" : "success"));
 }
 
 /** Only a complete run can excuse a first failure. An unreported test or a failed repeat is never a pass. */
-export function queueResult({ plan, told, commit, base, seconds, division, verified, profile, jobs }) {
+export function queueResult({ plan, told, commit, base, seconds, division, verified, profile, jobs, cwd }) {
   const missing = title => ({ state: "error", title: "No result: " + title, text: "" });
   if (!profile && plan.profile) return missing("the review did not select a partial check");
   if (!["group", "pages-10"].includes(division) || plan.division !== division) return missing("the plan did not use the selected division");
-  const { kindOf } = layout(division), names = new Set(plan.steps.map(step => step.name));
-  if (!profile && (names.size !== plan.steps.length || !names.has("Contracts") || !names.has("Browser: test:browser") || plan.steps.some(step => step.kind !== kindOf(step.name))))
-    return missing("the plan does not match the selected division");
   const { build, behind, alone } = partsOf(plan);
   if (!profile && (!build.length || behind.length + alone.length !== LINUX)) return missing("the plan lacks part of the whole check");
   const what = profile ? AFFECTED : "the whole", answer = result({ plan, told, commit, seconds, what, verified });
-  const incomplete = plan.since !== base || told.some(one => one.what !== what || !Array.isArray(one.failures) || !Array.isArray(one.unnamed)
+  const incomplete = told.some(one => one.what !== what || !Array.isArray(one.failures) || !Array.isArray(one.unnamed)
     || one.steps.some(step => step.is === "not run" || countsCopies(step.name) && !step.share?.all));
   const failures = told.flatMap(one => one.failures ?? []), wrong = told.flatMap(one => one.unnamed ?? []);
   const first = failures.find(one => one.is !== "held") ?? failures[0];
   const failed = { state: "failure", title: first ? `Failed: ${keyOf(first)}` : wrong[0]?.tests[0] ?? answer.title, text: answer.text };
   if (answer.state === "error") return answer;
-  if (profile && !complete(plan, profile, jobs)) return answer.state === "failure" ? failed : missing("the selected jobs did not all run");
+  if (plan.commit !== commit || plan.since !== base || !complete(plan, profile, jobs, cwd))
+    return answer.state === "failure" ? failed : missing("the selected checks or their repeat evidence are incomplete");
   const missingClient = told.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []).find(name => /^(claude_commands|conversations|long_answers|words_to_claude|words_to_codex) /.test(name))
     ?? told.flatMap(one => one.leftOut).find(line => /Not tried: .*(Claude Code|Codex)/.test(line));
   if (missingClient) return answer.state === "failure" ? failed : { ...answer, state: "error", title: `No result: not tried there: ${missingClient}` };
@@ -377,7 +402,7 @@ function failureIn(told, commit) {
   return failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
 }
 
-export function fromReports({ plan, told, unreadable }, { commit, group, division, base, what, profile, jobs, pushKinds }) {
+export function fromReports({ plan, told, unreadable }, { commit, group, division, base, what, profile, jobs, cwd }) {
   if (unreadable) {
     const name = failureIn(told, commit);
     return name ? { state: "failure", title: `Failed: ${name}. Another report is unreadable`, text: "" }
@@ -386,9 +411,8 @@ export function fromReports({ plan, told, unreadable }, { commit, group, divisio
   if (!plan) return { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" };
   if (!group && what === "the whole" && (plan.profile || plan.since !== commit || plan.division !== "ordinary"
     || told.some(one => one.what !== what || one.profile))) return { state: "error", title: "No result: a push needs its own full run", text: "" };
-  const answer = (group ? queueResult : result)({ plan, told, commit, division, base, verified, profile, jobs, seconds: (Date.now() - plan.began) / 1000, what });
-  if (!group && what === "the whole" && answer.state === "success" && (!complete(plan, undefined, jobs, pushKinds)
-    || told.some(one => one.late.length || one.steps.some(step => isDivided(step.name) ? !step.share?.all?.length : step.is !== "pass"))))
+  const answer = (group ? queueResult : result)({ plan, told, commit, division, base, verified, profile, jobs, cwd, seconds: (Date.now() - plan.began) / 1000, what });
+  if (!group && what === "the whole" && answer.state === "success" && (!complete(plan, undefined, jobs, cwd) || told.some(one => one.late.length)))
     return { state: "error", title: "No result: the full suite did not run", text: "" };
   return answer;
 }
@@ -399,9 +423,8 @@ async function join() {
   // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
   const previous = group && readReports(path(temporary, "previous"));
   if (previous?.unreadable) reports.unreadable = true;
-  const pushKinds = !group && runs === "the whole" ? (await import("../what-to-check.mjs")).EVERY_KIND : undefined;
   const jobs = process.env.JOBS && JSON.parse(process.env.JOBS);
-  let answer = fromReports(reports, { commit, group, profile, jobs, pushKinds, division: process.env.DIVISION, base: compare || process.env.BASE || group?.base_sha, what: runs });
+  let answer = fromReports(reports, { commit, group, profile, jobs, division: process.env.DIVISION, base: compare || process.env.BASE || group?.base_sha, what: runs });
   if (profile && !group && answer.state === "success") {
     if (its.since !== compare || !complete(its, profile, jobs) || parts.some(one => one.late.length || one.steps.some(step => step.is === "not run")))
       answer = { state: "error", title: "No result: the selected jobs did not all run", text: "" };
