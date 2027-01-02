@@ -53,6 +53,7 @@ export function partsOf({ steps, division = "ordinary" }) {
   return { build: names(all.filter(one => one.kind === "build")), behind: names(behind), alone: names(others.toSorted((a, b) => (b.kind === "pages") - (a.kind === "pages"))) };
 }
 
+const countsCopies = name => isDivided(name) || name === "Browser: test:panel, 20 times";
 const unique = some => [...new Set(some)];
 const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
@@ -88,7 +89,7 @@ export function gaps({ plan, told, commit, verified = [], wanted = Object.values
           wrong.push(`${one.part} ran out of time for "${step}"`);
       }
     }
-    if (one.profile !== plan.profile) wrong.push(`${one.part} used another selection`);
+    if (one.profile !== plan.profile || !isSame(one.repeatInputs, plan.repeatInputs)) wrong.push(`${one.part} used another selection`);
     if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
     if (one.isStopped) wrong.push(`${one.part} was stopped`);
     // `main` can move while a check runs, and then another choice can have steps of the same names.
@@ -108,7 +109,7 @@ export function gaps({ plan, told, commit, verified = [], wanted = Object.values
     const isGood = ({ is, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
     // One that failed says so by itself, and can have ended before it named its tests. If all named them, one that nobody ran still shows.
-    if (!isDivided(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
+    if (!countsCopies(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
     if (kind === "rust" && !ran.every(one => Array.isArray(one.share?.untried))) wrong.push(`no part says which tests of "${name}" could not be tried`);
     const { all } = ran[0].share ?? {};
     if (!all || !ran.every(one => isSame(one.share?.all, all))) {
@@ -203,14 +204,25 @@ const required = {
 };
 
 // The expected jobs come from the trusted review. Even a consistent set of artifacts cannot excuse a skipped job.
-export function complete(plan, profile, jobs) {
-  if (!profile || plan.profile !== profile || !jobs) return false;
-  const kinds = profile === "all" ? Object.keys(required) : profile.split(",");
+export function complete(plan, profile, jobs, pushKinds) {
+  if (plan.profile !== profile || !jobs || !profile && !pushKinds) return false;
+  const kinds = !profile || profile === "all" ? Object.keys(required) : profile.split(",");
   const names = new Set(plan.steps.map(step => step.name));
   if (names.size !== plan.steps.length || !["lint", "small"].every(kind => kinds.includes(kind))
     || !kinds.every(kind => required[kind]?.every(name => names.has(name)))) return false;
   const { kindOf } = layout(plan.division);
-  if (plan.steps.some(step => step.kind !== kindOf(step.name) || /, \d+ times$/.test(step.name) && !/, (3|20) times$/.test(step.name))) return false;
+  if (plan.steps.some(step => step.kind !== kindOf(step.name) || step.isRepeat)) return false;
+  const repeats = [];
+  if (profile) {
+    const { changed, nearby } = plan.repeatInputs ?? {};
+    if (!Array.isArray(changed) || typeof nearby !== "boolean") return false;
+    for (const kind of changed) {
+      if (!["rust", "browser", "host", "panel"].includes(kind)) return false;
+      repeats.push(kind === "rust" ? "Rust: new and changed tests, 20 times" : `Browser: test:${kind}, 20 times`);
+    }
+    if (nearby) repeats.push("Browser: test:browser, 3 times");
+  } else if (plan.repeatInputs || pushKinds.some(kind => !names.has("Kind: " + kind))) return false;
+  if (!isSame(repeats.sort(), [...names].filter(name => /, \d+ times$/.test(name)).sort())) return false;
   const parts = partsOf(plan), found = new Set(Object.values(parts).flat().map(name => readPart(name).kind));
   if (found.size !== kinds.length || kinds.some(kind => !found.has(kind))) return false;
   return ["announce", "plan", "build", "behind", "alone"].every(name =>
@@ -229,7 +241,7 @@ export function queueResult({ plan, told, commit, base, seconds, division, verif
   if (!profile && (!build.length || behind.length + alone.length !== LINUX)) return missing("the plan lacks part of the whole check");
   const what = profile ? AFFECTED : "the whole", answer = result({ plan, told, commit, seconds, what, verified });
   const incomplete = plan.since !== base || told.some(one => one.what !== what || !Array.isArray(one.failures) || !Array.isArray(one.unnamed)
-    || one.steps.some(step => step.is === "not run" || isDivided(step.name) && !step.share?.all));
+    || one.steps.some(step => step.is === "not run" || countsCopies(step.name) && !step.share?.all));
   const failures = told.flatMap(one => one.failures ?? []), wrong = told.flatMap(one => one.unnamed ?? []);
   const first = failures.find(one => one.is !== "held") ?? failures[0];
   const failed = { state: "failure", title: first ? `Failed: ${keyOf(first)}` : wrong[0]?.tests[0] ?? answer.title, text: answer.text };
@@ -365,16 +377,20 @@ function failureIn(told, commit) {
   return failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
 }
 
-export function fromReports({ plan, told, unreadable }, { commit, group, division, base, what, profile, jobs }) {
+export function fromReports({ plan, told, unreadable }, { commit, group, division, base, what, profile, jobs, pushKinds }) {
   if (unreadable) {
     const name = failureIn(told, commit);
     return name ? { state: "failure", title: `Failed: ${name}. Another report is unreadable`, text: "" }
       : { state: "error", title: "No result: a report is unreadable", text: "" };
   }
   if (!plan) return { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" };
-  if (!group && what === "the whole" && (plan.profile || plan.since !== commit || plan.division && plan.division !== "ordinary"
+  if (!group && what === "the whole" && (plan.profile || plan.since !== commit || plan.division !== "ordinary"
     || told.some(one => one.what !== what || one.profile))) return { state: "error", title: "No result: a push needs its own full run", text: "" };
-  return (group ? queueResult : result)({ plan, told, commit, division, base, verified, profile, jobs, seconds: (Date.now() - plan.began) / 1000, what });
+  const answer = (group ? queueResult : result)({ plan, told, commit, division, base, verified, profile, jobs, seconds: (Date.now() - plan.began) / 1000, what });
+  if (!group && what === "the whole" && answer.state === "success" && (!complete(plan, undefined, jobs, pushKinds)
+    || told.some(one => one.late.length || one.steps.some(step => isDivided(step.name) ? !step.share?.all?.length : step.is !== "pass"))))
+    return { state: "error", title: "No result: the full suite did not run", text: "" };
+  return answer;
 }
 
 async function join() {
@@ -383,8 +399,9 @@ async function join() {
   // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
   const previous = group && readReports(path(temporary, "previous"));
   if (previous?.unreadable) reports.unreadable = true;
-  const jobs = profile && JSON.parse(process.env.JOBS);
-  let answer = fromReports(reports, { commit, group, profile, jobs, division: process.env.DIVISION, base: compare || process.env.BASE || group?.base_sha, what: runs });
+  const pushKinds = !group && runs === "the whole" ? (await import("../what-to-check.mjs")).EVERY_KIND : undefined;
+  const jobs = process.env.JOBS && JSON.parse(process.env.JOBS);
+  let answer = fromReports(reports, { commit, group, profile, jobs, pushKinds, division: process.env.DIVISION, base: compare || process.env.BASE || group?.base_sha, what: runs });
   if (profile && !group && answer.state === "success") {
     if (its.since !== compare || !complete(its, profile, jobs) || parts.some(one => one.late.length || one.steps.some(step => step.is === "not run")))
       answer = { state: "error", title: "No result: the selected jobs did not all run", text: "" };

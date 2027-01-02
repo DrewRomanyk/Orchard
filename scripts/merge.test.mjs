@@ -1464,6 +1464,29 @@ test("two groups can be requested separately, and the last job accepts a live pa
   assert.match(gate("after", group, jobs).said, /trunk moved/);
 });
 
+test("a reviewer requirement survives the earlier group landing during the check", () => {
+  const { group, parent } = two({ "docs/one.md": "one" }, { "docs/two.md": "two" });
+  change(now => now.pulls[1].comments[0].body = now.pulls[1].comments[0].body.replace("data, rights", "data"));
+  for (const dir of ["web/tests/browser", "kinds"]) mkdirSync(join(repo, dir), { recursive: true });
+  const before = gate("before", group, {}, "affected"), jobs = passed(group.head_sha);
+  assert.equal(before.status, 0, before.said);
+  Object.assign(jobs.review.outputs, Object.fromEntries(before.output.trim().split("\n").map(line => line.split(/=(.*)/))));
+  jobs.linux.outputs.selection = jobs.review.outputs.selection;
+  jobs.linux.outputs.guarded = "data";
+  const after = () => gate("after", group, jobs, "affected");
+  assert.match(after().said, /every required guard/);
+  change(now => {
+    now.queue.shift();
+    now.queue[0].position = 1;
+    now.pulls[0].state = "MERGED";
+  });
+  git("push", "--quiet", "origin", parent.head_sha + ":refs/heads/trunk");
+  assert.match(after().said, /every required guard/);
+  jobs.linux.outputs.guarded = "data,rights";
+  const passedBoth = after();
+  assert.equal(passedBoth.status, 0, passedBoth.said);
+});
+
 test("two groups keep a Mac failure on the join until the parent lands", () => {
   const { group, parent, b } = two(), jobs = passed(group.head_sha);
   says(group.head_sha, "failure", "Failed: a_guard", { context: "Mac" });
@@ -1581,6 +1604,9 @@ test("queue evidence on the commit that landed proves the Mac's part only with b
   const proof = { id: 8, status: "completed", path: ".github/workflows/queue.yml", event: "merge_group", head_sha: commit,
     jobs: ["Group on Mac again / Result", "Orchard queue"].map(name => ({ name, conclusion: "success" })) };
   const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
+  change(now => now.runs = [proof]);
+  assert.equal(newest(), undefined, "the queue cannot stand in for the independent run on main");
+  says(commit, "success", "Passed the whole: 5 tests", { context: "Linux at GitHub" });
   for (const bad of [{ head_sha: head }, { event: "pull_request" }, { status: "in_progress" }, { jobs: proof.jobs.slice(1) }, { jobs: proof.jobs.slice(0, 1) }]) {
     change(now => now.runs = [{ ...proof, ...bad }]);
     assert.equal(newest(), undefined);

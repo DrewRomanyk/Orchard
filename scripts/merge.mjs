@@ -512,7 +512,11 @@ async function gate(when) {
   let profile, needsMac = areas.includes("start") || mac.canMiss;
   if (mode) {
     // A link that landed during the run still contributed its guards and inputs.
-    if (jobs) scope.push(...JSON.parse(jobs.review.outputs.scope));
+    if (jobs) {
+      scope.push(...JSON.parse(jobs.review.outputs.scope));
+      if (!Array.isArray(chain.guards) || chain.guards.some(area => !AREAS.includes(area))) refuse("The review did not name its guards.");
+      guarded.push(...chain.guards);
+    } else chain.guards = guards;
     const { selection } = await import("./github/affected.mjs");
     const plan = selection(chain, scope);
     profile = mode === "affected" ? plan.profile : "all";

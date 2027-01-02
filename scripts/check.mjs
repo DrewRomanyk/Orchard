@@ -218,12 +218,16 @@ const chosenPrograms = parts => parts.flatMap(one => ["--only", one.name]);
 const profile = flags.row && PROFILE, repeatCount = profile ? 20 : 5;
 const verified = new Set(flags.row && VERIFIED ? JSON.parse(VERIFIED) : []);
 const repeats = { rust: [], pages: [] };
+const changedKinds = new Set();
+let nearby = [];
 if (isBranch || flags.row || flags.joint && !flags.mac) {
   since ??= profile && COMPARE || ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const changed = flags.row ? changedFiles(cwd, since) : files;
   const some = isBranch || flags.row ? changed.map(file => ({ file, rust: changedRustTests(cwd, packages, [since], file), page: changedPageTests(cwd, [since], file), each: eachChanged(cwd, packages, [since], file) }))
     : repeatsOfJoining(cwd, packages, since, flags.repeated ? JSON.parse(readFileSync(flags.repeated, "utf8")) : [], changedFiles(cwd, since));
   for (const { file, rust, page, each } of some) {
+    if (rust.length) changedKinds.add("rust");
+    if (page.length) changedKinds.add(file.split("/")[2]);
     if (rust.length > 0) repeats.rust.push({ file, tests: rust, times: repeatCount, each });
     if (page.length > 0) repeats.pages.push({ file, tests: page, times: profile ? 20 : 10, each });
   }
@@ -232,8 +236,11 @@ if (isBranch || flags.row || flags.joint && !flags.mac) {
     leftOut.push(`NOT REPEATED, so played once: ${missed.reduce((all, one) => all + one.missed.filter(place => !isWholeFile(place)).length, 0)} new or altered tests. The checks of their pull requests did not repeat all they bring, and they are too many for this one. By file:`,
       ...missed.map(one => `  ${one.file}: ${one.missed.map(place => isWholeFile(place) ? "and any that this could not read" : place.split(/ |(?<=\.ts):/)[1]).join(", ")}`));
   }
-  if (isBranch || flags.row) repeats.pages.push(...testsOfPages(cwd, changed).map(file => ({ file, tests: [file.slice("web/".length)], times: 3 })));
+  if (isBranch || flags.row) nearby = testsOfPages(cwd, changed);
+  repeats.pages.push(...nearby.map(file => ({ file, tests: [file.slice("web/".length)], times: 3 })));
 }
+// Every part reports discovery separately from the steps, so dropping a repeat from the plan cannot excuse it.
+const selection = profile && { profile, repeatInputs: { changed: [...changedKinds].sort(), nearby: nearby.length > 0 } };
 const repeatRust = (after, which) => {
   if (repeats.rust.length === 0) return;
   const name = `Rust: new and changed tests, ${repeatCount} times`;
@@ -610,6 +617,11 @@ const repeatsFrom = {};
 /** Leaves out of a step what finds no time beside the others that still wait for the same processors, but never a test that the change touched, nor one of a strict change. False if nothing of it is left. */
 function fit(one) {
   const folder = folderOf(one), isWhole = hasNoLimit && !one.last;
+  // Panel tests stay in the first part. Count their copies against Playwright's list just as for divided tests.
+  if (part && profile && one.name === "Browser: test:panel, 20 times") {
+    one.all = listPages(cwd, "panel", one.command.filter(arg => arg.startsWith("tests/"))).map(keyOfPage);
+    one.expects = one.all.length * one.repeats;
+  }
   if (isWhole && !(part && folder)) return true;
   if (folder && !listOf(folder)) return true;
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
@@ -1092,7 +1104,7 @@ function write(what, failures) {
 /** For github/parts.mjs, which joins it with the other parts. */
 function tell(what, failures) {
   writeFileSync(flags.tell, JSON.stringify({
-    commit: head, since: since ?? head, division, ...(profile && { profile }), part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
+    commit: head, since: since ?? head, division, ...selection, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
@@ -1119,7 +1131,7 @@ if (flags.plan) {
     const step = steps.find(one => one.name === name);
     return { name, kind: kindOf(name), seconds: secondsOf(step), isRepeat: Boolean(step.last) };
   });
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, ...(profile && { profile }), steps: planned }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, ...selection, steps: planned }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

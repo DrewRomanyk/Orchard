@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { EACH, GROUP, GROUPS, LINUX, MACS, OF_A_CHECK, PLACES, SINGLES, WHOLES as TRIES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
+import { EVERY_KIND } from "../what-to-check.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, queueResult, result } from "./parts.mjs";
 
@@ -389,6 +390,7 @@ function asJob(command, { event, parent, division, args = [], sees = () => {}, m
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
     if (unreadable) writeFileSync(at(unreadable + "/cut.json"), '{"steps":[');
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command, ...args], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA, BASE: parent, DIVISION: division,
+      JOBS: JSON.stringify(Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]))),
       ...(command === "report" && { BASE: OLD, MAC: String(mac), COMMIT: SHA }), RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     sees(at);
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
@@ -441,7 +443,12 @@ test("an unreadable report cannot hide a failure or complete a passing check", (
 });
 
 test("all of trunk gets a status of its own name, so that it never replaces what the owner's computer said", () => {
-  const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
+  const names = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the tests", "Rust: build the Host for the page",
+    "Rust: Orchard as a service", "Browser: test:host", "Browser: test:browser", "Browser: test:panel", "Rust: lint", "Rust: in the documentation",
+    "Script: choice", "Script: merge", "Script: Rust tests", "Script: try", "Script: callers", "Script: tidy", "Skill pack", "Contracts", "Web",
+    ...EVERY_KIND.map(name => "Kind: " + name)];
+  const its = { commit: SHA, since: SHA, division: "ordinary", guarded: [], steps: names.map(name => ({ name, kind: kindOf(name), seconds: 1 })) };
+  const told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", leftOut: [], failures: [], unnamed: [] }));
   const passed = asJob("join", { event: PUSH, told, its });
   assert.deepEqual([passed.status, passed.asked.filter(one => /^(state|context)=/.test(one)), passed.output], [0, [`context=${AT_GITHUB}`, "state=success"], "said=yes\nchance=no\n"], passed.said);
   // For names.mjs. The check of a pull request compares nothing.
