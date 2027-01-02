@@ -100,7 +100,7 @@ pub const WAYS: &[(&str, Way)] = &[
     ("store/interrupts::give", Tap),
     ("store/interrupts::begin", INTERRUPT),
     ("store/artifact_links::held_by_budget", Helps),
-    ("store/artifact_links::continues_when_it_goes_on", Helps),
+    ("store/artifact_links::on_news", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),
     ("store/leads::next_run", Helps),

@@ -432,6 +432,58 @@ fn bring_news(outside: &Outside, host: &Orchard, artifact: &Value) {
 }
 
 #[test]
+fn the_first_ended_wait_shows_whether_the_owner_must_continue() {
+    for allowed in [false, true] {
+        let (outside, host, _, task, artifact) = waiting_for_news(None);
+        if !allowed {
+            host.tap(
+                "/api/accounts/stand-in/budget",
+                &json!({"budget": "not_set", "was": "no_limit"}),
+            );
+        }
+        host.stop();
+        let (host, hold) =
+            Orchard::start_and_hold_at(&outside.place, "before checking the news account");
+        hold.on();
+        bring_news(&outside, &host, &artifact);
+        hold.until_there();
+        let first = host.task(&task);
+        let step = phase(&first, "Implement");
+        let wait = &step["waitsFor"];
+        assert_eq!(step["run"]["generation"], 1, "{step}");
+        assert_eq!(
+            wait["ended"],
+            "What it waited for has happened: “Somebody turned it off” at “new-menu”.",
+            "{wait}"
+        );
+        if allowed {
+            assert_eq!(wait.get("needsTap"), None, "{wait}");
+        } else {
+            assert!(wait["needsTap"].is_string(), "{wait}");
+        }
+        hold.go_on();
+
+        if !allowed {
+            let after = host.until(&task, "Implement", |step| {
+                step["run"]["generation"] != 1
+                    || step["waitsFor"]["needsTap"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("Decide first what Stand-in may spend"))
+            });
+            assert_eq!(
+                phase(&after, "Implement")["run"]["generation"],
+                1,
+                "{after}"
+            );
+            host.resume(&task, "Implement");
+        }
+        let done = host.until_status(&task, "Implement", "result");
+        assert_eq!(phase(&done, "Implement")["run"]["generation"], 2);
+        host.stop();
+    }
+}
+
+#[test]
 fn resume_names_a_wait_even_before_the_news_arrives() {
     let (outside, host, project, task, artifact) = waiting_for_news(None);
     let base = format!("/api/projects/{project}");

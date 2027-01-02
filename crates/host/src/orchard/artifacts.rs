@@ -12,6 +12,7 @@ use std::{
 };
 
 use orchard_core::{
+    Disposition,
     artifact::{
         self, Contained, Contains, Drafted, GAP, GONE, Logs, Measurement, Of, Type, Value, Values,
         shown,
@@ -1374,7 +1375,7 @@ impl Orchard {
             .store
             .news_on_page_except(SPACE, id, over, super::show::QUIET)
             .await?;
-        let waits = self.store.news_waits(SPACE, Some(id)).await?;
+        let waits = self.store.waits_on_page(SPACE, id).await?;
         if linked.is_empty() && waits.is_empty() {
             return Ok(task);
         }
@@ -1471,22 +1472,20 @@ impl Orchard {
         if waits.is_empty() {
             return Ok(task);
         }
-        let ready = self.store.to_continue(SPACE).await?;
         let titles = |id: &str| {
             there
                 .get(id)
                 .map_or_else(|| id.into(), |one| one.title.clone())
         };
-        for wait in waits {
+        for (wait, permission) in waits {
             let phase = task.phase_details.iter_mut();
             let Some(phase) = phase.into_iter().find(|phase| phase.id == wait.phase) else {
                 continue;
             };
-            let starts = ready.iter().any(|one| one.phase == wait.phase);
             let stuck = lock(&self.stuck).get(&wait.phase).cloned();
             let stuck = stuck.map(|(_, why)| why);
             let came = came(&wait, &task.artifacts);
-            phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
+            phase.waits_for = Some(shown_wait(&wait, titles, came, permission, stuck));
         }
         Ok(task)
     }
@@ -1512,12 +1511,12 @@ fn came(wait: &NewsWaitView, linked: &[TaskArtifact]) -> Vec<String> {
 const LOOK_AND_CONTINUE: &str =
     "No agent starts by itself for it now. Look at the news, and continue the phase.";
 
-/// `starts` if an agent goes on by itself in a moment, or `stuck` says why it could not.
+/// Dispatch can add a more precise reason later. Its silence is no permission to start.
 fn shown_wait(
     wait: &NewsWaitView,
     title: impl Fn(&str) -> String,
     came: Vec<String>,
-    starts: bool,
+    permission: Option<Disposition>,
     stuck: Option<String>,
 ) -> PhaseWait {
     let on = wait.on.iter().map(|one| WaitsOn {
@@ -1539,9 +1538,10 @@ fn shown_wait(
         .or_else(|| {
             ended
                 .as_ref()
-                .and_then(|_| match (wait.why.is_some(), starts) {
-                    (false, true) => stuck,
-                    (false, false) => Some(LOOK_AND_CONTINUE.into()),
+                .and_then(|_| match (wait.why.is_some(), permission) {
+                    (false, Some(Disposition::EligibleForDispatch)) => stuck,
+                    (false, Some(_)) => stuck.or_else(|| Some(LOOK_AND_CONTINUE.into())),
+                    (false, None) => Some(LOOK_AND_CONTINUE.into()),
                     (true, _) if came.is_empty() => {
                         Some("Continue the phase if it should go on without that.".into())
                     }
@@ -1853,7 +1853,7 @@ mod tests {
                 why: None,
                 check_account: Some(orchard_store::CheckSignIn::SignedOut(name.into())),
             };
-            let shown = shown_wait(&wait, str::to_owned, vec!["A reply".into()], false, None);
+            let shown = shown_wait(&wait, str::to_owned, vec!["A reply".into()], None, None);
             assert_eq!(
                 shown.needs_tap,
                 Some(format!(
