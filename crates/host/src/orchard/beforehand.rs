@@ -363,6 +363,7 @@ impl Orchard {
     /// The news came that the agent of a phase waited for. Its account goes on, if work may start by
     /// itself there.
     async fn continue_one(&self, one: &ToContinue) -> Reply<()> {
+        fault::point("before checking the news account");
         if let Some(needs) = &one.needs {
             return Err(Refusal::new(Problem::Blocked, needs.says()));
         }
