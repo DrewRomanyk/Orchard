@@ -368,7 +368,7 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.doesNotMatch(flow, /head\.ref|head_ref|\.title|\.body|label\.name(?! != 'check')/);
 });
 
-test("the only actions are GitHub's own, each by its full commit, and nothing is kept for another check", () => {
+test("the only actions are GitHub's own, each by its full commit", () => {
   const used = [...flow.matchAll(/^ +(?:- )?uses: (?!\*)(?:&\w+ )?(\S+)/gm)].map(([, name]) => name);
   assert.equal(used.length, flow.match(/\buses: (?!\*)/g).length);
   for (const one of used) assert.match(one, /^actions\/(upload|download)-artifact@[0-9a-f]{40}$/);
@@ -406,7 +406,7 @@ test("a run that is started again counts nothing that an earlier attempt of it s
   const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
   const said = (name, attempt, job) => name.replace("${{ inputs.round }}", "first").replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
   const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
-  assert.deepEqual(kept(2), ["told-first-2-plan", "built-first-2", "told-first-2-build-1", "told-first-2-behind-1", "failed-first-2-behind-1", "told-first-2-alone-1", "failed-first-2-alone-1"]);
+  assert.deepEqual(kept(2), ["told-first-2-plan", "built-first-2", "told-first-2-build-1", "rust-${{ steps.seed.outputs.key }}-${{ github.sha }}-2", "told-first-2-behind-1", "failed-first-2-behind-1", "told-first-2-alone-1", "failed-first-2-alone-1"]);
   const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
   for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
     assert(kept(attempt).includes(said(built, attempt)));
@@ -414,7 +414,7 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 11);
+  assert.equal(all.length, 12);
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
@@ -558,8 +558,10 @@ test("in both workflows the pictures come behind the result, take little time an
     lines(steps[at + 3], "if: ${{ !cancelled() && steps.kept.outputs.folder != '' }}", "  path: ${{ steps.kept.outputs.folder }}", "  if-no-files-found: ignore", "  retention-days: 7");
     assert.match(steps[at + 1], /^ {8}if: always\(\)$/m);
   }
-  // Only these two may fail without a word, or a part that broke would look fine.
-  assert.equal(flow.match(/continue-on-error/g).length, 2);
+  // Only the pictures and the optional Rust cache may fail without losing the check.
+  assert.deepEqual(stepsOf("build").filter(step => step.includes("continue-on-error")).map(step => step.split("\n")[0]),
+    ["name: Read the Rust cache", "name: Remove workspace products before saving", "name: Save the Rust cache"]);
+  assert.equal(flow.match(/continue-on-error/g).length, 5);
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8"), steps = own.slice(own.lastIndexOf("    steps:\n")).split(/^ {6}- /m).slice(1);
   assert.deepEqual(steps.slice(-3).map(step => /^name: (.+)$/m.exec(step)[1]), ["Check", "Result", "Pictures and traces of failed page tests"]);
   // Where fetching failed, an earlier commit can still stand on this computer. The step that fetches is skipped if there is nothing to check.
