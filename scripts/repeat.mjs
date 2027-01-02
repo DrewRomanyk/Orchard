@@ -95,6 +95,7 @@ function testsIn(file, text) {
 /** Only tests compile what stands behind this, also if it asks for a system too. */
 const OF_TESTS = String.raw`cfg\((?:test|all\((?![^\]]*not\(test)[^\]]*\btest\b[^\]]*\))\)`;
 const FOR_TESTS = new RegExp(String.raw`^#\[${OF_TESTS}\]$`);
+const TEST_GATE = new RegExp(OF_TESTS);
 const TEST_MODULE = new RegExp(String.raw`^#\[${OF_TESTS}\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{`, "m");
 
 const NAMED = { rs: /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?fn|const|static) (\w+)/, ts: /^()(?:export )?(?:(?:async )?function\*?|const|let) (\w+)/ };
@@ -232,7 +233,7 @@ function changedInRust(root, packages, commits, file, isEach) {
   return packages.flatMap(one => one.targets).filter(hasTest).flatMap((target) => {
     const place = modulesOf(root, target.src_path).get(file);
     if (!place) return [];
-    const isOnlyTests = target.kind[0] === "test" || new RegExp(OF_TESTS).test(place.gates);
+    const isOnlyTests = target.kind[0] === "test" || TEST_GATE.test(place.gates);
     const source = relative(root, target.src_path), module = place.module && place.module + "::";
     const changed = changedIn(root, commits, file, rustStart(file, isOnlyTests));
     if (changed.isAll && !isEach) return [{ place: `${source} ${module}*` }];
@@ -291,6 +292,18 @@ const nameOfPage = (file) => {
 export const testsOfPages = (root, files) => [...new Set(files.map(nameOfPage).filter(Boolean).map(name => join("web/tests/browser", name)))]
   .filter(file => existsSync(join(root, file)));
 
+/** Follow the worker's module gates in the proposed tree. Outside known product modules, require the repeat. */
+function testOnlyAt(root, commit, file) {
+  const src = /^crates\/[^/]+\/src\//.exec(file)?.[0];
+  if (!src) return true;
+  const tree = treeOf(root, commit);
+  const sources = [...tree.keys()].filter(name => name.startsWith(src) && /^(lib|main|bin\/[^/]+(\/main)?)\.rs$/.test(name.slice(src.length)));
+  const places = sources.map(source => once(`${commit} modules ${source}`, () => modulesOf(".", source, {
+    exists: name => tree.has(name), read: name => textsAt(root, [commit], name)[0],
+  })).get(file)).filter(Boolean);
+  return !places.length || places.some(place => TEST_GATE.test(place.gates));
+}
+
 /** The judge reads blobs at the two pinned commits, without running Cargo or checking out the proposed code. */
 export function repeatsAt(root, base, commit) {
   const before = treeOf(root, base), here = treeOf(root, commit), changed = new Set();
@@ -299,9 +312,12 @@ export function repeatsAt(root, base, commit) {
     if (!here.has(file)) continue;
     const page = /^web\/tests\/(browser|host|panel)\/.*\.spec\.ts$/.exec(file)?.[1];
     if (!page && (!/^(journeys|crates)\/.*\.rs$/.test(file) || !TEST.test(textsAt(root, [commit], file)[0]))) continue;
-    const from = page ? undefined : rustStart(file, /^(journeys|crates\/[^/]+\/tests)\//.test(file));
-    const { tests, isAll } = changedIn(root, [base], file, from, commit);
-    if (isAll || tests.length) changed.add(page ?? "rust");
+    const needsRepeat = from => {
+      const { tests, isAll } = changedIn(root, [base], file, from, commit);
+      return isAll || tests.length > 0;
+    };
+    if (page ? needsRepeat() : needsRepeat(rustStart(file, false)) ||
+      needsRepeat(rustStart(file, true)) && testOnlyAt(root, commit, file)) changed.add(page ?? "rust");
   }
   const nearby = files.map(nameOfPage).some(name => name && here.has("web/tests/browser/" + name));
   return { changed: [...changed].sort(), nearby };

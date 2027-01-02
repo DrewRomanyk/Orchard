@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { keyOfPage } from "../budget.mjs";
 import { isDivided, readPart } from "../divide.mjs";
-import { repeatsAt } from "../repeat.mjs";
+import { changedRustTests, repeatsAt } from "../repeat.mjs";
 import { EVERY_KIND } from "../what-to-check.mjs";
 import { GROUP } from "../places.mjs";
 import { complete, fromReports, gaps, partsOf, queueResult } from "./parts.mjs";
@@ -334,6 +334,33 @@ test("repeat discovery uses the joined blobs even when the judge has the base ch
   assert.deepEqual(repeatsAt(cwd, base, combined), { changed: ["browser", "rust"], nearby: true });
 });
 
+test("the judge follows the same test-only module gates as Rust workers for helpers above the first test", t => {
+  const { cwd, git, write } = fixture(t);
+  const src = "crates/core/src/", file = src + "line/tests.rs";
+  mkdirSync(join(cwd, src, "line"), { recursive: true });
+  const packages = [{ targets: [{ kind: ["lib"], src_path: join(cwd, src, "lib.rs") }] }];
+  git("init", "-q");
+  const save = () => {
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change");
+    return git("rev-parse", "HEAD");
+  };
+  write(src + "lib.rs", "pub mod line;\n");
+  const tests = value => `const WHOLE: &str = "${value}";\n#[test]\nfn reads() { assert!(!WHOLE.is_empty()); }\n`;
+  for (const gate of ["#[cfg(test)]\n", "#[cfg(all(test, unix))]\n", ""]) {
+    write(src + "line.rs", gate + "mod tests;\n");
+    write(file, tests("first"));
+    const base = save();
+    write(file, tests("second"));
+    const commit = save();
+    const worker = changedRustTests(cwd, packages, [base], file);
+    assert.equal(worker.length, gate ? 1 : 0);
+    git("checkout", "-q", "--detach", base);
+    assert.deepEqual(repeatsAt(cwd, base, commit).changed, worker.length ? ["rust"] : [], gate);
+    git("checkout", "-q", "--detach", commit);
+  }
+});
+
 test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
@@ -474,6 +501,16 @@ test("the real planner checks drafts and the combined tree, including earlier te
     return fromReports({ plan: current, told },
       { commit: second, what: "the whole", group: false, jobs: needs, cwd });
   };
+  for (const name of ["Contracts", "Rust: the tests", "Browser: test:panel", "Kind: " + EVERY_KIND[0]]) {
+    for (const bad of [{ is: "not run", took: "" }, { is: "not run" }, { is: "skipped" }, { is: "FAIL" },
+      { took: "" }, { took: "        " }, { took: undefined }, { took: "not timed" }]) {
+      const damage = steps => Object.assign(steps.find(step => step.name === name), bad);
+      const copy = structuredClone(told);
+      damage(copy.flatMap(one => one.steps));
+      assert.notEqual(push({}, "the whole", jobs, damage).state, "success", name);
+      assert.notEqual(decide(copy).state, "success", name);
+    }
+  }
   assert.equal(push().state, "success");
   for (const change of [{ profile: "all" }, { profile: "lint,small" }, { since: base }, { division: "group" }])
     assert.equal(push(change).state, "error");

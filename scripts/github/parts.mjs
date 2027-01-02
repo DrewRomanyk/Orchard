@@ -188,6 +188,14 @@ export function joined({ plan, told, seconds, what }) {
 /** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */
 export function result({ plan, told, commit, seconds, what, verified }) {
   const wrong = gaps({ plan, told, commit, verified });
+  // A missing time can hide the entire row from the log reader. Check the original reports first.
+  if (what === "the whole" || what === AFFECTED) {
+    for (const step of told.flatMap(one => one.steps)) {
+      if (step.is === "none" && isDivided(step.name) && step.share?.ran?.length === 0) continue;
+      if (!["pass", "FAIL"].includes(step.is) || typeof step.took !== "string" || !/^(?=.{8,9}$) *\d+\.\d s$/.test(step.took))
+        wrong.push(`"${step.name}" has no timed result`);
+    }
+  }
   const log = joined({ plan, told: told.filter(one => one.commit === commit), seconds, what });
   const isRed = told.some(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
   if (wrong.length > 0 && !isRed) return { state: "error", title: `No result: ${wrong[0]}${wrong.length > 1 ? `, and ${wrong.length - 1} more` : ""}`, text: wrong.join("\n") };
