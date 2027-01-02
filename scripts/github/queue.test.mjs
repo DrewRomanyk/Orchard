@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyOfPage } from "../budget.mjs";
-import { isDivided, readPart } from "../divide.mjs";
+import { isDivided, readPart, rustRepeats, secondsOfRust, share, SHORT, WEIGHTS } from "../divide.mjs";
 import { changedRustTests, repeatsAt } from "../repeat.mjs";
 import { EVERY_KIND } from "../what-to-check.mjs";
+import { DIVIDED, divisionFor } from "./divisions.mjs";
 import { GROUP } from "../places.mjs";
 import { complete, fromReports, gaps, partsOf, queueResult } from "./parts.mjs";
 import { repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
@@ -205,11 +206,15 @@ fi`);
   const log = node(["scripts/try.mjs", "--play"], { RUNNER_TEMP: cwd, COMMIT: head, WHAT: JSON.stringify({ tests: [key], times: 20 }) });
   const keys = credits(read({ log: () => log }), commit, tree);
   assert.deepEqual(keys, [hash], log);
-  const play = times => {
-    node(["scripts/rust-tests.mjs", "--part", "1/1", "--times", times, "--verified", JSON.stringify(keys), "--write", "out", "--", "--workspace"]);
+  const play = (times, part = "1/1") => {
+    node(["scripts/rust-tests.mjs", "--part", part, "--times", times, "--verified", JSON.stringify(keys), "--write", "out", "--", "--workspace"]);
     return JSON.parse(readFileSync(join(cwd, "out"))).share;
   };
   assert.deepEqual(play("20").ran, Array(20).fill(rust + " b"));
+  const parts = [1, 2, 3].map(at => play("20", at + "/3"));
+  assert.deepEqual(parts.map(one => one.ran.length).sort(), [6, 7, 7]);
+  for (const one of parts) assert.deepEqual(one.all, [key, rust + " b"]);
+  assert.deepEqual(parts.flatMap(one => one.ran), Array(20).fill(rust + " b"));
   const extra = play("5");
   assert.deepEqual(extra.all, [key, rust + " b"]);
   assert.deepEqual(extra.ran, Array(5).fill(rust + " b"));
@@ -380,7 +385,7 @@ test("moving an unchanged helper below a journey test needs no repeat from the w
   assert.deepEqual(repeatsAt(cwd, base, moved).changed, []);
 });
 
-test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
+function planner(t) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
   for (const dir of ["kinds", "web/tests/browser", "journeys", "target"]) mkdirSync(join(cwd, dir), { recursive: true });
@@ -391,6 +396,11 @@ test("the real planner checks drafts and the combined tree, including earlier te
   const targets = ["a", "as-a-service"].map(name => ({ name, kind: ["test"], src_path: join(cwd, "journeys", name + ".rs") }));
   const metadata = { target_directory: join(cwd, "target"), packages: [{ name: "orchard-host", targets, dependencies: [] }, { name: "orchard-packs", targets: [], dependencies: [] }] };
   write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
+  return { cwd, git, node, write };
+}
+
+test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
+  const { cwd, git, node, write } = planner(t);
   write("README.md", "first");
   write(rust, "#[test]\nfn a() {}\n");
   write("web/tests/browser/other.spec.ts", "test('other', async () => {});\n");
@@ -655,4 +665,81 @@ test("a push with only Repository cannot say it passed the whole suite", () => {
   const told = reportsFor(plan).map(one => ({ ...one, what: "the whole" }));
   const jobs = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]));
   assert.equal(fromReports({ plan, told }, { commit, what: "the whole", group: false, jobs }).state, "error");
+});
+
+test("only a large repeat load widens an ordinary check and an explicit division wins", () => {
+  const full = DIVIDED.rust.seconds * DIVIDED.rust.most;
+  assert.equal(divisionFor("", full - 1), "ordinary");
+  assert.equal(divisionFor("", full), "group");
+  assert.equal(divisionFor("pages-10", full), "pages-10");
+});
+
+test("the difference in estimated Rust repeat time is at most one copy of the longest test", () => {
+  const slow = Object.keys(WEIGHTS.tests).sort((a, b) => secondsOfRust(b) - secondsOfRust(a)).slice(0, 12);
+  const tests = slow.flatMap((is, i) => [is, "new a", "new b"].map((name, j) => ({ is: name, key: String(i).padStart(2, "0") + j })));
+  const loads = Array.from({ length: GROUP.rust }, (_, i) => rustRepeats(tests, { at: i + 1, of: GROUP.rust })
+    .reduce((total, one) => total + secondsOfRust(one.is), 0));
+  assert(Math.max(...loads) - Math.min(...loads) <= secondsOfRust(slow[0]));
+});
+
+test("438 renamed Rust tests share the PR and queue jobs and require every copy", t => {
+  const { cwd, git, node, write } = planner(t);
+  git("init", "-q");
+  write(pages, "test('first', async () => {});\n");
+  const names = Array.from({ length: 438 }, (_, i) => "case_" + i);
+  const save = prefix => {
+    write(rust, names.map(name => "#[test]\nfn " + prefix + name + "() {}\n").join(""));
+    git("add", "journeys", "kinds", "web");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Rename");
+    return git("rev-parse", "HEAD");
+  };
+  const base = save("old_"), commit = save("");
+  git("update-ref", "refs/remotes/origin/main", base);
+  const jobs = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]));
+  for (const group of [false, true]) {
+    write("event", JSON.stringify(group ? { merge_group: { base_sha: base } } : { pull_request: { draft: true, head: { ref: "change" }, body: "" } }));
+    node(["scripts/github/parts.mjs", "plan"], { SHA: commit, RUNNER_TEMP: cwd, GITHUB_OUTPUT: join(cwd, "out"),
+      GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_EVENT_NAME: group ? "merge_group" : "pull_request",
+      ...group ? { DIVISION: "group", JUDGE: base, BASE: base, SELECTION: "all" } : { QUEUED: "true", FULL: "yes" } });
+    const plan = JSON.parse(readFileSync(join(cwd, "told/plan.json")));
+    assert.equal(plan.division, "group");
+    assert(partsOf(plan).behind.length <= 20);
+    assert(complete(plan, "all", jobs, cwd), JSON.stringify(plan));
+    const told = reportsFor(plan), rows = told.filter(one => readPart(one.part).kind === "rust");
+    const repeat = "Rust: new and changed tests, 20 times";
+    assert.equal(rows.length, GROUP.rust);
+    assert(plan.steps.find(step => step.name === repeat).seconds >= names.length * 20 * SHORT);
+    const changed = names.map(name => ({ key: rust + " " + name, is: "a " + name }));
+    const all = [...changed, ...Array.from({ length: 4063 - names.length }, (_, i) => ({ key: rust + " old_" + i }))];
+    const keys = tests => tests.map(one => one.key).sort();
+    for (const row of rows) {
+      const part = readPart(row.part);
+      const baseline = share(all, part, { keyOf: one => one.key, secondsOf: () => 1 });
+      const copies = rustRepeats(part.at % 2 ? changed : changed.toReversed(), part);
+      assert.equal(copies.length, 730);
+      assert(baseline.length >= 338 && baseline.length <= 339);
+      assert.equal(new Set(keys(copies)).size, names.length);
+      for (const step of row.steps) {
+        const again = step.name === repeat;
+        Object.assign(step.share, { all: keys(again ? changed : all), ran: keys(again ? copies : baseline) });
+        step.said = `test result: ok. ${step.share.ran.length} passed; 0 failed; 0 ignored; 0 measured`;
+      }
+    }
+    const decide = () => fromReports({ plan, told }, { group, commit, base, division: "group", profile: "all", jobs, cwd, what: "the affected checks" });
+    assert.equal(decide().state, "success");
+    assert.equal(repeated(told, commit, tree).keys.length, 438);
+    const row = rows[4], step = row.steps.find(one => one.name === repeat);
+    told.splice(told.indexOf(row), 1);
+    assert.equal(decide().state, "error");
+    told.push(row);
+    row.steps.splice(row.steps.indexOf(step), 1);
+    assert.equal(decide().state, "error");
+    row.steps.push(step);
+    const copy = step.share.ran.pop();
+    assert.equal(decide().state, "error");
+    assert.equal(repeated(told, commit, tree), undefined);
+    step.share.ran.push(copy);
+    step.share.ran[0] = copy;
+    assert.equal(decide().state, "error");
+  }
 });

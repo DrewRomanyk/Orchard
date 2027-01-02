@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { digest } from "./github/repetitions.mjs";
 import { UNTIMED } from "./budget.mjs";
-import { readPart, secondsOfRust, share } from "./divide.mjs";
+import { readPart, rustRepeats, secondsOfRust, share } from "./divide.mjs";
 import { chosenOf } from "./on-a-mac.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -124,8 +124,13 @@ const all = programs.flatMap(program => program.tests.map(name => ({ program, na
 const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
 const verified = new Set(flags.part && [5, 20].includes(times) && flags.verified ? JSON.parse(flags.verified) : []);
 const remaining = verified.size ? all.filter(test => !verified.has(digest(test.key))) : all;
-const mine = flags.part ? share(remaining, readPart(`rust:${flags.part}`), { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
-const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
+const part = flags.part && readPart(`rust:${flags.part}`);
+function copies() {
+  if (part && times === 20) return rustRepeats(remaining, part);
+  const mine = part ? share(remaining, part, { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
+  return mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
+}
+const tests = copies();
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");
   return source === program.source && (!chosen || fits(name, chosen));
@@ -219,7 +224,7 @@ for (const program of programs) {
 }
 const failed = ran.filter(test => !test.passed);
 // Each part would count them again.
-const ignored = flags.part && readPart(`rust:${flags.part}`).at > 1 ? [] : programs.flatMap(one => one.ignored.map(name => `${one.name} ${name}`));
+const ignored = part?.at > 1 ? [] : programs.flatMap(one => one.ignored.map(name => `${one.name} ${name}`));
 const longest = ran.toSorted((a, b) => b.took - a.took).slice(0, 5);
 console.log(`\nThe longest: ${longest.map(test => `${test.is} ${test.took.toFixed(1)} s`).join(", ")}`);
 if (flags.verbose) for (const one of ignored) console.log(`---- ${one} ignored ----`);
