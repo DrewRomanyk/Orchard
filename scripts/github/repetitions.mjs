@@ -18,10 +18,24 @@ export function remainingPages(all, verified, keyOf, groupOf) {
 const clean = end => end.is === "tried" && end.code === 0 && end.failed === 0 && end.skipped === 0 && end.isNothing === false
   && end.notTriedCount === 0 && end.more === 0 && [end.unmet, end.notTried, end.tests].every(one => Array.isArray(one) && !one.length);
 
-export function cleanPages(report) {
-  const bad = suite => suite.specs?.some(spec => spec.tests.some(test => test.status !== "expected" || test.expectedStatus !== "passed"
-    || test.results.length !== 1 || test.results[0].status !== "passed" || test.results[0].retry !== 0)) || suite.suites?.some(bad);
+// Only the join can confirm a screen-specific skip against the ordinary run and the other screen.
+// A standalone try has no such evidence.
+export function cleanPages(report, allowScreenSkip = false) {
+  const cleanTest = ({ status, expectedStatus, results, annotations }) => {
+    if (results.length !== 1 || results[0].retry !== 0 || results[0].status !== expectedStatus) return false;
+    return status === "expected" && expectedStatus === "passed"
+      || allowScreenSkip && status === "skipped" && expectedStatus === "skipped" && annotations?.some(one => one.type === "skip");
+  };
+  const bad = suite => suite.specs?.some(spec => !spec.tests.every(cleanTest)) || suite.suites?.some(bad);
   return !report.suites.some(bad);
+}
+
+// try-panel.ts probes WebKit before each run. A shorter report alone never changes the list.
+const unavailable = said => /(?:^|\n)Not tried: Safari's engine, because WebKit does not start on this computer: .+ To get what it needs, with the rights of root: mise exec -- pnpm --dir web exec playwright install-deps webkit\s*$/.test(said)
+  && said.match(/Not tried: /gi).length === 1;
+export function chromeOnly(first, again) {
+  return first?.is === "pass" && first.share?.projects?.length === 1 && first.share.projects[0] === "chrome"
+    && unavailable(first.said) && unavailable(again.said);
 }
 
 export function evidence(commit, { times, kind }, end, report) {
