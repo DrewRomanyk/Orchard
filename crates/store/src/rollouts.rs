@@ -2733,13 +2733,24 @@ impl Store {
         let (at, mut said) = next(&schedule, &given);
         // Keep the look, including the share and the clocks for missing numbers.
         // Only the write or the start of a reader has to wait.
-        if matches!(said, Next::Up(_) | Next::Off(_) | Next::Reads(_))
-            && !pass.live_off(matches!(said, Next::Off(_)))
-            && crate::artifacts::place_rest_in(&mut tx, space, flag)
-                .await?
-                .is_some()
+        if crate::artifacts::place_rest_in(&mut tx, space, flag)
+            .await?
+            .is_some()
         {
-            said = Next::Stands(Why::Hold(Hold::NeedsPerson));
+            // Someone can open a flag before the schedule sees it. A live Off
+            // asks its source even when the schedule last recorded zero.
+            if pass.live_off(stood.off)
+                && given.off == Off::Agreed
+                && !given
+                    .tried
+                    .is_some_and(|tried| tried.ended == Ended::Running)
+            {
+                if !matches!(said, Next::Off(_)) {
+                    said = Next::Off(None);
+                }
+            } else if matches!(said, Next::Up(_) | Next::Off(_) | Next::Reads(_)) {
+                said = Next::Stands(Why::Hold(Hold::NeedsPerson));
+            }
         }
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before

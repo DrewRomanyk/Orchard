@@ -3061,3 +3061,69 @@ fn a_fresh_yes_to_turning_off_is_a_live_off_tap() {
         assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
     }
 }
+
+#[test]
+fn a_live_off_does_not_wait_for_the_schedule_to_see_an_open_flag() {
+    for refreshed in [true, false] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        first_look_is_over(&shop);
+        let first = rollout(&host, &task);
+        assert_eq!(first["share"], "0%");
+        let flag = text(&first["artifactId"]);
+        shop.place.sql(&format!(
+            "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
+        ));
+        opens_by_hand(&shop);
+        if refreshed {
+            host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+            let now = rollout(&host, &task);
+            assert_eq!(now["share"], "20%");
+            assert!(
+                now["can"].as_array().unwrap().contains(&json!("off")),
+                "{now}"
+            );
+        }
+        assert_eq!(shop.place.number("SELECT seen = 0 FROM rollouts"), Some(1));
+        assert!(shop.moves().is_empty());
+        let off = taps(&host, &first, "off");
+        assert_eq!(off["rollouts"][0]["share"], "0%");
+        assert!(!shop.flag().0);
+        host.stop();
+        assert_eq!(shop.moves(), ["0.0 did"]);
+    }
+}
+
+#[test]
+fn a_live_off_that_cannot_write_does_not_say_it_succeeded() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let opened = until_share(&shop, &host, &task, 10);
+    let flag = text(&opened["artifactId"]);
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
+    ));
+    let file = shop.path("flags.json");
+    let saved = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    let (_, why) = host.refused(&flag_path(&opened), &tap_on(&opened, "off"));
+    assert!(why.contains("off"), "{why}");
+    fs::write(file, saved).unwrap();
+    let due = shop.now() + HOUR;
+    shop.passes(HOUR, 0.01);
+    let waiting = after_flag_turn(&shop, &host, &task, due);
+    assert_eq!(waiting["share"], "10%");
+    assert!(waiting["can"].as_array().unwrap().contains(&json!("off")));
+    assert_eq!(shop.flag(), (true, 10));
+    taps(&host, &waiting, "off");
+    assert!(!shop.flag().0);
+    host.stop();
+}
