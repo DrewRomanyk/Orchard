@@ -1218,8 +1218,10 @@ impl Orchard {
         let looked = async {
             let turn = self.artifacts.turn(&one.flag).await;
             let all = self.all_kinds().await?;
+            let asked_at = self.clock();
             let look = self.look_at_flag(&turn, &all, &one.flag).await;
-            self.keep_who_has(&all, one, look).await
+            fault::point("read a flag left behind");
+            self.keep_who_has(&all, one, look, asked_at).await
         };
         match looked.await {
             Ok(true) => self.changed(),
@@ -1276,14 +1278,18 @@ impl Orchard {
                 return;
             }
             if let Ok(all) = orchard.all_kinds().await {
+                let asked_at = orchard.clock();
                 let look = orchard.look_at_flag(&turn, &all, &flag).await;
-                let _ = says.send((turn, look));
+                let _ = says.send((turn, look, asked_at));
             }
         });
         let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
         let looked = timeout(limit, said).await.ok().and_then(Result::ok);
-        let (_turn, look) = looked.map_or((None, None), |(turn, look)| (Some(turn), look));
-        self.keep_who_has(all, one, look).await
+        let (_turn, look, asked_at) = match looked {
+            Some((turn, look, at)) => (Some(turn), look, at),
+            None => (None, None, self.clock()),
+        };
+        self.keep_who_has(all, one, look, asked_at).await
     }
 
     async fn keep_who_has(
@@ -1291,14 +1297,19 @@ impl Orchard {
         all: &AllKinds,
         one: &RolloutView,
         look: Option<i64>,
+        asked_at: i64,
     ) -> Reply<bool> {
         let there = self.store.artifact(SPACE, &one.flag).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.named(&there.kind);
         let way = known.and_then(|known| way(known, &there, &one.schedule).ok());
         let way = way.as_ref().map(Way::for_store);
-        let now = self.clock();
-        Ok((self.store.saw_flag(SPACE, &one.id, (look, way), now)).await?)
+        // The flag can open while the answer is on its way. An old “off” must neither delay
+        // the next look nor discard measurements since it opened.
+        Ok(self
+            .store
+            .saw_flag(SPACE, &one.id, (look, way), asked_at)
+            .await?)
     }
 
     /// Which look it was. `None` if nobody could look.
