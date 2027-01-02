@@ -15,6 +15,6 @@ Name the revision and return one recommendation:
 - **Blocked** if required proof is missing. Name the check for `verify`.
 - **Approve** when required proof is complete and zero blocking defects remain. Include any non-blocking recommendations or nits as optional comments the author may accept or skip.
 
-On re-checks, reuse the same reviewer thread to verify only the fixes and any regressions they introduce rather than re-auditing unchanged code from scratch. Cap review loops at three rounds; if blocking defects or disagreements remain after round three, stop and escalate to the orchestrator.
+On re-checks, reuse the same reviewer thread to verify only the fixes and any regressions they introduce rather than re-auditing unchanged code from scratch. Treat three rounds as an escalation checkpoint: if blocking defects or disagreements remain after round three, pause and escalate to the orchestrator to audit the loop (root cause, scope or reviewer noise) before authorizing any further rounds.
 
 A recommendation never submits a review or changes a gate.

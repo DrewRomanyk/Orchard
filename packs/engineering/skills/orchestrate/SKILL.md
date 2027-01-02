@@ -5,13 +5,13 @@ description: "Use when coordinating multiple agents or parallel tasks across a l
 
 Verify authorized delegation and partition work by independent write scopes and behavior boundaries before launching parallel tasks. If dependencies, phases or recovery paths are still unclear, settle them with `plan` first.
 
-Delegate complete outcomes rather than micromanaged step-by-step checklists. Give each builder the accepted behavior, non-goals, boundaries and relevant evidence, and route execution through `implement` so each change cascades from `implement` through `verify` into an independent `review` for up to three rounds.
+Delegate complete outcomes rather than micromanaged step-by-step checklists. Give each builder the accepted behavior, non-goals, boundaries and relevant evidence, and route execution through `implement` so each change cascades from `implement` through `verify` into an independent `review`, using three rounds as an escalation checkpoint.
 
 Split or stack changes only along natural behavior boundaries to aid review. Never shrink a diff at the expense of correctness, shared invariants or tests. Keep large mechanical changes in one change.
 
 Stay out of normal builder and reviewer loops. Intervene only when:
 
-- a review stalls after round three or the builder and reviewer disagree on a blocking defect,
+- a review reaches the round-three escalation checkpoint or the builder and reviewer disagree on a blocking defect: audit the loop for root cause, scope or reviewer noise, then redirect or authorize additional rounds,
 - changes share ownership, depend on cross-PR ordering or conflict at integration,
 - an authority, release or workflow gate requires a decision, or
 - the owner needs a concise milestone summary or product decision.
