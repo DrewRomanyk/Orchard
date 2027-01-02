@@ -219,9 +219,9 @@ const required = {
 // The queue judge has the base checked out. Inspect the proposed tree without loading code from it.
 function discovered(plan, names, profile, wholeTry, cwd) {
   if (profile && ![plan.commit, plan.since].every(id => typeof id === "string" && /^[a-f0-9]{40}$/.test(id))) return false;
-  const checks = profile ? execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", plan.commit, "--", "kinds"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
-    .split("\0").flatMap(file => /^kinds\/([^/]+)\/check\.mjs$/.exec(file)?.slice(1) ?? [])
-    : readdirSync(path(cwd, "kinds")).filter(name => existsSync(path(cwd, "kinds", name, "check.mjs")));
+  const checks = profile ? execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", plan.commit, "--", "artifact-types"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+    .split("\0").flatMap(file => /^artifact-types\/([^/]+)\/check\.mjs$/.exec(file)?.slice(1) ?? [])
+    : readdirSync(path(cwd, "artifact-types")).filter(name => existsSync(path(cwd, "artifact-types", name, "check.mjs")));
   if (checks.some(name => !names.has("Kind: " + name))) return false;
   const repeats = [];
   if (profile || wholeTry) {
