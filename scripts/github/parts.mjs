@@ -25,17 +25,12 @@ import { AREAS, guardsOfAreas, saidStrict } from "../strict.mjs";
 import { repeatsAt } from "../repeat.mjs";
 import { LINUX } from "../places.mjs";
 import { chromeOnly, digest, forGroup, missingSkips, repeated } from "./repetitions.mjs";
-import { layout } from "./divisions.mjs";
+import { DIVIDED, divisionFor, layout } from "./divisions.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-/**
- * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each needs up to 20
- * seconds for its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
- */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps, division = "ordinary" }) {
@@ -357,7 +352,8 @@ async function plan() {
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
   const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
-  if (said.division !== (process.env.DIVISION || "ordinary")) throw new Error("The plan changed the selected division.");
+  const repeat = onPull && said.steps.find(step => step.name === "Rust: new and changed tests, 20 times");
+  if (said.division !== divisionFor(process.env.DIVISION, repeat?.seconds)) throw new Error("The plan changed the selected division.");
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
