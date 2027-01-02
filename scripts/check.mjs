@@ -30,8 +30,8 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { cleanPages, remainingPages } from "./github/repetitions.mjs";
-import { layout } from "./github/divisions.mjs";
+import { chromeOnly, cleanPages, remainingPages } from "./github/repetitions.mjs";
+import { divisionFor, layout } from "./github/divisions.mjs";
 import { isDivided, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
@@ -56,8 +56,6 @@ const { values: flags, positionals } = parseArgs({
     plan: { type: "string" }, part: { type: "string" }, tell: { type: "string" } },
 });
 const part = flags.part && readPart(flags.part);
-const division = flags.row && process.env.DIVISION || "ordinary";
-const { kindOf } = layout(division);
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (flags.row && (isBranch || !flags.browser || !(flags.plan || part)) || positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
@@ -239,6 +237,18 @@ if (isBranch || flags.row || flags.joint && !flags.mac) {
   if (isBranch || flags.row) nearby = testsOfPages(cwd, changed);
   repeats.pages.push(...nearby.map(file => ({ file, tests: [file.slice("web/".length)], times: 3 })));
 }
+/** What --only needs for the tests of Rust that this branch changed, each by itself and then the files of which all did. */
+const changedOfRust = () => [...repeats.rust.flatMap(one => one.each).toSorted(byHow).map(({ place, how }) => ({ what: place, how })), ...repeats.rust.flatMap(one => one.tests).filter(what => what.endsWith("*")).map(what => ({ what }))];
+const secondsOfWant = ({ what }) => {
+  const [file, name] = what.split(" ");
+  const program = allPrograms.find(({ source }) => source === file)?.target;
+  if (!name) return WEIGHTS.programs[program] ?? 30;
+  return name.endsWith("*") ? 30 : secondsOfRust(`${program} ${name}`);
+};
+// Count the individual cases even when --only names their whole module, as it does after a mass rename.
+const repeatSeconds = profile ? repeatCount * changedOfRust().reduce((total, one) => total + secondsOfWant(one), 0) : 0;
+const division = divisionFor(flags.row && selected, repeatSeconds);
+const { kindOf } = layout(division);
 // Every part reports discovery separately from the steps, so dropping a repeat from the plan cannot excuse it.
 const selection = flags.row && { profile, repeatInputs: { changed: [...changedKinds].sort(), nearby: nearby.length > 0 } };
 const repeatRust = (after, which) => {
@@ -250,8 +260,6 @@ const repeatRust = (after, which) => {
   step(name, wants ? rustTests(name, "--times", "5", ...wants.flatMap(one => ["--only", one.what]), "--", ...which) : only(parts),
     { after, alone: true, last: flags.quick, parts, only, repeats: repeatCount, ...(wants && { budget: { wants } }) });
 };
-/** What --only needs for the tests of Rust that this branch changed, each by itself and then the files of which all did. */
-const changedOfRust = () => [...repeats.rust.flatMap(one => one.each).toSorted(byHow).map(({ place, how }) => ({ what: place, how })), ...repeats.rust.flatMap(one => one.tests).filter(what => what.endsWith("*")).map(what => ({ what }))];
 /**
  * Orchard as systemd runs it. Only a divided check has a part for it, and that begins only on a computer that GitHub throws away. There a
  * missing systemd is a failure, because the job exists for nothing else.
@@ -663,7 +671,10 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
-  if (profile && one.repeats === 20 && !cleanPages(said)) Object.assign(one, { is: "FAIL", wrong: "A changed test did not pass every time" });
+  if (profile && one.name === "Browser: test:panel") one.share = { projects: [...new Set(ran.map(test => test.project))] };
+  if (profile && one.name === "Browser: test:panel, 20 times" && chromeOnly(steps.find(step => step.name === "Browser: test:panel"), one))
+    one.expects = one.all.filter(key => !key.startsWith("[webkit] ")).length * one.repeats;
+  if (profile && one.repeats === 20 && !cleanPages(said, Boolean(folderOf(one)))) Object.assign(one, { is: "FAIL", wrong: "A changed test did not pass every time" });
   if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage), skipped: ran.filter(item => item.skipped).map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
@@ -1123,10 +1134,12 @@ function sayLeftOut() {
 const testless = flags.quick && !part && needsNoTest(need) && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.plan) {
-  const secondsOf = one => one.budget?.wants ? sum(one.budget.wants.map(({ what }) => {
-    const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
-    return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
-  })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? secondsOfStep(one.name) : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
+  const secondsOf = one => {
+    if (one.budget?.wants) return sum(one.budget.wants.map(secondsOfWant)) * (one.repeats ?? 1);
+    if (kindOf(one.name) !== "rust") return secondsOfStep(one.name);
+    if (profile && one.repeats) return repeatSeconds;
+    return sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
+  };
   const planned = everyStep.map(name => {
     const step = steps.find(one => one.name === name);
     return { name, kind: kindOf(name), seconds: secondsOf(step), isRepeat: Boolean(step.last) };

@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyOfPage } from "../budget.mjs";
-import { isDivided, readPart } from "../divide.mjs";
+import { isDivided, readPart, rustRepeats, secondsOfRust, share, SHORT, WEIGHTS } from "../divide.mjs";
 import { changedRustTests, repeatsAt } from "../repeat.mjs";
 import { EVERY_KIND } from "../what-to-check.mjs";
+import { DIVIDED, divisionFor } from "./divisions.mjs";
 import { GROUP } from "../places.mjs";
 import { complete, fromReports, gaps, partsOf, queueResult } from "./parts.mjs";
-import { repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
+import { cleanPages, repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
 import { SHARES } from "./mac.mjs";
 import { affected } from "./affected.mjs";
 import { compare, summarize } from "./shadow.mjs";
@@ -45,6 +46,16 @@ test("Playwright proof distinguishes screens, retries, skips and expected failur
   assert.deepEqual(make().keys, ["phone", "desktop"].map(project => digest(keyOfPage({ file, titles: ["a"], project }))));
   for (const change of [{ projectName: "desktop" }, { results: [{ status: "passed", retry: 1 }] }, { expectedStatus: "failed" }, { status: "skipped" }, { results: [{ status: "failed" }, { status: "passed" }] }])
     assert.equal(make(change), undefined);
+});
+
+test("only a single explicit skip can await confirmation by the other screen", () => {
+  const skipped = { status: "skipped", expectedStatus: "skipped", annotations: [{ type: "skip" }], results: [{ status: "skipped", retry: 0 }] };
+  const report = change => ({ suites: [{ specs: [{ tests: [{ ...skipped, ...change }] }] }] });
+  assert(!cleanPages(report()));
+  assert(cleanPages(report(), true));
+  for (const change of [{ expectedStatus: "passed" }, { annotations: [] }, { annotations: [{ type: "fixme" }] },
+    { results: [] }, { results: [{ status: "skipped", retry: 1 }] }, { results: [{ status: "failed", retry: 0 }] },
+    { results: [...skipped.results, ...skipped.results] }, { status: "unexpected" }]) assert(!cleanPages(report(change), true));
 });
 
 test("only one unambiguous successful report from the exact trusted dispatch can count", () => {
@@ -205,11 +216,15 @@ fi`);
   const log = node(["scripts/try.mjs", "--play"], { RUNNER_TEMP: cwd, COMMIT: head, WHAT: JSON.stringify({ tests: [key], times: 20 }) });
   const keys = credits(read({ log: () => log }), commit, tree);
   assert.deepEqual(keys, [hash], log);
-  const play = times => {
-    node(["scripts/rust-tests.mjs", "--part", "1/1", "--times", times, "--verified", JSON.stringify(keys), "--write", "out", "--", "--workspace"]);
+  const play = (times, part = "1/1") => {
+    node(["scripts/rust-tests.mjs", "--part", part, "--times", times, "--verified", JSON.stringify(keys), "--write", "out", "--", "--workspace"]);
     return JSON.parse(readFileSync(join(cwd, "out"))).share;
   };
   assert.deepEqual(play("20").ran, Array(20).fill(rust + " b"));
+  const parts = [1, 2, 3].map(at => play("20", at + "/3"));
+  assert.deepEqual(parts.map(one => one.ran.length).sort(), [6, 7, 7]);
+  for (const one of parts) assert.deepEqual(one.all, [key, rust + " b"]);
+  assert.deepEqual(parts.flatMap(one => one.ran), Array(20).fill(rust + " b"));
   const extra = play("5");
   assert.deepEqual(extra.all, [key, rust + " b"]);
   assert.deepEqual(extra.ran, Array(5).fill(rust + " b"));
@@ -380,7 +395,7 @@ test("moving an unchanged helper below a journey test needs no repeat from the w
   assert.deepEqual(repeatsAt(cwd, base, moved).changed, []);
 });
 
-test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
+function planner(t) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
   for (const dir of ["artifact-types", "web/tests/browser", "journeys", "target"]) mkdirSync(join(cwd, dir), { recursive: true });
@@ -391,6 +406,11 @@ test("the real planner checks drafts and the combined tree, including earlier te
   const targets = ["a", "as-a-service"].map(name => ({ name, kind: ["test"], src_path: join(cwd, "journeys", name + ".rs") }));
   const metadata = { target_directory: join(cwd, "target"), packages: [{ name: "orchard-host", targets, dependencies: [] }, { name: "orchard-packs", targets: [], dependencies: [] }] };
   write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
+  return { cwd, git, node, write };
+}
+
+test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
+  const { cwd, git, node, write } = planner(t);
   write("README.md", "first");
   write(rust, "#[test]\nfn a() {}\n");
   write("web/tests/browser/other.spec.ts", "test('other', async () => {});\n");
@@ -562,7 +582,7 @@ function reportsFor(plan) {
     const steps = plan.steps.filter(step => step.kind === kind && (at === 1 || isDivided(step.name))).map(({ name }) => {
       const all = [kind + " one"], ran = Array(at === 1 ? Number(/, (\d+) times$/.exec(name)?.[1] ?? 1) : 0).fill(all[0]);
       return { name, is: "pass", command: "test", took: "   1.0 s", said: `test result: ok. ${ran.length} passed; 0 failed; 0 ignored; 0 measured`,
-        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [] } }) };
+        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [], skipped: [] } }) };
     });
     return { ...plan, steps, part, everyStep, what: "the affected checks", leftOut: [], late: [], failures: [], unnamed: [], repeated: { all: [], missed: [] } };
   });
@@ -607,7 +627,10 @@ test("a changed reader and a removed field pass separately but the joined contra
   for (const kind of ["rust", "host", "pages"]) assert(plan.run.includes(kind + ":1/" + GROUP[kind]));
 });
 
-test("the panel worker lists changed cases before counting their copies in its report", t => {
+const panel = "web/tests/panel/changed.spec.ts";
+const safari = "Not tried: Safari's engine, because WebKit does not start on this computer: missing libraries To get what it needs, with the rights of root: mise exec -- pnpm --dir web exec playwright install-deps webkit";
+
+function pageWorker(t, changed) {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
   for (const dir of ["artifact-types", "web/tests/browser", "web/tests/panel", "web/node_modules"]) mkdirSync(join(cwd, dir), { recursive: true });
@@ -616,7 +639,6 @@ test("the panel worker lists changed cases before counting their copies in its r
   write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
   write("web/node_modules/.modules.yaml", "");
   write(pages, "test('first', async () => {});");
-  const panel = "web/tests/panel/changed.spec.ts";
   git("init", "-q");
   const save = () => {
     git("add", "web/tests");
@@ -624,28 +646,88 @@ test("the panel worker lists changed cases before counting their copies in its r
     return git("rev-parse", "HEAD");
   };
   const base = save();
-  write(panel, "test('changed', async () => {});");
+  write(changed, "test('changed', async () => {});");
   save();
   write("pnpm", `#!${process.execPath}
 const args = process.argv.slice(2), out = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
 if (!out && !args.includes("--list")) process.exit(0);
 const panel = args.some(arg => arg.includes("panel")), file = panel ? "${panel}" : "${pages}";
 const count = args.includes("--repeat-each") ? Number(args[args.indexOf("--repeat-each") + 1]) : 1;
-const tests = Array(count).fill({ projectName: "desktop", status: "expected", expectedStatus: "passed", results: [{ status: "passed", retry: 0, duration: 1 }] });
+const chromeOnly = panel && out && process.env.CHROME_ONLY;
+if (chromeOnly) console.log("${safari}");
+const projects = panel ? chromeOnly ? ["chrome"] : ["chrome", "webkit"] : ["desktop", "phone"];
+const tests = projects.flatMap(projectName => {
+  const skip = projectName === "desktop";
+  return Array(count).fill({ projectName, status: skip ? "skipped" : "expected", expectedStatus: skip ? "skipped" : "passed",
+    annotations: skip ? [{ type: "skip", description: "Only on a phone" }] : [],
+    results: [{ status: skip ? "skipped" : "passed", retry: 0, duration: 1 }] });
+});
 const report = JSON.stringify({ config: { rootDir: process.cwd() }, errors: [], suites: [{ specs: [{ title: "case", ok: true, file, line: 1, tests }] }] });
 if (out) require("node:fs").writeFileSync(out, report);
 else console.log(report);`);
-  node(["scripts/check.mjs", "--browser", "--row", "--part", "pages", "--tell", "result"], { PROFILE: "lint,pages,small", COMPARE: base });
-  const result = JSON.parse(readFileSync(join(cwd, "result")));
-  assert.deepEqual(result.repeatInputs, { changed: ["panel"], nearby: false });
-  const step = result.steps.find(one => one.name === "Browser: test:panel, 20 times"), key = "[desktop] " + panel + " › case";
-  assert.deepEqual(step.share, { all: [key], ran: Array(20).fill(key), skipped: [] });
+  return (extra = {}) => {
+    node(["scripts/check.mjs", "--browser", "--row", "--part", "pages", "--tell", "result"], { PROFILE: "lint,pages,small", COMPARE: base, ...extra });
+    const row = JSON.parse(readFileSync(join(cwd, "result")));
+    const plan = { ...row, steps: row.everyStep.filter(name => name.startsWith("Browser:")).map(name => ({ name, kind: "pages", seconds: 1 })) };
+    row.steps = row.steps.filter(step => step.name.startsWith("Browser:"));
+    row.everyStep = plan.steps.map(step => step.name);
+    const wrong = (damage = () => {}) => {
+      const copy = structuredClone(row), step = copy.steps.find(one => one.name.endsWith(", 20 times"));
+      damage(step, copy.steps.find(one => one.name === step.name.split(",")[0]));
+      return gaps({ plan, told: [copy], commit: row.commit });
+    };
+    return { row, wrong };
+  };
+}
+
+test("the page worker can repeat a phone test skipped on desktop only if the first run agrees", t => {
+  const { row, wrong } = pageWorker(t, pages)();
+  const step = row.steps.find(one => one.name === "Browser: test:browser, 20 times");
+  const desktop = "[desktop] " + pages + " › case", phone = "[phone] " + pages + " › case";
+  assert.deepEqual(step.share.skipped, Array(20).fill(desktop));
+  assert.deepEqual(wrong(), []);
+  assert.equal(repeated([row], head, tree), undefined);
+  const first = row.steps.find(one => one.name === "Browser: test:browser");
+  // A different passing test keeps the ordinary run nonempty even if both screens skip this case.
+  first.share.all.push("[phone] another");
+  first.share.ran.push("[phone] another");
+  const incomplete = structuredClone(step);
+  delete incomplete.share.skipped;
+  assert.equal(repeated([{ steps: [incomplete] }], head, tree), undefined);
+  for (const damage of [step => delete step.share.skipped, step => step.share.skipped = [], (_, first) => delete first.share.skipped,
+    (_, first) => first.share.skipped.push(phone), (_, first) => { first.share.ran = first.share.all = [desktop, "[phone] another"]; },
+    (_, first) => first.share.skipped = [], step => step.share.skipped.pop(), step => step.share.ran.pop(),
+    step => step.share.skipped.push(phone), step => step.share.skipped.push(...Array(20).fill(phone)),
+    step => step.share.ran.fill(desktop), step => step.said += "Not tried: a"]) assert(wrong(damage).length, String(damage));
+});
+
+test("the panel worker lists changed cases before counting their copies in its report", t => {
+  const run = pageWorker(t, panel);
+  for (const only of [true, false]) {
+    const { row, wrong } = run(only ? { CHROME_ONLY: "yes" } : {});
+    assert.deepEqual(row.repeatInputs, { changed: ["panel"], nearby: false });
+    const step = row.steps.find(one => one.name === "Browser: test:panel, 20 times");
+    const keys = ["chrome", "webkit"].map(project => "[" + project + "] " + panel + " › case");
+    assert.deepEqual(step.share.all, keys);
+    assert.deepEqual(step.share.skipped, []);
+    assert.deepEqual(repeated([row], head, tree)?.keys, only ? undefined : keys.map(digest));
+    assert.deepEqual(step.share.ran, keys.slice(0, only ? 1 : 2).flatMap(key => Array(20).fill(key)));
+    assert.deepEqual(wrong(), []);
+    for (const damage of [step => delete step.share.skipped, step => step.share.ran.shift(), step => step.share.ran.pop(), step => step.share.ran.splice(0, 20),
+      step => step.share.skipped = [keys[0]], step => step.said += "Not tried: a", step => step.said = only ? "" : safari,
+      step => { step.share.all.shift(); step.share.ran.splice(0, 20); },
+      ...only ? [(_, first) => first.said = "", (_, first) => first.share.projects.push("webkit")]
+        : [step => step.share.ran.splice(20), step => step.share.ran.fill(keys[0]), step => { step.share.all.pop(); step.share.ran.splice(20); }]])
+      assert(wrong(damage).length, String(damage));
+  }
 });
 
 test("the first page job must show all twenty copies of every changed panel test", () => {
   const name = "Browser: test:panel, 20 times";
   const plan = { commit, since: judge, guarded: [], steps: [{ name, kind: "pages" }] };
   const told = reportsFor(plan), step = told[0].steps[0];
+  step.share.all = ["[chrome] a", "[webkit] a"];
+  step.share.ran = step.share.all.flatMap(key => Array(20).fill(key));
   const wrong = () => gaps({ plan, told, commit });
   assert.deepEqual(wrong(), []);
   step.share.ran.length = 1;
@@ -659,4 +741,81 @@ test("a push with only Repository cannot say it passed the whole suite", () => {
   const told = reportsFor(plan).map(one => ({ ...one, what: "the whole" }));
   const jobs = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]));
   assert.equal(fromReports({ plan, told }, { commit, what: "the whole", group: false, jobs }).state, "error");
+});
+
+test("only a large repeat load widens an ordinary check and an explicit division wins", () => {
+  const full = DIVIDED.rust.seconds * DIVIDED.rust.most;
+  assert.equal(divisionFor("", full - 1), "ordinary");
+  assert.equal(divisionFor("", full), "group");
+  assert.equal(divisionFor("pages-10", full), "pages-10");
+});
+
+test("the difference in estimated Rust repeat time is at most one copy of the longest test", () => {
+  const slow = Object.keys(WEIGHTS.tests).sort((a, b) => secondsOfRust(b) - secondsOfRust(a)).slice(0, 12);
+  const tests = slow.flatMap((is, i) => [is, "new a", "new b"].map((name, j) => ({ is: name, key: String(i).padStart(2, "0") + j })));
+  const loads = Array.from({ length: GROUP.rust }, (_, i) => rustRepeats(tests, { at: i + 1, of: GROUP.rust })
+    .reduce((total, one) => total + secondsOfRust(one.is), 0));
+  assert(Math.max(...loads) - Math.min(...loads) <= secondsOfRust(slow[0]));
+});
+
+test("438 renamed Rust tests share the PR and queue jobs and require every copy", t => {
+  const { cwd, git, node, write } = planner(t);
+  git("init", "-q");
+  write(pages, "test('first', async () => {});\n");
+  const names = Array.from({ length: 438 }, (_, i) => "case_" + i);
+  const save = prefix => {
+    write(rust, names.map(name => "#[test]\nfn " + prefix + name + "() {}\n").join(""));
+    git("add", "journeys", "artifact-types", "web");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Rename");
+    return git("rev-parse", "HEAD");
+  };
+  const base = save("old_"), commit = save("");
+  git("update-ref", "refs/remotes/origin/main", base);
+  const jobs = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]));
+  for (const group of [false, true]) {
+    write("event", JSON.stringify(group ? { merge_group: { base_sha: base } } : { pull_request: { draft: true, head: { ref: "change" }, body: "" } }));
+    node(["scripts/github/parts.mjs", "plan"], { SHA: commit, RUNNER_TEMP: cwd, GITHUB_OUTPUT: join(cwd, "out"),
+      GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_EVENT_NAME: group ? "merge_group" : "pull_request",
+      ...group ? { DIVISION: "group", JUDGE: base, BASE: base, SELECTION: "all" } : { QUEUED: "true", FULL: "yes" } });
+    const plan = JSON.parse(readFileSync(join(cwd, "told/plan.json")));
+    assert.equal(plan.division, "group");
+    assert(partsOf(plan).behind.length <= 20);
+    assert(complete(plan, "all", jobs, cwd), JSON.stringify(plan));
+    const told = reportsFor(plan), rows = told.filter(one => readPart(one.part).kind === "rust");
+    const repeat = "Rust: new and changed tests, 20 times";
+    assert.equal(rows.length, GROUP.rust);
+    assert(plan.steps.find(step => step.name === repeat).seconds >= names.length * 20 * SHORT);
+    const changed = names.map(name => ({ key: rust + " " + name, is: "a " + name }));
+    const all = [...changed, ...Array.from({ length: 4063 - names.length }, (_, i) => ({ key: rust + " old_" + i }))];
+    const keys = tests => tests.map(one => one.key).sort();
+    for (const row of rows) {
+      const part = readPart(row.part);
+      const baseline = share(all, part, { keyOf: one => one.key, secondsOf: () => 1 });
+      const copies = rustRepeats(part.at % 2 ? changed : changed.toReversed(), part);
+      assert.equal(copies.length, 730);
+      assert(baseline.length >= 338 && baseline.length <= 339);
+      assert.equal(new Set(keys(copies)).size, names.length);
+      for (const step of row.steps) {
+        const again = step.name === repeat;
+        Object.assign(step.share, { all: keys(again ? changed : all), ran: keys(again ? copies : baseline) });
+        step.said = `test result: ok. ${step.share.ran.length} passed; 0 failed; 0 ignored; 0 measured`;
+      }
+    }
+    const decide = () => fromReports({ plan, told }, { group, commit, base, division: "group", profile: "all", jobs, cwd, what: "the affected checks" });
+    assert.equal(decide().state, "success");
+    assert.equal(repeated(told, commit, tree).keys.length, 438);
+    const row = rows[4], step = row.steps.find(one => one.name === repeat);
+    told.splice(told.indexOf(row), 1);
+    assert.equal(decide().state, "error");
+    told.push(row);
+    row.steps.splice(row.steps.indexOf(step), 1);
+    assert.equal(decide().state, "error");
+    row.steps.push(step);
+    const copy = step.share.ran.pop();
+    assert.equal(decide().state, "error");
+    assert.equal(repeated(told, commit, tree), undefined);
+    step.share.ran.push(copy);
+    step.share.ran[0] = copy;
+    assert.equal(decide().state, "error");
+  }
 });

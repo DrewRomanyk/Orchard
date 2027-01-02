@@ -24,18 +24,13 @@ import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas, saidStrict } from "../strict.mjs";
 import { repeatsAt } from "../repeat.mjs";
 import { LINUX } from "../places.mjs";
-import { digest, forGroup, repeated } from "./repetitions.mjs";
-import { layout } from "./divisions.mjs";
+import { chromeOnly, digest, forGroup, missingSkips, repeated } from "./repetitions.mjs";
+import { DIVIDED, divisionFor, layout } from "./divisions.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-/**
- * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each needs up to 20
- * seconds for its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
- */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps, division = "ordinary" }) {
@@ -57,6 +52,10 @@ export function partsOf({ steps, division = "ordinary" }) {
 const tried = (share, key) => !share.skipped?.includes(key)
   && !share.untried?.some(test => test.slice(test.indexOf(" ") + 1) === key.slice(key.indexOf(" ") + 1));
 const countsCopies = name => isDivided(name) || name === "Browser: test:panel, 20 times";
+const otherProject = (key, a, b) => {
+  const [, project, test] = /^\[(\w+)\] (.+)$/s.exec(key) ?? [];
+  if (project === a || project === b) return `[${project === a ? b : a}] ${test}`;
+};
 const unique = some => [...new Set(some)];
 const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
@@ -119,22 +118,45 @@ export function gaps({ plan, told, commit, verified = [], wanted = Object.values
       wrong.push(`the parts of "${name}" do not agree on its tests`);
       continue;
     }
-    if (!all.length || all.some(key => typeof key !== "string" || !key.trim())) wrong.push(`"${name}" has no valid list of tests`);
+    if (!all.length || all.some(key => typeof key !== "string" || !key.trim())) {
+      wrong.push(`"${name}" has no valid list of tests`);
+      continue;
+    }
     // Only an ordinary check can run out of time for repeats.
     const late = isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
     const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
     const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
     if (copies === 1 && !ran.some(({ share }) => share.ran.some(key => tried(share, key))))
       wrong.push(`no test of "${name}" was tried`);
-    // The list still includes every required test. Only extra copies can be covered elsewhere.
-    if (copies === 20 && ran.some(step => step.share.skipped?.length || step.share.untried?.length || /Not tried: /i.test(step.said)))
-      wrong.push(`a changed test was skipped in "${name}"`);
     const normal = /^Rust: new and changed tests, (5|20) times$/.test(name) ? "Rust: the tests"
-      : /^(Browser: test:(browser|host)), (3|10|20) times$/.exec(name)?.[1];
-    const ordinary = normal && verified.length ? told.flatMap(one => one.steps).filter(step => step.name === normal) : [];
-    const covered = key => ordinary.length && verified.includes(digest(key))
-      && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && tried(step.share, key));
-    const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key) && !covered(key));
+      : /^(Browser: test:(browser|host|panel)), (3|10|20) times$/.exec(name)?.[1];
+    const ordinary = normal ? told.flatMap(one => one.steps).filter(step => step.name === normal) : [];
+    const panel = normal === "Browser: test:panel", chrome = panel && chromeOnly(ordinary[0], ran[0]);
+    const triedFirst = key => ordinary.some(step => step.is === "pass" && step.share?.ran?.includes(key) && tried(step.share, key));
+    const covered = key => !panel && ordinary.length && verified.length && verified.includes(digest(key)) && triedFirst(key);
+    const expected = new Set(all);
+    if (panel && all.some(key => !expected.has(otherProject(key, "chrome", "webkit"))))
+      wrong.push("the list of panel tests needs both Chrome and WebKit");
+    const excluded = key => chrome && key.startsWith("[webkit] ");
+    const without = all.filter(key => !played.has(key) && !missed.has(key) && !covered(key) && !excluded(key));
+    if (copies === 20) {
+      if ([...ordinary, ...ran].some(missingSkips)) {
+        wrong.push(`missing skip counts for "${name}"`);
+        continue;
+      }
+      const skips = Map.groupBy(ran.flatMap(step => step.share.skipped ?? []), key => key);
+      const screenSkip = ([key, skipped]) => {
+        if (!/^Browser: test:(browser|host)$/.test(normal) || skipped.length !== copies) return false;
+        const other = otherProject(key, "desktop", "phone");
+        return expected.has(key) && played.get(key)?.length === copies
+          && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && step.share.skipped?.includes(key))
+          && expected.has(other) && !skips.has(other) && triedFirst(other) && (played.get(other)?.length === copies || covered(other));
+      };
+      const changedScreen = kind !== "rust" && !panel && ordinary.some(step => step.share?.skipped?.some(key => expected.has(key) && !skips.has(key)));
+      if (changedScreen || ![...skips].every(screenSkip) || ran.some(step => step.share.untried?.length || !chrome && /Not tried: /i.test(step.said)))
+        wrong.push(`a changed test was skipped in "${name}"`);
+      if (chrome && [...played.keys()].some(key => !key.startsWith("[chrome] "))) wrong.push("the panel projects changed between runs");
+    }
     if (expected.size !== all.length) wrong.push(`the list of "${name}" names a test twice`);
     if (without.length > 0) wrong.push(`no part ran ${without.length} of ${all.length} tests of "${name}", such as ${without[0]}`);
     if ([...played.keys(), ...missed].some(key => !expected.has(key))) wrong.push(`a part ran tests outside the list of "${name}"`);
@@ -330,7 +352,8 @@ async function plan() {
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
   const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
-  if (said.division !== (process.env.DIVISION || "ordinary")) throw new Error("The plan changed the selected division.");
+  const repeat = onPull && said.steps.find(step => step.name === "Rust: new and changed tests, 20 times");
+  if (said.division !== divisionFor(process.env.DIVISION, repeat?.seconds)) throw new Error("The plan changed the selected division.");
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
