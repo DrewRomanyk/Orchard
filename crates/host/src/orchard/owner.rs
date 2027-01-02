@@ -1580,6 +1580,7 @@ impl Orchard {
         drop(turn);
         if decision.decision != Verdict::SendBack {
             fault::point("accept recorded");
+            self.forget_soon.notify_one();
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
         }
@@ -4972,6 +4973,7 @@ impl OwnerDesk for Orchard {
             note: drop.note.as_deref().unwrap_or_default(),
         };
         let done = did(self.store.drop_task(tap, task, shown).await?)?;
+        self.forget_soon.notify_one();
         self.end_cut_off(done, "drop recorded", Why::Dropped)
             .await?;
         self.changed();
@@ -5050,6 +5052,7 @@ impl OwnerDesk for Orchard {
                 ))
             })
             .await?)?;
+        self.forget_soon.notify_one();
         self.changed();
         if matches!(done, Did::Now(_)) {
             self.create_soon();

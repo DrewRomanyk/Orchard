@@ -1440,6 +1440,7 @@ impl WorkerDesk for Orchard {
             }
             LeadAnswer::Done if accepts => {
                 fault::point("lead accepted");
+                self.forget_soon.notify_one();
                 self.give_result(id).await;
                 None
             }

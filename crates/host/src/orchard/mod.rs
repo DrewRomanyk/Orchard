@@ -227,9 +227,9 @@ pub struct Parts {
     would_bring: Mutex<HashMap<String, newer::Asking>>,
     /// When a start of a task was tried for which a repository was too slow, until the next try.
     too_slow: Mutex<HashMap<(String, first::StartedBy), tokio::time::Instant>>,
+    /// A worker can stop before or after acceptance. Keep a wakeup even during removal.
+    forget_soon: Notify,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
-    /// Held while conversations that are over are removed.
-    forgetting: tokio::sync::Mutex<()>,
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
@@ -485,7 +485,7 @@ impl Orchard {
             fits: Mutex::default(),
             would_bring: Mutex::default(),
             too_slow: Mutex::default(),
-            forgetting: tokio::sync::Mutex::default(),
+            forget_soon: Notify::new(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             looking: Mutex::default(),
@@ -528,6 +528,7 @@ impl Orchard {
             }
         });
         self.spawn(Self::look_after);
+        self.spawn(Self::watch_conversations);
         self.spawn(Self::start_what_is_approved);
         self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
@@ -690,7 +691,7 @@ impl Orchard {
                     looking = Some(self.spawn(look));
                 }
                 self.forget_old_tool_logs().await;
-                self.spawn(|orchard| async move { orchard.forget_conversations().await });
+                self.forget_soon.notify_one();
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",
