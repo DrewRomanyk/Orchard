@@ -883,7 +883,6 @@ impl Orchard {
         fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
-        self.forget_soon.notify_one();
         self.after_run(&worker).await;
     }
 
@@ -1943,6 +1942,7 @@ impl Orchard {
             None => {}
         }
         self.store.confirm_stopped(worker).await?;
+        self.forget_soon.notify_one();
         fault::point("run stopped");
         self.keep_edits(worker).await?;
         // Its edits are safe, so from here on nothing but its folders is left to do.
