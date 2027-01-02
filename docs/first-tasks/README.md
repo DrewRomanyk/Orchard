@@ -62,7 +62,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 | A reviewed pull request | The keeper of `main` | [`node scripts/merge.mjs queue <number>`](#merge-a-change), or `merge <number>` without a queue |
 | Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
 | The Mac's part of a pull request that alters how an agent starts, and of `main` | The keeper of `main` | `mise exec -- node scripts/merge.mjs mac <number> --at-github`, `mac main --at-github`, or `mac <commit> --at-github` for an older state of `main`. [GitHub's Macs](#the-macs-part-at-github) play it. Without the last word it plays on your own Mac. |
-| `main`, after each merge without a queue | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
+| `main`, after each merge | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
 
 - **If you changed a page or an answer it reads**, run all of `web/tests/host` at GitHub on both desktop and phone before handing over the final commit. A change to one answer can break a different page.
 - **A test runs on Linux only, unless it says that a Mac has to run it too.** A mark belongs to one test: one that can really end in another way there, because of the sandbox, processes, ports, locks, rights, links or spellings of files, the system's own git or Safari, where no other marked test shows the same already. A whole file has one only if nearly every test in it needs it. When in doubt about the sandbox, about ending processes or about locks, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the marks. The repository check refuses one that nobody would heed, one for a whole file in which nothing differs by system, and code that differs without a marked test.
@@ -89,7 +89,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### Merge a change
 
-**When `node scripts/merge.mjs status` shows a queue**, builders use [tries](#try-single-tests-at-github) while waiting. After the review below, the keeper runs `mise exec -- node scripts/merge.mjs queue <number>` from current `main`. It requests the entry check with the `check` label and asks for auto-merge at the reviewed head. GitHub checks the whole suite on the joined commit. See the [queue decision](../decisions/005-join.md#the-merge-queue). For a failure that passed twenty times, run `node scripts/merge.mjs chance <joined commit>` to open or renew its issue, including when a previous issue blocked the change.
+**When `node scripts/merge.mjs status` shows a queue**, builders use [tries](#try-single-tests-at-github) while waiting. After the review below, the keeper runs `mise exec -- node scripts/merge.mjs queue <number>` from current `main`. It requests the entry check with the `check` label and asks for auto-merge at the reviewed head. GitHub checks the affected jobs on the joined commit, including earlier entries, and runs the whole suite after each merge. See the [queue decision](../decisions/005-join.md#the-merge-queue). For a failure that passed twenty times, run `node scripts/merge.mjs chance <joined commit>` to open or renew its issue, including when a previous issue blocked the change.
 
 If GitHub’s test merge still has old workflows, `queue` stops before requesting the check. Update the branch with current `main`, wait for GitHub to refresh the test merge and ask again. A clean merge made by Git keeps the reviews.
 
@@ -206,7 +206,7 @@ With the queue on, `mise exec -- node scripts/try.mjs --whole 123` tries pull re
 
 Two whole tries can run at once, each with up to ten Linux jobs. The queue has first claim on Linux and on the optional Macs. If the places are taken or a whole try is cancelled to make room, ask again later.
 
-If the places of your own computer are taken, [`try.mjs`](../../scripts/try.mjs) plays single tests on one of GitHub's. Push the commit first, to a branch without a pull request or to a draft, which starts no check. Then start one of these in the background, go on with something else and read its few lines once it ended:
+If the places of your own computer are taken, [`try.mjs`](../../scripts/try.mjs) plays single tests on one of GitHub's. Push the commit first, to a branch without a pull request or to a draft. Then start one of these in the background, go on with something else and read its few lines once it ended:
 
 ```sh
 mise exec -- node scripts/try.mjs journeys/answer-once.rs
@@ -240,7 +240,7 @@ It works from any computer, returns at once and names the run. Several changes c
 
 ### GitHub starts the checks
 
-**With the queue on**, a push starts no quick check. The keeper [requests entry](#merge-a-change) after review. The queue checks the join before merging and `main` keeps that result if the commit is the same.
+**With the queue on**, GitHub checks the affected jobs on each pull request from this repository, including drafts. New and changed Rust and Playwright cases get twenty repetitions. A matching [single try](#try-single-tests-at-github) with `--times 20` can supply them. The keeper [requests entry](#merge-a-change) after review. The queue checks the join, runs each case at least once and repeats any that lack proof on that exact tree. Every push to `main` starts a separate full check.
 
 **Without the queue**, GitHub checks pull requests into `main` on [its own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests). A push to a draft needs the label `check`. Marking it ready starts nothing. A newer push stops the older check.
 
@@ -266,13 +266,13 @@ A test that fails now and then costs most in `main`, where it stands in the way 
 
 | What | How often |
 |---|---|
-| A new or altered page test, on both screen sizes | 10 times, with `--browser` |
+| A new or altered page test, on both screen sizes | 20 times with the queue on, otherwise 10 with `--browser` |
 | The page tests with the name of a changed part of the page, such as `hand-over` for `HandOver.tsx` | 3 times, with `--browser` |
-| A new or altered Rust test | 5 times |
+| A new or altered Rust test | 20 times with the queue on, otherwise 5 |
 
 - **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, and in a text also a blank one and how deep each stands, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
 - **The branch that brings a test repeats it,** in its own check: first the new ones, then those whose own lines differ, and last those that only use what changed in their file. One that merely moved, also to another file, needs none.
-- **What found no time to repeat is counted** in the status and named behind `Repeated:` in the result.
+- **Only the quick check can run out of time for repetitions.** What found no time to repeat is counted in the status and named behind `Repeated:` in the result.
 
 ### Prepare the downloads once
 
