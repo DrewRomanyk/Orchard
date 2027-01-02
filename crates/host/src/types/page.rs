@@ -1,5 +1,4 @@
-//! Writes the contract as TypeScript. After a change of a type, write the page's copy again with
-//! `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`.
+//! Writes the contract as TypeScript for `pnpm --dir web contract`.
 
 use std::{collections::BTreeSet, env, fs};
 
@@ -7,10 +6,9 @@ use ts_rs::{Config, TS};
 
 use super::*;
 
-const FILE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../web/src/api/generated.ts"
-);
+#[path = "../../../store/src/threads/limit.rs"]
+mod limit;
+
 const TOP: &str = "\
 // Written from crates/host/src/types.rs. Do not edit it here. The top of crates/host/src/types/page.rs
 // says how to write it again.
@@ -139,6 +137,20 @@ fn only_a_1_writes_the_types() {
 
 #[test]
 fn the_page_has_the_types_of_the_host() {
+    let text = typescript();
+    if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
+        // Make Cargo notice source changes even when a checkout preserved old modification times.
+        assert_eq!(
+            option_env!("ORCHARD_TYPES_INPUT"),
+            env::var("ORCHARD_TYPES_INPUT").ok().as_deref()
+        );
+        let file = env::var_os("ORCHARD_TYPES_OUTPUT").expect("Run pnpm --dir web contract");
+        fs::write(&file, &text).unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), text);
+    }
+}
+
+pub(crate) fn typescript() -> String {
     let cfg = Config::new().with_large_int("number");
     let mut all = [
         words(&cfg),
@@ -186,7 +198,7 @@ fn the_page_has_the_types_of_the_host() {
     let for_lead = format!(
         "/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */\n\
          export const LONGEST_FOR_LEAD = {};\n",
-        orchard_store::LONGEST_FOR_LEAD
+        limit::FOR_LEAD
     );
     let refusals = [("NOT_READ", NOT_READ), ("NOT_ANSWERED", NOT_ANSWERED)];
     let refusals = refusals.map(|(name, says)| format!("export const {name} = {says:?};\n"));
@@ -196,17 +208,9 @@ fn the_page_has_the_types_of_the_host() {
     );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!(
+    format!(
         "{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\nexport const RUNS_EVERYWHERE = {RUNS_EVERYWHERE:?};\n\n{all}\n{known}"
-    );
-    if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
-        fs::write(FILE, &text).unwrap();
-    }
-    assert!(
-        fs::read_to_string(FILE).unwrap_or_default() == text,
-        "web/src/api/generated.ts is not what the Host has now. The top of {} says how to write it.",
-        file!()
-    );
+    )
 }
 
 /// The page holds whole numbers exactly up to this one, 2^53 - 1.
@@ -263,7 +267,7 @@ fn no_number_loses_digits_in_the_page() {
         "years for a clock in milliseconds"
     );
 
-    let types = fs::read_to_string(FILE).unwrap();
+    let types = typescript();
     let is_number = |of: &str| {
         let mut words = of.split(|c: char| !c.is_alphanumeric());
         words.any(|word| word == "number")

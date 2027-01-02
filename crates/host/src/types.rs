@@ -86,9 +86,12 @@ macro_rules! words {
     }};
 }
 
+#[path = "types/artifacts.rs"]
 mod artifacts;
 #[cfg(test)]
-mod page;
+#[path = "types/page.rs"]
+pub(crate) mod page;
+#[path = "types/rollouts.rs"]
 mod rollouts;
 
 pub use artifacts::*;

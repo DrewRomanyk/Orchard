@@ -8,7 +8,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 
 ## The Host's words
 
-- Types come from [`types.rs`](../crates/host/src/types.rs). Change them there and run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`. Never edit `generated.ts` or `fixtures/host`.
+- Change the contract in [`types.rs`](../crates/host/src/types.rs) and run `pnpm contract` to refresh the editor after a Rust change. Installation and page commands generate `src/api/generated.ts` automatically, so leave it out of commits and never edit it or `fixtures/host` by hand.
 - Only [`host.ts`](src/api/host.ts) talks to the Host. Read with `useRead`, change with `useChange`, and never show success before the answer. Do not take something as missing before the read that names it is here.
 - A state that the page does not know counts as no answer ([`known.ts`](src/api/known.ts)). A new read needs its line there.
 - Only the Host's inbox says that something needs the owner. Never work that out from other facts.

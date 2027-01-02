@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig, type UserConfig } from "vite";
+import { defineConfig, runnerImport, type UserConfig } from "vite";
+import { contract, inputs } from "./scripts/contract.ts";
 import { look } from "./scripts/look.ts";
 import { tailwind } from "./scripts/tailwind.ts";
 
@@ -17,8 +18,19 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     plugins: [
       ...(parts ? [] : [look()]),
       tailwind([path("src"), ...(parts || command === "serve" ? [path("components")] : [])]),
+      {
+        name: "orchard-contract",
+        configureServer(server) {
+          server.watcher.add(inputs);
+          server.watcher.on("all", (_, file) => {
+            if (!inputs.some(input => file === input || file.startsWith(input + "/"))) return;
+            contract();
+            void server.restart();
+          });
+        },
+      },
       // The mock is a development server. It is not part of the page, so no build can include it.
-      ...(mode === "mock" && command === "serve" ? [(await import("./mock/vite.ts")).mock()] : []),
+      ...(mode === "mock" && command === "serve" ? [(await runnerImport<typeof import("./mock/vite.ts")>(path("mock/vite.ts"))).module.mock()] : []),
     ],
     esbuild: { jsx: "automatic" },
     // What colors code loads each language only when it needs it.

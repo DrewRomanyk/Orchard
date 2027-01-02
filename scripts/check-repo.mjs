@@ -143,6 +143,11 @@ function checkChoice() {
     [[], [], []],
     [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
     [["docs/decisions/005-join.md"], some("host"), []],
+    ...["crates/host/src/types.rs", "crates/host/src/types/page.rs", "crates/host/src/types/rollouts.rs",
+      "crates/store/src/threads/limit.rs", "crates/page/src/lib.rs"]
+      .map(file => [[file], some("host", "page", "store"), ["killed", "page", "web"], EVERY_SPEC]),
+    [["crates/host/src/door.rs"], some("host", "store"), ["killed"], ["host"]],
+    [["crates/host/src/panel/policy.rs"], some("host", "store"), ["killed", "web"], EVERY_SPEC],
     [["crates/store/src/waits.rs"], some("host", "store"), []],
     [["crates/store/src/host.sql"], some("host", "store"), ["killed"]],
     [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],

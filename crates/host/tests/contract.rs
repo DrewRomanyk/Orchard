@@ -5,8 +5,7 @@
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
 //! page's type check reads them. This makes sure that they are what the Host sends now, and
-//! compares the field names. After a change of the contract, write the types again as
-//! `src/types/page.rs` says, and the samples with
+//! compares the field names. After a change of the contract, write the samples with
 //! `ORCHARD_WRITE_SAMPLES=1 cargo test -p orchard-host --test contract`.
 
 use std::{
@@ -1272,9 +1271,16 @@ fn reads<T: DeserializeOwned>(name: &str, full: &Value, required: &BTreeSet<Stri
 /// The names of an interface's fields: all, and the required ones.
 type Fields = (BTreeSet<String>, BTreeSet<String>);
 
+#[path = "../src/types.rs"]
+pub mod declarations;
+
 /// Reads the types with fields in `generated.ts`, which has one field on each line.
 fn interfaces() -> BTreeMap<String, Fields> {
-    let text = include_str!("../../../web/src/api/generated.ts");
+    let text = declarations::page::typescript();
+    assert!(text.contains(&format!(
+        "export const LONGEST_FOR_LEAD = {};",
+        orchard_store::LONGEST_FOR_LEAD
+    )));
     let mut found: BTreeMap<String, Fields> = BTreeMap::new();
     let mut name = "";
     for line in text.lines() {
