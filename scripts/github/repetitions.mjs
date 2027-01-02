@@ -57,10 +57,11 @@ export function evidence(commit, { times, kind }, end, report) {
 
 const validKey = key => typeof key === "string" && /^[a-f0-9]{64}$/.test(key);
 const successful = one => one.status === "completed" && one.conclusion === "success";
+export const missingSkips = ({ name, share }) => name.startsWith("Browser: ") && share?.ran?.length > 0 && !Array.isArray(share.skipped);
 // Only the result job of a check may report repetitions. Its input already passed the normal join.
 export function repeated(told, commit, tree) {
   const steps = told.flatMap(one => one.steps).filter(step => step.name.endsWith(", 20 times") && step.share);
-  if (steps.some(({ is, share, said }) => !["pass", "none"].includes(is) || share.skipped?.length || share.untried?.length || /Not tried: /i.test(said))) return;
+  if (steps.some(missingSkips) || steps.some(({ is, share, said }) => !["pass", "none"].includes(is) || share.skipped?.length || share.untried?.length || /Not tried: /i.test(said))) return;
   const ran = Map.groupBy(steps.flatMap(step => step.share.ran), key => key);
   if (!ran.size || [...ran.values()].some(group => group.length !== 20)) return;
   return { commit, tree, times: 20, keys: [...ran.keys()].map(digest) };

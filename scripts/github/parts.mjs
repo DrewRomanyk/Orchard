@@ -24,7 +24,7 @@ import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas, saidStrict } from "../strict.mjs";
 import { repeatsAt } from "../repeat.mjs";
 import { LINUX } from "../places.mjs";
-import { chromeOnly, digest, forGroup, repeated } from "./repetitions.mjs";
+import { chromeOnly, digest, forGroup, missingSkips, repeated } from "./repetitions.mjs";
 import { layout } from "./divisions.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
@@ -137,23 +137,28 @@ export function gaps({ plan, told, commit, verified = [], wanted = Object.values
       : /^(Browser: test:(browser|host|panel)), (3|10|20) times$/.exec(name)?.[1];
     const ordinary = normal ? told.flatMap(one => one.steps).filter(step => step.name === normal) : [];
     const panel = normal === "Browser: test:panel", chrome = panel && chromeOnly(ordinary[0], ran[0]);
-    const covered = key => !panel && ordinary.length && verified.length && verified.includes(digest(key))
-      && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && tried(step.share, key));
+    const triedFirst = key => ordinary.some(step => step.is === "pass" && step.share?.ran?.includes(key) && tried(step.share, key));
+    const covered = key => !panel && ordinary.length && verified.length && verified.includes(digest(key)) && triedFirst(key);
     const expected = new Set(all);
     if (panel && all.some(key => !expected.has(otherProject(key, "chrome", "webkit"))))
       wrong.push("the list of panel tests needs both Chrome and WebKit");
     const excluded = key => chrome && key.startsWith("[webkit] ");
     const without = all.filter(key => !played.has(key) && !missed.has(key) && !covered(key) && !excluded(key));
     if (copies === 20) {
+      if ([...ordinary, ...ran].some(missingSkips)) {
+        wrong.push(`missing skip counts for "${name}"`);
+        continue;
+      }
       const skips = Map.groupBy(ran.flatMap(step => step.share.skipped ?? []), key => key);
       const screenSkip = ([key, skipped]) => {
         if (!/^Browser: test:(browser|host)$/.test(normal) || skipped.length !== copies) return false;
         const other = otherProject(key, "desktop", "phone");
         return expected.has(key) && played.get(key)?.length === copies
           && ordinary.some(step => step.is === "pass" && step.share?.ran.includes(key) && step.share.skipped?.includes(key))
-          && expected.has(other) && !skips.has(other) && (played.get(other)?.length === copies || covered(other));
+          && expected.has(other) && !skips.has(other) && triedFirst(other) && (played.get(other)?.length === copies || covered(other));
       };
-      if (![...skips].every(screenSkip) || ran.some(step => step.share.untried?.length || !chrome && /Not tried: /i.test(step.said)))
+      const changedScreen = kind !== "rust" && !panel && ordinary.some(step => step.share?.skipped?.some(key => expected.has(key) && !skips.has(key)));
+      if (changedScreen || ![...skips].every(screenSkip) || ran.some(step => step.share.untried?.length || !chrome && /Not tried: /i.test(step.said)))
         wrong.push(`a changed test was skipped in "${name}"`);
       if (chrome && [...played.keys()].some(key => !key.startsWith("[chrome] "))) wrong.push("the panel projects changed between runs");
     }

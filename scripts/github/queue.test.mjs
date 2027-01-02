@@ -568,7 +568,7 @@ function reportsFor(plan) {
     const steps = plan.steps.filter(step => step.kind === kind && (at === 1 || isDivided(step.name))).map(({ name }) => {
       const all = [kind + " one"], ran = Array(at === 1 ? Number(/, (\d+) times$/.exec(name)?.[1] ?? 1) : 0).fill(all[0]);
       return { name, is: "pass", command: "test", took: "   1.0 s", said: `test result: ok. ${ran.length} passed; 0 failed; 0 ignored; 0 measured`,
-        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [] } }) };
+        ...((isDivided(name) || name === "Browser: test:panel, 20 times") && { share: { all, ran, untried: [], skipped: [] } }) };
     });
     return { ...plan, steps, part, everyStep, what: "the affected checks", leftOut: [], late: [], failures: [], unnamed: [], repeated: { all: [], missed: [] } };
   });
@@ -673,7 +673,16 @@ test("the page worker can repeat a phone test skipped on desktop only if the fir
   assert.deepEqual(step.share.skipped, Array(20).fill(desktop));
   assert.deepEqual(wrong(), []);
   assert.equal(repeated([row], head, tree), undefined);
-  for (const damage of [(_, first) => first.share.skipped = [], step => step.share.skipped.pop(), step => step.share.ran.pop(),
+  const first = row.steps.find(one => one.name === "Browser: test:browser");
+  // A different passing test keeps the ordinary run nonempty even if both screens skip this case.
+  first.share.all.push("[phone] another");
+  first.share.ran.push("[phone] another");
+  const incomplete = structuredClone(step);
+  delete incomplete.share.skipped;
+  assert.equal(repeated([{ steps: [incomplete] }], head, tree), undefined);
+  for (const damage of [step => delete step.share.skipped, step => step.share.skipped = [], (_, first) => delete first.share.skipped,
+    (_, first) => first.share.skipped.push(phone), (_, first) => { first.share.ran = first.share.all = [desktop, "[phone] another"]; },
+    (_, first) => first.share.skipped = [], step => step.share.skipped.pop(), step => step.share.ran.pop(),
     step => step.share.skipped.push(phone), step => step.share.skipped.push(...Array(20).fill(phone)),
     step => step.share.ran.fill(desktop), step => step.said += "Not tried: a"]) assert(wrong(damage).length, String(damage));
 });
@@ -690,7 +699,7 @@ test("the panel worker lists changed cases before counting their copies in its r
     assert.deepEqual(repeated([row], head, tree)?.keys, only ? undefined : keys.map(digest));
     assert.deepEqual(step.share.ran, keys.slice(0, only ? 1 : 2).flatMap(key => Array(20).fill(key)));
     assert.deepEqual(wrong(), []);
-    for (const damage of [step => step.share.ran.shift(), step => step.share.ran.pop(), step => step.share.ran.splice(0, 20),
+    for (const damage of [step => delete step.share.skipped, step => step.share.ran.shift(), step => step.share.ran.pop(), step => step.share.ran.splice(0, 20),
       step => step.share.skipped = [keys[0]], step => step.said += "Not tried: a", step => step.said = only ? "" : safari,
       step => { step.share.all.shift(); step.share.ran.splice(0, 20); },
       ...only ? [(_, first) => first.said = "", (_, first) => first.share.projects.push("webkit")]
