@@ -620,8 +620,9 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The flag, its place, its log or a number is not linked to this task any more."
                     .into()
             }
-            // It never stands still for this, but goes on measuring and then asks.
-            Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
+            // A real question is Next::Asks. The place can have been confirmed
+            // or returned since the look that held the schedule.
+            Why::Hold(Hold::NeedsPerson) => "Orchard will check the flag again.".into(),
             Why::NotMerged => "It waits until this change is merged.".into(),
             Why::NotLive(why) | Why::CannotTellLive(why)
                 if one.schedule.needs != [rule::THIS_CHANGE] =>
@@ -1781,13 +1782,13 @@ impl Orchard {
             .store
             .tap_rollout(tap, rollout, wants, self.clock())
             .await?)?;
-        if matches!(did, Did::Now(())) {
+        if let Did::Now(pass) = did {
             self.changed();
             fault::point("a flag was tapped");
-            match wants {
+            match pass {
                 // Off is what somebody waits for at the page, so it answers once that was tried.
-                RolloutTap::Off => self.move_with(rollout, None, store::FlagPass::OffTap).await,
-                _ => self.flags_soon(&known.task).await?,
+                store::FlagPass::OffTap => self.move_with(rollout, None, pass).await,
+                store::FlagPass::Schedule => self.flags_soon(&known.task).await?,
             }
         }
         self.full_task(&known.task).await

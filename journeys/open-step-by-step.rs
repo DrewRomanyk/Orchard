@@ -638,7 +638,13 @@ impl Menu {
     async fn taps(&self, wants: RolloutTap<'_>) -> Result<Tapped<()>> {
         let id = self.view().await?.id;
         let store = &self.desk.store;
-        store.tap_rollout(tap(), &id, wants, self.now).await
+        Ok(
+            match store.tap_rollout(tap(), &id, wants, self.now).await? {
+                Tapped::Done(_) => Tapped::Done(()),
+                Tapped::Refused(why) => Tapped::Refused(why),
+                Tapped::Repeat(id) => Tapped::Repeat(id),
+            },
+        )
     }
 
     /// From a page that is up to date. The question can be an older one.
@@ -5308,5 +5314,51 @@ async fn an_automatic_off_waits_for_the_place_at_both_checks() -> Result<()> {
             assert_eq!(menu.started().await?, 1);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_moved_flag_takes_no_schedule_or_step_approval() -> Result<()> {
+    let whole = block(STEPS);
+    let mut menu = Menu::designed(&design(&whole)).await?;
+    menu.outside.place = Some("A".into());
+    menu.look_at_flag().await?;
+    menu.outside.place = Some("B".into());
+    menu.look_at_flag().await?;
+    let refused = |tap| {
+        let Tapped::Refused(Refusal::Schedule(why)) = tap else {
+            panic!("{tap:?}")
+        };
+        assert!(why.contains("This is right"), "{why}");
+    };
+    refused(menu.approve(1, 1, 0, true).await?);
+    done(menu.approve(1, 1, 0, false).await?);
+    refused(lets(&menu, (1, 1), &[(&menu.flag, &whole)]).await?);
+    assert!(menu.before().await?.is_none());
+    menu.outside.place = Some("A".into());
+    menu.look_at_flag().await?;
+    done(lets(&menu, (1, 1), &[(&menu.flag, &whole)]).await?);
+
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.place = Some("A".into());
+    done(
+        menu.desk
+            .store
+            .always_needs_person(tap(), NeedsAt::Space, Action::Flag)
+            .await?,
+    );
+    assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::NextStep(50.0)));
+    let asks = menu.asked().await?;
+    menu.outside.place = Some("B".into());
+    menu.look_at_flag().await?;
+    let before = menu.view().await?;
+    refused(menu.yes(&asks).await?);
+    assert_eq!(menu.view().await?, before);
+    menu.outside.place = Some("A".into());
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(50.0)));
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
     Ok(())
 }

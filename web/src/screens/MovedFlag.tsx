@@ -247,7 +247,7 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
       {unwatched ? <p>{STAYS} {task.stage === "dropped" && "Take the task up again if Orchard shall move it."}</p> : !asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">
         {!asks?.yes && <ResolveFlag taskId={task.id} of={of} focus={flagHeading(id)} />}
-        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: flagHeading(id) })}>{asks.yes}</Act>}
+        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: of.state === "off" ? answer("off", was.id) : SAID.yes, shows: paths.read.task(task.id), focus: flagHeading(id) })}>{asks.yes}</Act>}
         <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>{unwatched && mayLetMove(task) && task.rolloutPlans?.plans.some(({ again }) => again === id) ? "Read it and allow it again" : "See its numbers and steps"}</button>
       </div>
     </div>

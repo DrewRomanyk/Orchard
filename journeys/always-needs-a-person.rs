@@ -1195,6 +1195,9 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
         (
             "rollouts",
             &[
+                ("begin", "wait_to_schedule("),
+                ("tap_rollout", "wait_to_schedule("),
+                ("wait_to_schedule", "crate::place_rest("),
                 ("move_on", "place_rest_in(&mut tx, space, flag)"),
                 ("move_on", "place_rest_in(&mut tx, space, log)"),
                 ("move_on", "log_rest("),

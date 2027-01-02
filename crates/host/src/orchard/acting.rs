@@ -910,16 +910,8 @@ fn each_artifact_handoff_has_a_place_decision() {
     // Labels are ordinary actions. Tap and End carry the owner's own decision.
     let flags = include_str!("rollouts.rs");
     assert_eq!(flags.matches("FlagPass::OffTap").count(), 1);
-    assert!(
-        flags
-            .split_once("RolloutTap::Off =>")
-            .unwrap()
-            .1
-            .split_once("=>")
-            .unwrap()
-            .0
-            .contains("FlagPass::OffTap")
-    );
+    assert!(flags.contains("if let Did::Now(pass) = did"));
+    assert!(flags.contains("FlagPass::OffTap => self.move_with(rollout, None, pass)"));
     let acting = include_str!("acting.rs");
     let variants = acting
         .split_once("enum Last {")

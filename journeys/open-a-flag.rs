@@ -2935,3 +2935,129 @@ fn waiting_for_the_place_keeps_the_latest_measurement() {
     host.stop();
     assert_eq!(shop.moves(), ["10.0 did"]);
 }
+
+#[test]
+fn every_tap_at_a_moved_flag_finishes_now_or_changes_nothing() {
+    let routes = include_str!("../crates/host/src/types/rollouts.rs");
+    let variants = routes
+        .split_once("enum RolloutDoes {")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    let taps = [
+        ("Pause", "pause"),
+        ("GoOn", "go_on"),
+        ("Off", "off"),
+        ("Yes", "yes"),
+        ("Leave", "leave"),
+    ];
+    let mut known = taps.map(|(name, _)| name);
+    known.sort();
+    let mut all = variants
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>();
+    all.sort();
+    assert_eq!(all, known);
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    let path = flag_path(&first);
+    shop.place.sql(
+        "UPDATE artifacts SET place_before='old.json' WHERE id IN (SELECT artifact FROM rollouts)",
+    );
+    let saved = || {
+        shop.place.rows("SELECT json_array(paused, is_off, next, since, next_turn, ended, off_by_owner, (SELECT count(*) FROM commands)) FROM rollouts")
+    };
+    for (_, does) in taps {
+        let one = rollout(&host, &task);
+        let tap = tap_on(&one, does);
+        match does {
+            "pause" => assert_eq!(host.tap(&path, &tap)["rollouts"][0]["paused"], true),
+            "go_on" | "yes" => {
+                if does == "yes" {
+                    assert!(text(&one["asks"]["yes"]).contains("Begin again"));
+                }
+                let before = saved();
+                let (status, reason) = host.refused(&path, &tap);
+                assert_eq!(status, 400);
+                assert!(reason.contains("This is right"), "{reason}");
+                assert_eq!(saved(), before);
+            }
+            "off" => {
+                let off = host.tap(&path, &tap);
+                assert_eq!(off["rollouts"][0]["share"], "0%");
+                assert!(!shop.flag().0);
+            }
+            "leave" => assert_eq!(host.tap(&path, &tap)["rollouts"][0]["state"], "left"),
+            _ => unreachable!(),
+        }
+    }
+    host.stop();
+    assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
+}
+
+#[test]
+fn a_fresh_yes_to_turning_off_is_a_live_off_tap() {
+    for (moved, interrupted) in [(false, false), (true, false), (true, true)] {
+        let shop = Shop::new();
+        let host = if interrupted {
+            shop.host_with(&[("ORCHARD_DIE_AT", "a flag was tapped")])
+        } else {
+            shop.host()
+        };
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        shop.merged(&task);
+        shop.passes(HOUR, 0.01);
+        until_share(&shop, &host, &task, 10);
+        if moved {
+            shop.place.sql("UPDATE artifacts SET place_before='old.json' WHERE id IN (SELECT artifact FROM rollouts)");
+        }
+        shop.place.sql("UPDATE rollouts SET digest='another off'");
+        shop.passes(HOUR, 0.4);
+        let question = until_seen(&host, &task, |one| {
+            one["asks"]["yes"] == "Turn off for everyone"
+        });
+        let path = flag_path(&question);
+        let mut answer = tap_on(&question, "yes");
+        let mut stale = answer.clone();
+        stale["asks"] = json!("an older question");
+        assert_eq!(host.refused(&path, &stale).0, 409);
+        assert_eq!(shop.moves(), ["10.0 did"]);
+        answer["requestId"] = json!(new_id());
+        let host = if interrupted {
+            assert!(host.try_tap(&path, &answer).is_none());
+            host.ended();
+            let due = shop.now() + HOUR;
+            shop.passes(HOUR, 0.4);
+            let host = shop.host();
+            let waiting = after_flag_turn(&shop, &host, &task, due);
+            host.tap(&path, &answer);
+            assert_eq!(shop.moves(), ["10.0 did"]);
+            assert_eq!(shop.flag(), (true, 10));
+            taps(&host, &waiting, "off");
+            host
+        } else {
+            let answered = host.tap(&path, &answer);
+            if moved {
+                assert_eq!(answered["rollouts"][0]["share"], "0%");
+            }
+            host
+        };
+        until_seen(&host, &task, |one| one["share"] == "0%");
+        assert!(!shop.flag().0);
+        host.tap(&path, &answer);
+        host.stop();
+        assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
+    }
+}

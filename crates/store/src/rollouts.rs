@@ -203,7 +203,7 @@ pub enum AtPlace {
 
 /// Only the request handling an Off tap can carry it. A background retry
 /// never inherits this permission, even when the schedule still wants Off.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlagPass {
     Schedule,
     OffTap,
@@ -895,6 +895,9 @@ pub(crate) async fn begin(
         let parts: Vec<_> = parts.chain(one.numbers.iter().map(|id| &**id)).collect();
         if !fits || !are_linked(tx, space, task, &parts).await? {
             return Ok(Err(Refusal::Outdated));
+        }
+        if let Some(why) = wait_to_schedule(tx, space, one.flag).await? {
+            return Ok(Err(why));
         }
         // A flag has one that moves it, and another task can have it too.
         let taken: Option<String> = sqlx::query_scalar(
@@ -3056,7 +3059,7 @@ impl Store {
         id: &str,
         wants: RolloutTap<'_>,
         now: i64,
-    ) -> Result<Tapped<()>> {
+    ) -> Result<Tapped<FlagPass>> {
         let space = tap.space;
         let what = json(&match wants {
             RolloutTap::Pause => ("rollout", id, "pause", "", ""),
@@ -3083,6 +3086,13 @@ impl Store {
         {
             return Ok(Refusal::Outdated.into());
         }
+        let mut pass = FlagPass::Schedule;
+        let wait = match wants {
+            RolloutTap::GoOn(_) | RolloutTap::Yes { .. } => {
+                wait_to_schedule(&mut tx, space, row.try_get("artifact")?).await?
+            }
+            RolloutTap::Off | RolloutTap::Pause | RolloutTap::Leave(_) => None,
+        };
         let mut at = at_of(&row)?;
         let mut paused: Option<i64> = row.try_get("paused")?;
         let mut is_live: Option<String> = row.try_get("is_live")?;
@@ -3090,9 +3100,15 @@ impl Store {
         let mut left = None;
         match wants {
             RolloutTap::Pause => paused = Some(row.try_get::<i64, _>("turn")? + 1),
-            RolloutTap::GoOn(_) => paused = None,
+            RolloutTap::GoOn(_) => {
+                if let Some(why) = wait {
+                    return Ok(why.into());
+                }
+                paused = None;
+            }
             RolloutTap::Leave(_) => left = Some("left"),
             RolloutTap::Off => {
+                pass = FlagPass::OffTap;
                 (at.off, by_owner) = (true, true);
                 // Somebody else can have opened it, and then it is not what Orchard gave.
                 let last = last_move(&mut tx, space, id).await?;
@@ -3110,6 +3126,12 @@ impl Store {
                 let Some((Next::Asks(asked), _)) = asked else {
                     return Ok(Refusal::Outdated.into());
                 };
+                if let Some(why) = wait {
+                    if !matches!(asked, Ask::MayTurnOff(_)) {
+                        return Ok(why.into());
+                    }
+                    pass = FlagPass::OffTap;
+                }
                 match asked {
                     Ask::IsLive(ref change) => is_live = Some(change.clone()),
                     Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => at.next = true,
@@ -3166,8 +3188,23 @@ impl Store {
         let project = project_of(&mut tx, space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(pass))
     }
+}
+
+async fn wait_to_schedule(
+    tx: &mut SqliteConnection,
+    space: &str,
+    flag: &str,
+) -> Result<Option<Refusal>> {
+    let at = crate::artifacts::place_in(tx, space, flag).await?;
+    Ok(crate::place_rest(&at).map(|why| {
+        let why = match at.place {
+            Some(_) => "Open the flag and choose “This is right” to confirm its new place first.",
+            None => why,
+        };
+        Refusal::Schedule(why.into())
+    }))
 }
 
 /// Who has it by the last look. If that says nothing, everybody: whoever wants it off wants it off for all.
