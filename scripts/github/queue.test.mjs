@@ -361,6 +361,25 @@ test("the judge follows the same test-only module gates as Rust workers for help
   }
 });
 
+test("moving an unchanged helper below a journey test needs no repeat from the worker or the judge", t => {
+  const { cwd, git, write } = fixture(t);
+  const file = "journeys/recover-approval.rs";
+  const packages = [{ targets: [{ kind: ["test"], src_path: join(cwd, file) }] }];
+  mkdirSync(join(cwd, "journeys"));
+  git("init", "-q");
+  const save = text => {
+    write(file, text);
+    git("add", file);
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change");
+    return git("rev-parse", "HEAD");
+  };
+  const helper = "const APPROVAL: u32 = 7;\n", body = "#[tokio::test]\nasync fn recovers() { assert_eq!(APPROVAL, 7); }\n";
+  const base = save(helper + body), moved = save(body + helper);
+  assert.deepEqual(changedRustTests(cwd, packages, [base], file), []);
+  git("checkout", "-q", "--detach", base);
+  assert.deepEqual(repeatsAt(cwd, base, moved).changed, []);
+});
+
 test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
   const { cwd, git, node, write } = fixture(t);
   cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });

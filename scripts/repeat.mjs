@@ -292,7 +292,7 @@ const nameOfPage = (file) => {
 export const testsOfPages = (root, files) => [...new Set(files.map(nameOfPage).filter(Boolean).map(name => join("web/tests/browser", name)))]
   .filter(file => existsSync(join(root, file)));
 
-/** Follow the worker's module gates in the proposed tree. Outside known product modules, require the repeat. */
+/** Follow the worker's module gates in the proposed tree. Outside known product modules, count helpers from the first line. */
 function testOnlyAt(root, commit, file) {
   const src = /^crates\/[^/]+\/src\//.exec(file)?.[0];
   if (!src) return true;
@@ -312,12 +312,9 @@ export function repeatsAt(root, base, commit) {
     if (!here.has(file)) continue;
     const page = /^web\/tests\/(browser|host|panel)\/.*\.spec\.ts$/.exec(file)?.[1];
     if (!page && (!/^(journeys|crates)\/.*\.rs$/.test(file) || !TEST.test(textsAt(root, [commit], file)[0]))) continue;
-    const needsRepeat = from => {
-      const { tests, isAll } = changedIn(root, [base], file, from, commit);
-      return isAll || tests.length > 0;
-    };
-    if (page ? needsRepeat() : needsRepeat(rustStart(file, false)) ||
-      needsRepeat(rustStart(file, true)) && testOnlyAt(root, commit, file)) changed.add(page ?? "rust");
+    const from = page ? undefined : rustStart(file, testOnlyAt(root, commit, file));
+    const { tests, isAll } = changedIn(root, [base], file, from, commit);
+    if (isAll || tests.length) changed.add(page ?? "rust");
   }
   const nearby = files.map(nameOfPage).some(name => name && here.has("web/tests/browser/" + name));
   return { changed: [...changed].sort(), nearby };
