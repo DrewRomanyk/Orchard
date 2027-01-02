@@ -339,12 +339,74 @@ fn a_new_writer_cannot_skip_the_table_by_claiming_it_does_nothing() {
     inventory(&[(ByItself::No("nothing happens by it"), &["invented_quiet"])]);
 }
 
-#[test]
-fn each_effect_of_an_approval_matches_what_happens() {
-    use Case::*;
-    let mut failures = vec![];
-    for row in inventory(BY_ITSELF) {
-        for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
+mod approval_effects {
+    use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Group {
+        Work,
+        Actions,
+        Requests,
+    }
+
+    #[test]
+    fn work_now() {
+        check(Group::Work, Hold::Now);
+    }
+
+    #[test]
+    fn actions_now() {
+        check(Group::Actions, Hold::Now);
+    }
+
+    #[test]
+    fn requests_now() {
+        check(Group::Requests, Hold::Now);
+    }
+
+    #[test]
+    fn work_paused() {
+        check(Group::Work, Hold::Paused);
+    }
+
+    #[test]
+    fn actions_paused() {
+        check(Group::Actions, Hold::Paused);
+    }
+
+    #[test]
+    fn requests_paused() {
+        check(Group::Requests, Hold::Paused);
+    }
+
+    #[test]
+    fn work_condition() {
+        check(Group::Work, Hold::Condition);
+    }
+
+    #[test]
+    fn actions_condition() {
+        check(Group::Actions, Hold::Condition);
+    }
+
+    #[test]
+    fn requests_condition() {
+        check(Group::Requests, Hold::Condition);
+    }
+
+    fn check(group: Group, hold: Hold) {
+        use Case::*;
+        let mut failures = vec![];
+        for row in inventory(BY_ITSELF) {
+            // Every new row must join a group that runs under all three holds.
+            let belongs = match row {
+                Start | Finish | Open | Resume | Lower => Group::Work,
+                Comment | Change | Flag => Group::Actions,
+                Merge | Ready | Earlier => Group::Requests,
+            };
+            if group != belongs {
+                continue;
+            }
             if hold == Hold::Condition
                 && !matches!(row, Comment | Change | Flag | Merge | Lower | Ready)
             {
@@ -371,11 +433,11 @@ fn each_effect_of_an_approval_matches_what_happens() {
                 failures.push((row, hold));
             }
         }
+        assert!(
+            failures.is_empty(),
+            "approval rows that failed: {failures:?}"
+        );
     }
-    assert!(
-        failures.is_empty(),
-        "approval rows that failed: {failures:?}"
-    );
 }
 
 fn receipts(place: &Place) -> Vec<String> {

@@ -3168,30 +3168,88 @@ mod orders {
     // alongside one another. Keep equivalent first steps in the same cache.
     #[tokio::test]
     async fn a_hold_has_no_memory_after_a_tap() -> Result<()> {
-        orders_starting_with(Some(Tap)).await
+        orders(Some(Tap), None).await
     }
 
-    #[tokio::test]
-    async fn a_hold_has_no_memory_after_good_checks() -> Result<()> {
-        orders_starting_with(Some(ChecksGood)).await
+    mod after_checks {
+        use super::*;
+
+        #[tokio::test]
+        async fn link() -> Result<()> {
+            orders(Some(ChecksGood), Some(Link)).await
+        }
+
+        #[tokio::test]
+        async fn good_checks() -> Result<()> {
+            orders(Some(ChecksGood), Some(ChecksGood)).await
+        }
+
+        #[tokio::test]
+        async fn label() -> Result<()> {
+            orders(Some(ChecksGood), Some(ReadLabel)).await
+        }
+
+        #[tokio::test]
+        async fn tap() -> Result<()> {
+            orders(Some(ChecksGood), Some(Tap)).await
+        }
+
+        #[tokio::test]
+        async fn rule() -> Result<()> {
+            orders(Some(ChecksGood), Some(Try)).await
+        }
+
+        #[tokio::test]
+        async fn other_orders() -> Result<()> {
+            orders(Some(ChecksGood), None).await
+        }
     }
 
-    #[tokio::test]
-    async fn a_hold_has_no_memory_after_a_link() -> Result<()> {
-        orders_starting_with(Some(Link)).await
+    mod after_link {
+        use super::*;
+
+        #[tokio::test]
+        async fn good_checks() -> Result<()> {
+            orders(Some(Link), Some(ChecksGood)).await
+        }
+
+        #[tokio::test]
+        async fn label() -> Result<()> {
+            orders(Some(Link), Some(ReadLabel)).await
+        }
+
+        #[tokio::test]
+        async fn remove() -> Result<()> {
+            orders(Some(Link), Some(Remove)).await
+        }
+
+        #[tokio::test]
+        async fn confirm() -> Result<()> {
+            orders(Some(Link), Some(Confirm)).await
+        }
+
+        #[tokio::test]
+        async fn tap() -> Result<()> {
+            orders(Some(Link), Some(Tap)).await
+        }
+
+        #[tokio::test]
+        async fn other_orders() -> Result<()> {
+            orders(Some(Link), None).await
+        }
     }
 
     #[tokio::test]
     async fn a_hold_has_no_memory_after_a_label() -> Result<()> {
-        orders_starting_with(Some(ReadLabel)).await
+        orders(Some(ReadLabel), None).await
     }
 
     #[tokio::test]
     async fn a_hold_has_no_memory_in_the_other_orders() -> Result<()> {
-        orders_starting_with(None).await
+        orders(None, None).await
     }
 
-    async fn orders_starting_with(first: Option<Event>) -> Result<()> {
+    async fn orders(first: Option<Event>, second: Option<Event>) -> Result<()> {
         let start = prepare().await?;
         let mut seen = Transitions::new();
         for length in 0..=4 {
@@ -3208,6 +3266,16 @@ mod orders {
                     .copied()
                     .filter(|event| matches!(event, Tap | ChecksGood | Link | ReadLabel));
                 if group != first {
+                    continue;
+                }
+                // Split the two long branches again. Keep the one-event order
+                // and second steps that leave the same state together.
+                let next = events.get(1).copied().filter(|event| match first {
+                    Some(ChecksGood) => matches!(event, Link | ChecksGood | ReadLabel | Tap | Try),
+                    Some(Link) => matches!(event, ChecksGood | ReadLabel | Remove | Confirm | Tap),
+                    _ => false,
+                });
+                if next != second {
                     continue;
                 }
                 let plain = run(&start, &events, &mut seen).await?;
