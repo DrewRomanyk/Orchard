@@ -42,6 +42,7 @@ on:
         value: ${{ jobs.result.outputs.reason }}
 permissions:
   contents: read
+cache-mode: none
 concurrency:
   # Never replace a waiting push. Each merge needs its own full result for repair and attribution.
   group: github-${{ github.event.merge_group.head_sha || github.event_name == 'push' && github.run_id || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
@@ -60,8 +61,7 @@ env:
   CONTEXT: ${{ github.event_name != 'pull_request' && 'Linux at GitHub' || 'Linux' }}
   KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || 'check' }}
   IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-  # Nobody builds here a second time or reads a backtrace, and check.mjs starts nothing below 10 GB. Without both, what Cargo
-  # builds takes 2 GB and not 6 or more (2026-12-28). No assertion and no limit of time depends on them.
+  # Only Build enables incremental compilation, on a protected push or a verified hit.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   # With the default of a small computer more tests would wait for each other than run.
@@ -179,7 +179,12 @@ jobs:
     if: needs.plan.outputs.kind == 'check' && needs.plan.outputs.build != '[]'
     name: Build
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ORCHARD_CACHE: ${{ vars.ORCHARD_CACHE }}
     steps:
       - *fetch
       - &room
@@ -190,10 +195,19 @@ jobs:
       - &web
         name: Packages of the page
         run: exec mise exec -- pnpm --dir web install --frozen-lockfile
+      - name: Read the Rust cache
+        id: restore
+        if: vars.ORCHARD_CACHE != 'off' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/cache.mjs restore
       - name: Build
         env:
           QUEUED: ${{ needs.plan.outputs.queue }}
-        run: exec mise exec -- node scripts/github/parts.mjs run build
+          RESTORED: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.hit || '' }}
+        run: exec mise exec -- node scripts/github/cache.mjs build
       - name: Pack
         run: exec mise exec -- node scripts/github/parts.mjs pack
       - name: Keep what is built
@@ -211,6 +225,22 @@ jobs:
           name: told-${{ inputs.round }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/told
           retention-days: 3
+      - name: Remove workspace products before saving
+        id: seed
+        if: github.event_name == 'push' && github.repository == 'Zulbi-Labs/Orchard' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ORCHARD_CACHE != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: exec mise exec -- node scripts/github/cache.mjs seed
+      - name: Save the Rust cache
+        if: github.event_name == 'push' && github.repository == 'Zulbi-Labs/Orchard' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ORCHARD_CACHE != 'off' && steps.seed.outcome == 'success' && steps.seed.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        uses: *upload
+        with:
+          name: rust-${{ steps.seed.outputs.key }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust.tar.zst
+          compression-level: 0
+          retention-days: 1
   # Only runs what `build` built, so it needs no compiler's work a second time.
   behind:
     needs: [plan, build]
