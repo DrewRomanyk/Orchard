@@ -2429,6 +2429,7 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
         ("ready", "same", "ordinary"),
         ("leased", "same", "ordinary"),
         ("ready", "edited", "ordinary"),
+        ("waiting", "same", "comparison"),
         ("ready", "same", "comparison"),
         ("leased", "same", "comparison"),
         ("ready", "edited", "comparison"),
@@ -2500,15 +2501,29 @@ async fn review_waits_and_workers_use_only_visible_news() -> Result<()> {
                     )
                     .await?
                 );
-            } else {
-                let mut blocked = note.clone();
-                blocked.reading.entries.clear();
-                blocked.signed.clear();
-                blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
-                outside::see_as(&desk, ("home", id), MINUTE + 1, &files, &blocked).await?;
+                let hidden = desk.artifact("home", id).await?.unwrap();
+                assert!(hidden.entries.is_empty() && hidden.news.iter().all(|n| n.id != seq));
+                assert_eq!(hidden.artifact.reading, shown.reading);
             }
+            let mut blocked = note.clone();
+            blocked.reading.entries.clear();
+            blocked.signed.clear();
+            blocked.details = Some(r#"{"parts":{"discussion":{"status":"denied"}}}"#.into());
+            let before = desk.artifact("home", id).await?.unwrap().artifact.reading;
+            outside::see_as(&desk, ("home", id), MINUTE + 1, &files, &blocked).await?;
             let shown = desk.artifact("home", id).await?.unwrap();
+            if discussion == "comparison" {
+                assert_eq!(shown.artifact.reading, before);
+            }
             assert!(shown.entries.is_empty() && shown.news.iter().all(|n| n.id != seq));
+            assert_eq!(desk.queues("write").await?, (0, 0));
+            assert!(desk.to_continue("home").await?.is_empty());
+            if stage == "waiting" {
+                assert_eq!(desk.ends_at("write").await?, None);
+            }
+            if let Some(next) = &next {
+                assert!(desk.lease(next, CHATGPT).await?.unwrap().news.is_empty());
+            }
             let look = desk.begin_look("home", id, MINUTE + 2).await?.unwrap();
             desk.keep_look(
                 "home",

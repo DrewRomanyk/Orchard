@@ -132,11 +132,11 @@ fn a_pull_request_from_its_link_to_the_merge() {
     }
     let sample: Value =
         serde_json::from_slice(&fs::read(proposal.join("outside-git.json")).unwrap()).unwrap();
-    fs::write(
-        proposal.join("artifact-type.json"),
-        sample["manifest"].to_string(),
-    )
-    .unwrap();
+    let mut manifest = sample["manifest"].clone();
+    manifest["events"].as_array_mut().unwrap().push(json!({
+        "name":"commented","says":"Someone commented.","when":{"entry":"comment"},"suggests":"batch"
+    }));
+    fs::write(proposal.join("artifact-type.json"), manifest.to_string()).unwrap();
     let counter = place.path("diff-reads");
     let access = place.path("access");
     fs::write(&access, "open").unwrap();
@@ -151,7 +151,8 @@ fn a_pull_request_from_its_link_to_the_merge() {
         if (access === "denied") {{ say({{ id, unknown: "No access." }}); continue; }}
         const copy = structuredClone(reading);
         if (access === "patch" && item.diff) copy.details.parts.diff = {{ status: "denied" }};
-        if (access === "mixed" && item.diff) {{
+        if (access === "updated") copy.entries[0].text = "Labels only. Updated.";
+        if (access === "mixed") {{
             copy.details.parts.discussion = {{ status: "denied" }};
             copy.details.parts.targets = {{ status: "denied" }};
             copy.entries = [];
@@ -427,8 +428,16 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let restored = host.get(&path);
     assert_eq!(restored["details"], before["details"]);
     assert_eq!(restored["entries"][0]["text"], "Labels only.");
+    fs::write(&access, "updated").unwrap();
+    let updated = look(&host, &proposal);
+    assert!(events(&updated).contains(&"commented"));
+    assert!(
+        updated["news"]
+            .to_string()
+            .contains("Labels only. Updated.")
+    );
     fs::write(&access, "mixed").unwrap();
-    let url = format!("{path}/diff?link={link_id}&reading={}", restored["reading"]);
+    let url = format!("{path}/diff?link={link_id}&reading={}", updated["reading"]);
     let mixed = host.get(&url);
     let part: Value = serde_json::from_str(mixed["part"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -446,21 +455,25 @@ fn a_pull_request_from_its_link_to_the_merge() {
         );
         assert!(details(&now)["parts"].get("diff").is_none());
         assert_eq!(now["entries"], json!([]));
+        assert!(!events(&now).contains(&"commented"));
         assert!(!host.task(&second).to_string().contains("Labels only."));
         now
     };
     let hidden = check_hidden();
     for field in ["reading", "actions", "readAt", "fields"] {
-        assert_eq!(hidden[field], restored[field]);
+        assert_eq!(hidden[field], updated[field]);
     }
     assert_eq!(part["withheld"], json!(["discussion", "targets"]));
+    look(&host, &proposal);
+    assert_eq!(check_hidden()["reading"], updated["reading"]);
     fs::write(&access, "denied").unwrap();
     look(&host, &proposal);
     check_hidden();
-    fs::write(&access, "open").unwrap();
+    fs::write(&access, "updated").unwrap();
     let again = look(&host, &proposal);
-    assert_eq!(again["entries"], restored["entries"]);
-    assert_eq!(again["details"], restored["details"]);
+    assert_eq!(again["entries"], updated["entries"]);
+    assert_eq!(again["details"], updated["details"]);
+    assert_eq!(again["news"], updated["news"]);
     host.stop();
 }
 

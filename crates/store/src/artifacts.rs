@@ -896,8 +896,9 @@ async fn keep_reading(
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
         parts=?18, contains=?19, source_at=?20, details=?21,
-        review_entries=?22, review_since=iif(?23,?4,review_since),
-        review_account_since=iif(?24,?4,review_account_since), older_since=NULL, older_held=0
+        review_entries=?22, review_since=iif(?23,max(review_since,?4),review_since),
+        review_account_since=iif(?24,max(review_account_since,?4),review_account_since),
+        older_since=NULL, older_held=0
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
