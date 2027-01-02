@@ -1,0 +1,44 @@
+#!/bin/bash
+# Run with the pinned mise tools and Bazel, cargo-nextest and sccache on PATH.
+set -euo pipefail
+base=df7a8980d250f507316aae1cbdff4534d417dd72
+cd "$(dirname "$0")"
+src=$PWD
+cd "$(git rev-parse --show-toplevel)"
+git rev-parse --verify "$base^{commit}" >/dev/null
+D=$(mktemp -d "$HOME/orchard775.XXXXXXXX")
+export D ROOT="$D/pristine" CARGO_BUILD_JOBS=4 RUSTUP_TOOLCHAIN=1.95.0
+echo "Experiment directory $D"
+mkdir -p "$HOME/.cache/orchard" "$D/logs"
+cp -r "$src" "$D/setup"
+for name in pristine src small bz; do
+  mkdir "$D/$name"
+  git archive "$base" | tar xf - -C "$D/$name"
+done
+cd "$D"
+cleanup() {
+  (cd "$D/bz" && "$D/setup/bz" shutdown) || true
+  ( . "$D/setup/env"; sccache --stop-server ) || true
+  # Bazel leaves read-only directories under the output root.
+  if [ -d "$D/base" ]; then find "$D/base" -type d -exec chmod u+w {} +; fi
+}
+trap cleanup EXIT
+for name in bz small; do (cd "$name" && "$D/setup/slice.sh"); done
+cp setup/{MODULE.bazel,BUILD.bazel,talk.sh,isolated.sh} bz/
+for name in src small; do pnpm --dir "$name/web" install --offline --frozen-lockfile; done
+(cd src && node "$D/setup/plan.mjs")
+( . "$D/setup/env"; sccache --start-server )
+setup/queue bazel:base:prepare sccache:clean:seed
+for n in 1 2 3; do
+  setup/round current "$n"
+  setup/queue current:restore:"$n" nextest:unchanged:"$n"
+  setup/round select "$n"
+  setup/round bazel "$n"
+  setup/queue sccache:clean:"$n" sccache:unchanged:"$n"
+done
+setup/queue current:reset:local
+setup/local
+setup/probes current select bazel
+python3 setup/inventory.py
+python3 setup/verify.py
+python3 setup/results.py

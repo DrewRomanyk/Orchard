@@ -1,0 +1,98 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+CORE = glob(["crates/core/src/**/*.rs"])
+STORE = glob(["crates/store/src/**/*.rs"])
+SQL = glob(["crates/store/src/**/*.sql"])
+FIXTURES = ["scripts/check.mjs", "contracts/artifact/news.json"] + [
+    "contracts/" + p + "/cases.json"
+    for p in ["waits", "initiative", "rollout", "change"]
+]
+STORE_DEPS = [":orchard_core"] + [
+    "@crates//:" + d
+    for d in ["serde", "serde_json", "sha2", "sqlx", "tokio"]
+]
+FLAGS = ["--forbid=unsafe_code", "-Cdebuginfo=line-tables-only"]
+
+rust_library(
+    name = "orchard_core",
+    srcs = CORE,
+    crate_root = "crates/core/src/lib.rs",
+    edition = "2024",
+    rustc_flags = FLAGS,
+)
+rust_test(
+    name = "core_bin",
+    crate = ":orchard_core",
+    tags = ["manual"],
+    compile_data = FIXTURES,
+    deps = ["@crates//:serde_json"],
+)
+rust_library(
+    name = "orchard_store",
+    srcs = STORE,
+    crate_root = "crates/store/src/lib.rs",
+    edition = "2024",
+    compile_data = SQL,
+    rustc_flags = FLAGS,
+    deps = STORE_DEPS,
+)
+rust_test(
+    name = "store_bin",
+    crate = ":orchard_store",
+    tags = ["manual"],
+    rustc_env = {"CARGO_MANIFEST_DIR": "crates/store"},
+    deps = ["@crates//:" + d for d in ["log", "tempfile", "tracing-core"]],
+)
+rust_test(
+    name = "export_bin",
+    tags = ["manual"],
+    crate_root = "crates/host/src/export.rs",
+    srcs = glob(["crates/host/src/types/**/*.rs"]) + ["crates/host/src/export.rs", "crates/host/src/types.rs"],
+    compile_data = ["contracts/worker-tools/finish_phase.schema.json", "contracts/artifact/answer.schema.json"],
+    edition = "2024",
+    rustc_flags = FLAGS,
+    rustc_env = {"CARGO_MANIFEST_DIR": "crates/host"},
+    deps = [":orchard_store", "@crates//:serde", "@crates//:serde_json", "@crates//:ts-rs"],
+)
+genrule(
+    name = "generate",
+    testonly = True,
+    srcs = [":export_bin"],
+    outs = ["web/src/api/generated.ts"],
+    cmd = """
+      mkdir -p crates/host web/src/api
+      ORCHARD_WRITE_TYPES=1 $(location :export_bin) --exact types::page::the_page_has_the_types_of_the_host
+      mv web/src/api/generated.ts $@
+    """,
+)
+sh_test(
+    name = "core",
+    srcs = ["isolated.sh"],
+    data = [":core_bin"],
+    args = ["$(rootpath :core_bin)", "all"],
+)
+sh_test(
+    name = "store",
+    srcs = ["isolated.sh"],
+    data = [":store_bin"],
+    args = ["$(rootpath :store_bin)", "rest"],
+)
+sh_test(
+    name = "scan",
+    srcs = ["isolated.sh"],
+    data = [":store_bin"] + SQL + STORE + glob(["crates/host/src/**/*.rs", "crates/host/src/**/*.sql"], allow_empty = True),
+    args = ["$(rootpath :store_bin)", "scan"],
+)
+sh_test(
+    name = "talk",
+    srcs = ["talk.sh"],
+    data = [
+        ":generate",
+        "web/package.json",
+        "web/tests/unit/talk.test.ts",
+        "web/src/talk/chunks.ts",
+        "web/src/talk/data.ts",
+        "web/src/talk/steps.ts",
+    ],
+)

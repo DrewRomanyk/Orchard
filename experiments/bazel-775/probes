@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+# Same failing page after the reference itself moves to the bad revision.
+"$D/setup/queue" changed:bad-web:1 changed:redbase:miss changed:bad-contract:1 changed:both:1 changed:bad-migration:1 changed:delete:1
+for m in "$@"; do
+  "$D/setup/queue" "$m:bad-web:cold" "$m:bad-web:warm" "$m:contract:alone" "$m:both:1" "$m:bad-contract:1" "$m:scan:1" "$m:bad-migration:1" "$m:delete:1" "$m:restore:probe"
+done

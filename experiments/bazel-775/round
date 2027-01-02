@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+m=$1
+n=$2
+# Current/nextest share only their own archive's Cargo target. A clean discards it.
+"$D/setup/queue" "$m:clean:$n" "$m:unchanged:$n" "$m:web:$n" "$m:resetweb:$n" "$m:contract:$n" "$m:resetcontract:$n" "$m:migration:$n"

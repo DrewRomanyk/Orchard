@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+mode=$1 case=$2 n=$3
+log="$D/logs/$mode-$case-$n"
+cd "$D/src"
+if [ "$mode" = bazel ]; then cd "$D/bz"; fi
+if [ "$mode" = select ]; then cd "$D/small"; fi
+python3 "$D/setup/edit.py" "$case"
+export CARGO_TARGET_DIR="$D/target"
+if [ "$mode" = select ]; then export CARGO_TARGET_DIR="$D/small-target"; fi
+if [ "$mode" = sccache ]; then export CARGO_TARGET_DIR="$D/cache-target" RUSTC_WRAPPER="$D/setup/wrapper"; fi
+if [ "$mode" = bazel ]; then
+  if [ "$case" = clean ] || [ "$n" = cold ]; then "$D/setup/bz" clean > "$log.clean" 2>&1; fi
+  run=("$D/setup/test-bazel")
+  out=bazel-bin/web/src/api/generated.ts
+else
+  . "$D/setup/env"
+  out=web/src/api/generated.ts
+  if [ "$case" = clean ] || [ "$n" = cold ]; then
+    rm -rf "$CARGO_TARGET_DIR"
+    rm -f "$out"
+  fi
+  if [ "$mode" = sccache ]; then sccache -z > /dev/null; fi
+  run=("$D/setup/cargo.sh" "$mode")
+  if [ "$mode" = select ]; then run=(node "$D/setup/select.mjs"); fi
+  if [ "$mode" = changed ]; then run=(node "$D/setup/changed.mjs" "$case"); fi
+fi
+status=0
+/usr/bin/time -f '%e %U %S' -o "$log.time" "${run[@]}" > "$log" 2>&1 || status=$?
+if [ "$mode" = sccache ]; then sccache -s > "$log.hits"; fi
+# The runner truncates rustc's JSON on a build failure. Retain the plain diagnostic too.
+if [ "$case" = delete ] && [ "$mode" = current ] && [ "$status" != 0 ]; then
+  if cargo test --locked --offline --lib -p orchard-core -p orchard-store -p orchard-host --no-run >> "$log" 2>&1; then exit 1; fi
+fi
+echo "$mode $case $n $status" "$(tail -1 "$log.time")"
+case "$case" in
+  scan|redbase) if [ "$mode" = changed ]; then test "$status" = 0; else test "$status" -ne 0; fi ;;
+  bad-*|both|delete) test "$status" -ne 0 ;;
+  *)
+    test "$status" = 0 || { tail -20 "$log"; exit 1; }
+    if [ "$case" = contract ]; then
+      sed 's/A message came for you that you have not read\./There is an unread message./' "$ROOT/web/src/api/generated.ts" | cmp - "$out"
+    else
+      cmp "$ROOT/web/src/api/generated.ts" "$out"
+    fi ;;
+esac

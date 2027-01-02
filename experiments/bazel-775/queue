@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+lock="$HOME/.cache/orchard/heavy.lock"
+for item in "$@"; do
+  read -r mode scenario repeat <<< "${item//:/ }"
+  while true; do
+    if [ -e "$HOME/.cache/orchard/lane/last-group" ] || [ -e "$D/pause" ]; then sleep 5; continue; fi
+    test "$(df --output=used -BG / | tail -1 | tr -d ' G')" -lt 275
+    rc=0
+    flock -n -E 75 -o "$lock" nice -n 10 "$D/setup/measure" "$mode" "$scenario" "$repeat" || rc=$?
+    if [ "$rc" = 0 ]; then break; fi
+    if [ "$rc" != 75 ]; then exit "$rc"; fi
+    sleep 2
+  done
+done

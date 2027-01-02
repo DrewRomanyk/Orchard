@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+for n in 1 2 3; do
+  "$D/setup/queue" "changed:unchanged:$n" "changed:web:$n" "changed:contract:$n" "changed:aftercontract:$n" "changed:migration:$n" "current:aftermigration:$n"
+done
+# Deliberate miss. The unfiltered run in probes must fail on this same edit.
+"$D/setup/queue" changed:scan:miss

@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+cd "$D/bz"
+exec "$D/setup/bz" test --jobs=4 \
+  --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=1 \
+  --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__libsqlite3-sys@-Copt-level=2 \
+  --local_test_jobs=1 --test_env=PATH --test_output=errors --keep_going --noshow_progress \
+  --test_summary=detailed //:core //:store //:scan //:talk "$@"

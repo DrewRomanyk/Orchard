@@ -1,0 +1,7 @@
+export CARGO_BUILD_JOBS=4 CARGO_NET_OFFLINE=true
+export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" RUSTUP_TOOLCHAIN=1.95.0
+export SCCACHE_IDLE_TIMEOUT=3600
+export SCCACHE_DIR="$D/registry" SCCACHE_CACHE_SIZE=2G SCCACHE_SERVER_UDS="$D/server.sock" SCCACHE_CONF="$D/empty.toml"
+export HOME="$D/home"
+mkdir -p "$HOME/.cache/orchard"
+touch "$D/empty.toml"

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+compiler="$1"; shift
+case " $* " in
+  *" $CARGO_HOME/registry/src/"*".rs "*)
+    case " $* " in
+      *" --crate-type lib "*|*" --crate-type rlib "*) exec sccache "$compiler" "$@" ;;
+    esac ;;
+esac
+exec "$compiler" "$@"
