@@ -57,19 +57,19 @@ echo "$sum  $bin/mise" | shasum -a 256 -c - > /dev/null
 chmod +x "$bin/mise"
 echo "$bin" >> "$GITHUB_PATH"
 "$bin/mise" trust --quiet
-if [ "${1:-}" = web ]; then
-  GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm
-  if [ "${GITHUB_JOB:-}" = try ]; then GITHUB_TOKEN=$asks patiently "$bin/mise" install rust; fi
-  # The next steps should not load the others either.
-  echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
-  exit
-fi
 # It takes three times as long as the others together.
 rust() {
   GITHUB_TOKEN=$asks patiently "$bin/mise" install rust
   # A test builds with packages that were downloaded before.
   [ "$1" != room ] || patiently "$bin/mise" exec -- cargo fetch --quiet --locked
 }
+if [ "${1:-}" = web ]; then
+  GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm
+  if [ "${GITHUB_JOB:-}" = try ]; then rust web; fi
+  # The next steps should not load the others either.
+  echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
+  exit
+fi
 beside rust "${1:-}"
 GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm uv
 if [ "${1:-}" = room ]; then
