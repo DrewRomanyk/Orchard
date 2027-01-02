@@ -657,7 +657,7 @@ test("a computer that reaches nothing for a while tries each download again for 
  * The whole ready.sh, in which every program is a stand-in that writes down how it was asked. PATH has nothing else, so nothing here can
  * change this computer. `fails` is what never works, `waits` what ends only after something else began.
  */
-function makesReady(words, { fails, waits = [], free = 85e6, computer = "Linux x86_64" } = {}) {
+function makesReady(words, { fails, waits = [], free = 85e6, job, computer = "Linux x86_64" } = {}) {
   const home = mkdtempSync(path(tmpdir(), "ready-")), bin = path(home, "stand-ins"), asked = path(home, "asked");
   try {
     mkdirSync(bin);
@@ -687,7 +687,7 @@ esac
 `;
     for (const name of ["uname", "df", "shasum", "curl", "sudo", "sleep", "loginctl", "id", "timeout"]) writeFileSync(path(bin, name), stands, { mode: 0o755 });
     const env = { PATH: bin, HOME: home, USER: "somebody", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_TOKEN: "secret", GITHUB_PATH: path(home, "path"), GITHUB_ENV: path(home, "env"),
-      ASKED: asked, FAILS: fails ?? "", ONE: waits[0] ?? "", AFTER: waits[1] ?? "", FREE: String(free), COMPUTER: computer };
+      GITHUB_JOB: job, ASKED: asked, FAILS: fails ?? "", ONE: waits[0] ?? "", AFTER: waits[1] ?? "", FREE: String(free), COMPUTER: computer };
     const { status, stdout: said, stderr } = spawnSync("/bin/bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), ...words], { cwd: home, env, encoding: "utf8", timeout: 60_000 });
     return { status, said, stderr, asked: readFileSync(asked, "utf8").trimEnd().split("\n"), env: existsSync(env.GITHUB_ENV) ? readFileSync(env.GITHUB_ENV, "utf8") : "" };
   } finally {
@@ -719,6 +719,13 @@ test("each job gets the tools that it needs, and only mise has the token", () =>
     assert.match(env, words[0] === "web" ? /^MISE_EXEC_AUTO_INSTALL=false\n$/ : words[1] === "service" ? /^XDG_RUNTIME_DIR=\/run\/user\/\d*\n$/ : /^$/);
     assert.deepEqual(asked.filter(line => line.startsWith("token ") !== /^(token )?mise install\b/.test(line)), []);
   }
+});
+
+test("a browser try builds the contract even without a room", () => {
+  const { status, asked } = makesReady(["web"], { job: "try" });
+  assert.equal(status, 0);
+  assert(has(asked, TOOLCHAIN) && has(asked, NODE) && !has(asked, "sudo"));
+  assert.notEqual(makesReady(["web"], { job: "try", fails: "^mise install rust" }).status, 0);
 });
 
 test("a Mac of GitHub gets its own mise and nothing of Linux, and any other computer nothing", () => {
