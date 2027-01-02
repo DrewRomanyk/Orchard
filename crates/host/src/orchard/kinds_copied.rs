@@ -38,6 +38,19 @@ struct Copy {
     digest: String,
     /// As the owner wrote it.
     from: String,
+    /// A rename can reuse the running copy. Remember the spelling at import without
+    /// changing its files or looking in the owner's folder again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_manifest: Option<bool>,
+}
+
+impl Copy {
+    fn describe(&self, known: &mut Known) {
+        known.copied_from = Some(self.from.clone());
+        if let Some(old) = self.old_manifest {
+            known.rename_manifest = old;
+        }
+    }
 }
 
 /// The copies of one artifact type, the newest last.
@@ -90,14 +103,17 @@ impl Copies {
         let Some(copy) = self.all.iter().find(is_here) else {
             return;
         };
-        known.copied_from = Some(copy.from.clone());
+        copy.describe(known);
         let Some(last) = self.all.last().filter(|last| *last != copy) else {
             return;
         };
         let newer = packs::Kind::load(&self.path(last));
         let newer = newer.and_then(|kind| Known::of(kind, false, known.yes.clone()));
         known.newer = newer.ok().map(|mut newer| {
-            newer.copied_from = Some(last.from.clone());
+            last.describe(&mut newer);
+            if last.from == copy.from {
+                newer.rename_manifest = false;
+            }
             Box::new(newer)
         });
     }
@@ -203,17 +219,22 @@ fn copy_in(place: &Path, new: &Path, from: &str, all: &AllKinds) -> Reply<(Strin
     copies
         .all
         .retain(|copy| Some(&copy.digest) == runs.as_ref());
+    if let Some(active) = copies.all.first_mut().filter(|one| one.from == from) {
+        active.old_manifest = Some(copied.rename_manifest);
+    }
+    let imported = Copy {
+        digest: copied.digest.clone(),
+        from: from.into(),
+        old_manifest: Some(copied.rename_manifest),
+    };
     if let Some(same) = copies
         .all
         .first_mut()
         .filter(|one| one.digest == copied.digest)
     {
-        same.from = from.into();
+        *same = imported;
     } else {
-        copies.all.push(Copy {
-            digest: copied.digest.clone(),
-            from: from.into(),
-        });
+        copies.all.push(imported);
         data::private_folder(&copies.folder)?;
         let to = copies.folder.join(&copied.digest);
         // An earlier one can still lie there, and its program can still run.

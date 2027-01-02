@@ -43,6 +43,7 @@ pub(super) struct Known {
     pub yes: Option<KindYes>,
     /// The folder that the owner named, if this is Orchard's own copy of it.
     pub copied_from: Option<String>,
+    pub rename_manifest: bool,
     /// A newer copy, which waits for the owner's yes.
     pub newer: Option<Box<Known>>,
     pub different: Option<Different>,
@@ -63,6 +64,7 @@ impl Known {
             yes,
             kind: Arc::new(kind),
             copied_from: None,
+            rename_manifest: files.iter().any(|(path, _)| path == Path::new("kind.json")),
             newer: None,
             different: None,
         })
@@ -955,7 +957,7 @@ fn show(
         folder: kind.folder().display().to_string(),
         rename: match (
             kind.folder().parent().is_some_and(|root| root.ends_with("kinds")),
-            known.files.contains_key("kind.json"),
+            known.rename_manifest,
         ) {
             (true, true) => Some("Move this folder from kinds to artifact-types and rename kind.json to artifact-type.json.".into()),
             (true, false) => Some("Move this folder from kinds to artifact-types.".into()),

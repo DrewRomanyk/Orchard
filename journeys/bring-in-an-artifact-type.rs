@@ -99,6 +99,77 @@ fn a_folder_comes_in_as_a_copy_and_runs_only_after_a_yes() {
     host.stop();
 }
 
+fn reimport_renamed_manifest(start_old: bool) {
+    let mine = Mine::new();
+    let current = mine.folder.join("artifact-type.json");
+    let old = mine.folder.join("kind.json");
+    if start_old {
+        fs::rename(&current, &old).unwrap();
+    }
+    let host = Orchard::start(&mine.outside.place);
+    host.tap(KINDS, &mine.named());
+    agree(&host);
+    let before = shown(&host);
+    assert!(before["agreedAt"].is_string());
+    let hint =
+        json!("Rename kind.json to artifact-type.json in the original folder for the next update.");
+    if start_old {
+        // The previous release kept just the digest and source folder.
+        let list = mine.copies()[0].parent().unwrap().join("copies.json");
+        let saved = json!([{"digest": before["shown"], "from": mine.folder}]);
+        fs::write(list, saved.to_string()).unwrap();
+        assert_eq!(shown(&host), before);
+    }
+    assert_eq!(
+        &before["rename"],
+        if start_old { &hint } else { &Value::Null }
+    );
+    let (from, to) = if start_old {
+        (&old, &current)
+    } else {
+        (&current, &old)
+    };
+    fs::rename(from, to).unwrap();
+    assert_eq!(shown(&host), before);
+    host.tap(KINDS, &mine.named());
+    let check = |host: &Orchard| {
+        let now = shown(host);
+        assert_eq!(&now["rename"], if start_old { &Value::Null } else { &hint });
+        assert_eq!(now["shown"], before["shown"]);
+        assert_eq!(now["agreedAt"], before["agreedAt"]);
+        assert_eq!(now["changed"], json!([]));
+        assert_eq!(now["newer"], Value::Null);
+    };
+    check(&host);
+    host.stop();
+    let host = Orchard::start(&mine.outside.place);
+    check(&host);
+
+    fs::rename(to, from).unwrap();
+    mine.rewrite("main.mjs", |text| text + " ");
+    host.tap(KINDS, &mine.named());
+    let now = shown(&host);
+    assert_eq!(now["rename"], before["rename"]);
+    assert_eq!(now["newer"]["rename"], Value::Null);
+    assert_eq!(now["agreedAt"], before["agreedAt"]);
+    assert_ne!(now["newer"]["shown"], before["shown"]);
+    assert_eq!(now["newer"]["changed"], json!(["main.mjs"]));
+    assert_eq!(now["newer"]["agreedAt"], Value::Null);
+    host.tap(&format!("{KIND}/take-out"), &out(&now["newer"]));
+    assert_eq!(shown(&host), before);
+    host.stop();
+}
+
+#[test]
+fn reimport_clears_the_hint_when_the_source_uses_the_new_name() {
+    reimport_renamed_manifest(true);
+}
+
+#[test]
+fn reimport_shows_the_hint_when_the_source_uses_the_old_name() {
+    reimport_renamed_manifest(false);
+}
+
 #[test]
 fn an_update_waits_beside_what_is_in_force() {
     let mine = Mine::new();
