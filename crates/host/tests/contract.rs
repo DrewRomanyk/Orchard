@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     path::PathBuf,
+    process::Command,
 };
 
 use orchard_host::types::*;
@@ -1273,6 +1274,25 @@ type Fields = (BTreeSet<String>, BTreeSet<String>);
 
 #[path = "../src/types.rs"]
 pub mod declarations;
+
+#[test]
+#[cfg_attr(
+    on_a_mac_too,
+    doc = "The generator takes its checkout lock with lockf on a Mac."
+)]
+fn the_page_uses_the_contract_of_the_host() {
+    let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web");
+    let generated = Command::new("node")
+        .arg(web.join("scripts/contract.ts"))
+        .status()
+        .unwrap();
+    assert!(generated.success(), "could not generate the page contract");
+    let used = fs::read_to_string(web.join("src/api/generated.ts")).unwrap();
+    assert!(
+        used == declarations::page::typescript(),
+        "web/src/api/generated.ts differs from the Host contract"
+    );
+}
 
 /// Reads the types with fields in `generated.ts`, which has one field on each line.
 fn interfaces() -> BTreeMap<String, Fields> {

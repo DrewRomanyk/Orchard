@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, runnerImport, type UserConfig } from "vite";
 import { contract, inputs, output } from "./scripts/contract.ts";
@@ -13,6 +14,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // The page with every component. The development server has it at /components/. A build has it only
   // in this mode, in a folder of its own, so that tests can look at it under the strict policy.
   const parts = mode === "components";
+  let loaded = readFileSync(output, "utf8");
   return {
     ...(parts ? { root: path("components"), publicDir: path("public") } : {}),
     plugins: [
@@ -24,7 +26,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           server.watcher.add(inputs);
           server.watcher.on("all", (_, file) => {
             if (file !== output && !inputs.some(input => file === input || file.startsWith(input + "/"))) return;
-            if (contract()) void server.restart();
+            contract();
+            const current = readFileSync(output, "utf8");
+            if (current === loaded) return;
+            loaded = current;
+            void server.restart();
           });
         },
       },

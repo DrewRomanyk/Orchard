@@ -33,33 +33,39 @@ function fingerprint() {
 
 const record = (source: string, file: string) => source + " " + createHash("sha256").update(readFileSync(file)).digest("hex");
 
-export function contract() {
+function generate() {
+  const source = fingerprint();
+  if (existsSync(output) && existsSync(stamp) && readFileSync(stamp, "utf8") === record(source, output)) return;
+  const work = mkdtempSync(join(cache, "types-"));
   try {
-    const source = fingerprint();
-    if (existsSync(output) && existsSync(stamp) && readFileSync(stamp, "utf8") === record(source, output)) return false;
-    mkdirSync(cache, { recursive: true });
-    const work = mkdtempSync(join(cache, "types-"));
-    try {
-      const file = join(work, "generated.ts");
-      execFileSync("cargo", ["test", "--locked", "--quiet", "-p", "orchard-page", "--lib", "--", "--nocapture", "--exact", "types::page::the_page_has_the_types_of_the_host"], {
-        cwd: root, stdio: ["ignore", "pipe", "inherit"],
-        env: { ...process.env, ORCHARD_TYPES_INPUT: source, ORCHARD_WRITE_TYPES: "1", ORCHARD_TYPES_OUTPUT: file },
-      });
-      if (fingerprint() !== source) throw new Error("The Rust sources changed while writing the page contract. Run again.");
-      const made = record(source, file);
-      const changed = !existsSync(output) || made !== record(source, output);
-      if (changed) renameSync(file, output);
-      writeFileSync(join(work, "stamp"), made);
-      renameSync(join(work, "stamp"), stamp);
-      return changed;
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  } catch (error) {
-    rmSync(output, { force: true });
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not generate web/src/api/generated.ts from Rust. ${reason}`, { cause: error });
+    const file = join(work, "generated.ts");
+    execFileSync("cargo", ["test", "--locked", "--quiet", "-p", "orchard-page", "--lib", "--", "--nocapture", "--exact", "types::page::the_page_has_the_types_of_the_host"], {
+      cwd: root, stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, ORCHARD_TYPES_INPUT: source, ORCHARD_WRITE_TYPES: "1", ORCHARD_TYPES_OUTPUT: file },
+    });
+    const made = record(source, file);
+    const changed = !existsSync(output) || made !== record(source, output);
+    writeFileSync(join(work, "stamp"), made);
+    if (fingerprint() !== source) throw new Error("The Rust sources changed while writing the page contract. Run again.");
+    if (changed) renameSync(file, output);
+    renameSync(join(work, "stamp"), stamp);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 }
 
-contract();
+const script = join(root, "web/scripts/contract.ts");
+
+export function contract() {
+  try {
+    mkdirSync(cache, { recursive: true });
+    const args = [join(cache, "contract.lock"), process.execPath, script, "--locked"];
+    if (process.platform === "darwin") execFileSync("lockf", ["-k", ...args], { stdio: "inherit" });
+    else execFileSync("flock", args, { stdio: "inherit" });
+  } catch (error) {
+    throw new Error("Could not generate web/src/api/generated.ts from Rust.", { cause: error });
+  }
+}
+
+if (process.argv[1] === script && process.argv[2] === "--locked") generate();
+else contract();
