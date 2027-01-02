@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+cd "$D/second"
+test "$(git rev-parse HEAD)" = df7a8980d250f507316aae1cbdff4534d417dd72
+test -z "$(git status --porcelain)"
+"$S/grow"
+if "$ROOT/scripts/light" node scripts/check-repo.mjs > "$D/logs/grow-check" 2>&1; then exit 1; fi
+grep 'contracts/waits/cases.json' "$D/logs/grow-check"
+sed -i '/\^contracts/s/"orchard-runner"/"orchard-runner", "orchard-growth"/;s/(core|packs|store)/(core|packs|store|growth)/' scripts/what-to-check.mjs
+sed -i '/crates\/core\/src\/cases.rs/a\    [["crates/growth/src/lib.rs"], some("growth"), []],' scripts/check-repo.mjs
+"$ROOT/scripts/light" node scripts/check-repo.mjs
+git diff scripts/
+git restore -- Cargo.lock Cargo.toml crates/host/Cargo.toml scripts/what-to-check.mjs scripts/check-repo.mjs
+rm -r crates/growth
+rm journeys/growth.rs web/tests/host/growth.spec.ts

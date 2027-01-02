@@ -1,0 +1,66 @@
+#!/bin/bash
+set -eu
+case "$PWD" in "$D/first"|"$D/cargo"|"$D/second") ;; *) exit 1;; esac
+test ! -e crates/growth
+mkdir -p crates/growth/src
+sed -i '/^members = /s/\]$/, "crates\/growth"]/' Cargo.toml
+cat > crates/growth/Cargo.toml <<'TOML'
+[package]
+name = "orchard-growth"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+TOML
+cat > crates/growth/src/lib.rs <<'RS'
+// Decides: nothing
+pub fn first_line(s: &str) -> Option<&str> {
+    s.lines().next()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn strips_the_line_ending() {
+        assert_eq!(super::first_line("one\r\ntwo"), Some("one"));
+    }
+}
+RS
+cat >> crates/host/Cargo.toml <<'TOML'
+
+[[test]]
+name = "growth"
+path = "../../journeys/growth.rs"
+TOML
+cat > journeys/growth.rs <<'RS'
+// Guards leaves: a connected project appears once
+// Runs with: outside
+// In Orchard: no, A local port for the Host
+mod program;
+
+#[test]
+fn a_project_appears_once() {
+    let place = program::Place::new();
+    let host = program::Orchard::start(&place);
+    let project = host.add_project(&place);
+    let all = host.get("/api/projects");
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(all[0]["id"], project);
+}
+RS
+cat > web/tests/host/growth.spec.ts <<'TS'
+// Guards tap: a signed-in owner can reach the repository chooser
+import { useRepository } from "../browser/orchard.ts";
+import { expect, test } from "./orchard.ts";
+
+test("the repository chooser opens", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await expect(page.getByLabel("Repository folder")).toBeVisible();
+});
+TS
+cargo metadata --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu >/dev/null

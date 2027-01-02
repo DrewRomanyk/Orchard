@@ -35,7 +35,7 @@ Bazel reused 0, 4, 2, 3 and 2 of four test targets respectively, in every round.
 
 ## Decision boundary
 
-Only stage one ran. No Host journeys, browser execution, second worktree, remote worker, Mac, CI, actual merge, queue wait, conflict count or runner-minute extrapolation. The full control is the entire tested slice. No estimate of savings against a 20–40 minute queue run follows from this experiment. The competing designs both need explicit handling of non-code inputs. Bazel would also add a second toolchain and dependency graph, Rust build-script settings, test wrappers, runfiles and browser packaging. Keep broader coverage when dependencies are uncertain.
+This first comparison excludes the [stage two follow-up](long/RESULTS.md). It included no Host journeys, browser execution, second worktree, remote worker, Mac, CI, actual merge, queue wait, conflict count or runner-minute extrapolation. The full control is the entire tested slice. No estimate of savings against a 20–40 minute queue run follows from this experiment. The competing designs both need explicit handling of non-code inputs. Bazel would also add a second toolchain and dependency graph, Rust build-script settings, test wrappers, runfiles and browser packaging. Keep broader coverage when dependencies are uncertain.
 
 ## Faults, each tried once per applicable path
 

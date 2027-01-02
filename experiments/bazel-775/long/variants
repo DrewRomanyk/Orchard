@@ -1,0 +1,22 @@
+#!/bin/bash
+set -eu
+export SLOT=second
+cd "$D/second"
+targets=(//:repo //:agents //:restart //:desktop)
+for n in 1 2 3; do
+  for variant in path environment rust; do
+    change=()
+    unset ORCHARD_LAB_PATH
+    case $variant in
+      path) change=("--action_env=ORCHARD_LAB_PATH=$PWD") ;;
+      environment) export ORCHARD_LAB_PATH="$PWD" ;;
+      rust) change=(--@rules_rust//rust/settings:per_crate_rustc_flag=journeys/right-repository.rs@--cfg=orchard_lab) ;;
+    esac
+    export CACHE="$D/probe-$variant-$n"
+    cp -al "$D/cache-$n" "$CACHE"
+    "$S/lock" "$S/clean" >"$D/logs/clean-$variant-$n" 2>&1
+    "$S/timed" "$variant-$n" "$S/bz" build "${change[@]}" "${targets[@]}"
+    grep 'processes:' "$D/logs/$variant-$n"
+    rm -rf "$CACHE"
+  done
+done

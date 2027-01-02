@@ -1,0 +1,42 @@
+#!/bin/bash
+set -eu
+cd "$D/first"
+sed 's/("src", "small", "bz")/("first",)/' "$ROOT/experiments/bazel-775/edit.py" > "$D/edit.py"
+restore() {
+  python3 "$D/edit.py" base
+  "$S/sync"
+}
+trap restore EXIT
+restore
+run() {
+  export LABEL=$1
+  want=$2
+  shift 2
+  rc=0
+  "$S/lock" "$S/bz" test --local_test_jobs=1 --test_output=errors --keep_going --test_env=PATH="$PWD/tools:/usr/bin:/bin" "$@" > "$D/logs/$LABEL" 2>&1 || rc=$?
+  echo "$LABEL $rc"
+  grep -E '^(//:|Executed )' "$D/logs/$LABEL" || true
+  test "$want" = any || test "$rc" = "$want"
+}
+sed -i '
+/^journey("repo"/s/, RUNTIME)/, [f for f in RUNTIME if f != "packs\/engineering\/pack.json"])/
+/^journey("agents"/s/, RUNTIME)/, [f for f in RUNTIME if f != "packs\/orchard\/pack.json"])/
+/^journey("restart"/s/, RUNTIME)/, [f for f in RUNTIME if f != "extensions\/run-checks\/main.mjs"])/
+/^desktop("desktop"/s/, PAGE_DATA)/, [f for f in PAGE_DATA if f != "web\/tests\/host\/proxy.ts"])/
+' BUILD.bazel
+run missing any --nocache_test_results //:repo //:agents //:restart //:desktop
+restore
+run initial-slice 0 //:talk //:core //:store //:scan
+for edit in bad-web bad-web-again bad-contract contract web both scan bad-migration delete; do
+  python3 "$D/edit.py" "${edit%-again}"
+  case "$edit" in
+    bad-web) run "$edit" 3 //:talk //:repo //:agents //:restart //:desktop ;;
+    contract|web) run "$edit" 0 //:talk ;;
+    scan) run "$edit" 3 //:scan ;;
+    bad-migration) run "$edit" 3 //:store //:scan ;;
+    delete) run "$edit" 1 //:core ;;
+    *) run "$edit" 3 //:talk ;;
+  esac
+done
+restore
+run restored 0 --nocache_test_results //:talk //:core //:store //:scan //:repo //:agents //:restart //:desktop

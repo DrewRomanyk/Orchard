@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+while true; do
+  if [ -e "$HOME/.cache/orchard/lane/last-group" ] || [ -e "$D/pause" ]; then sleep 4; continue; fi
+  test "$(df --output=used -BG / | tail -1 | tr -d ' G')" -lt 274
+  rc=0
+  flock -n -E 75 -o "$HOME/.cache/orchard/heavy.lock" nice -n 10 "$@" || rc=$?
+  if [ "$rc" != 75 ]; then exit "$rc"; fi
+  sleep 2
+done

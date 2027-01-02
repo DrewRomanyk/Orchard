@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+cd "$D/first"
+test -e "$D/.lab"
+trap '"$S/sync"' EXIT
+names() {
+  sed -n 's/^ *("\([^"]*\)", include_bytes!.*/\1/p' "$@" | LC_ALL=C sort
+}
+names "$D"/cargo/target/debug/build/orchard-host-*/out/demo.rs > "$D/logs/cargo-demo"
+test "$(wc -l < "$D/logs/cargo-demo")" = 94
+names bazel-bin/gen/demo.rs > "$D/logs/normal-demo"
+cmp "$D/logs/cargo-demo" "$D/logs/normal-demo"
+cmp bazel-bin/web/src/api/generated.ts "$ROOT/web/src/api/generated.ts"
+sed -i '/^DEMO = /s/\])$/], exclude = ["crates\/host\/demo\/story.json"])/' BUILD.bazel
+"$S/timed" missing-demo "$S/bz" build //:lists
+names bazel-bin/gen/demo.rs > "$D/logs/short-demo"
+test "$(comm -23 "$D/logs/cargo-demo" "$D/logs/short-demo")" = story.json
+"$S/sync"
+"$S/timed" restored-demo "$S/bz" build //:lists
+cmp "$D/logs/cargo-demo" <(names bazel-bin/gen/demo.rs)

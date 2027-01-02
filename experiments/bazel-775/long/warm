@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+cd "$D/first"
+export CACHE="$D/cache-3"
+for n in 1 2 3; do
+  for case in repo agents restart desktop; do
+    "$S/timed" "warm-$case-$n" "$S/bz" test --nocache_test_results --test_output=errors "//:$case"
+    grep -q 'Executed 1 out of 1 test' "$D/logs/warm-$case-$n"
+  done
+done

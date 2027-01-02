@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+base=df7a8980d250f507316aae1cbdff4534d417dd72
+cd "$(dirname "$0")"
+from=$PWD
+cd "$(git rev-parse --show-toplevel)"
+export ROOT=$PWD CARGO_BUILD_JOBS=4 RUSTUP_TOOLCHAIN=1.95.0
+git rev-parse --verify "$base^{commit}" >/dev/null
+D=$(mktemp -d "$HOME/orchard775b.XXXXXXXX")
+export D S="$D/setup"
+echo "Lab directory $D"
+touch "$D/.lab"
+mkdir -p "$D"/{bin,logs,homes/third/source/project} "$HOME/.cache/orchard"
+cp "$(command -v bazel)" "$D/bin/bazel"
+cp -r "$from" "$S"
+cp "$from"/../{BUILD.bazel,MODULE.bazel,talk.sh,isolated.sh} "$S/"
+sed -i '1s/"rust_library"/"rust_binary", "rust_library"/' "$S/BUILD.bazel"
+sed -i '/^    manifests = /s/\],$/, "\/\/:crates\/runner\/Cargo.toml", "\/\/:crates\/packs\/Cargo.toml"],/' "$S/MODULE.bazel"
+cleanup() {
+  cd "$ROOT"
+  for SLOT in first second third; do
+    export SLOT
+    work="$D/$SLOT"
+    if [ "$SLOT" = third ]; then work="$D/homes/third/source/project"; fi
+    if [ -d "$D/out-$SLOT" ]; then (cd "$work" && "$S/clean" shutdown) || return 1; fi
+    if [ "$SLOT" != third ] && [ -e "$work/.git" ]; then git worktree remove --force "$work"; fi
+  done
+  for path in "$D"/{cargo,cache*,third-*,downloads,bin,homes,out-*,probe-*}; do
+    if [ -d "$path" ]; then find "$path" -type d -exec chmod u+w {} +; rm -rf "$path"; fi
+  done
+}
+trap cleanup EXIT
+for work in first second; do git worktree add -q --detach "$D/$work" "$base"; done
+mkdir "$D/cargo"
+for work in "$D/cargo" "$D/homes/third/source/project"; do git archive "$base" | tar xf - -C "$work"; done
+"$S/check-growth"
+for work in cargo first; do "$S/lock" pnpm --dir "$D/$work/web" install --offline --frozen-lockfile; done
+for work in "$D/first" "$D/second" "$D/homes/third/source/project"; do
+  (cd "$work"; "$S/prep"; "$S/sync"
+   if [ "$work" = "$D/first" ]; then "$S/lock" "$S/assets"; else cp "$D/first"/tools/*.tar tools/; fi)
+done
+"$S/lock" "$S/control" build > "$D/logs/control-build" 2>&1
+"$S/controls"
+(cd "$D/first"; LABEL=seed "$S/timed" seed "$S/bz" build //:repo //:agents //:restart //:desktop)
+"$S/prime"
+"$S/rounds" 1 2 3
+"$S/warm"
+"$S/variants"
+"$S/demo"
+"$S/faults"
+"$S/growth"
+python3 "$S/count.py"
+python3 "$S/results.py"

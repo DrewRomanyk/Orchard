@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+cd "$D/cargo"
+"$S/grow"
+"$S/timed" current-growth "$S/control" growth
+cd "$D/first"
+"$S/grow"
+python3 "$S/generate.py" >>BUILD.bazel
+grep -q "^library(\"growth\", " BUILD.bazel
+cat >>BUILD.bazel <<'BZL'
+journey("growth_journey", "growth", "a_project_appears_once", HOST_DEPS, RUNTIME)
+desktop("growth_desktop", "growth", PAGE_DATA)
+BZL
+"$S/timed" growth "$S/bz" test --nocache_test_results --local_test_jobs=1 --test_output=errors //:growth_unit //:growth_journey //:growth_desktop

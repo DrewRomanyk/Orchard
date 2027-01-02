@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+cd "$D/cargo"
+export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" CARGO_NET_OFFLINE=true PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+export HOME="$D/homes/cargo"
+mkdir -p "$HOME/.cache/orchard"
+nodehome="$HOME/.local/share/mise/installs/node/22/bin"
+mkdir -p "$nodehome"
+test -f "$nodehome/node" || cp "$(command -v node)" "$nodehome/node"
+export PATH="$nodehome:$PATH"
+args=(-p orchard-host --test right-repository --test one-agent-per-phase --test killed-host)
+case $1 in
+  growth) cargo test --locked -p orchard-growth --lib; cargo test --locked -p orchard-host --test growth; cd web; exec node node_modules/@playwright/test/cli.js test --config playwright.host.config.ts --workers=1 --project=desktop tests/host/growth.spec.ts ;;
+  build) cargo test --no-run --locked "${args[@]}"; pnpm --dir web exec vite build ;;
+  desktop) cd web; exec node node_modules/@playwright/test/cli.js test --config playwright.host.config.ts --workers=1 --project=desktop tests/host/main-path.spec.ts ;;
+  *) file=$(sed -n "s/^journey(\"$1\", \"\([^\"]*\)\", \"\([^\"]*\)\".*/journeys\/\1.rs \2/p" "$S/extra")
+     test -n "$file"
+     exec node scripts/rust-tests.mjs --at-once 1 --only "$file" -- "${args[@]}" ;;
+esac

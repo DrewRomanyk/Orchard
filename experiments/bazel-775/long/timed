@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+log="$D/logs/$1"
+export LABEL=$1
+shift
+"$S/lock" /usr/bin/time -f %e -o "$log.time" "$@" >"$log" 2>&1 || {
+  tail -18 "$log" | cut -c1-220
+  exit 1
+}
+echo "$LABEL $(cat "$log.time")"

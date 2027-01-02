@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+targets=(//:repo //:agents //:restart //:desktop)
+for n in "${@:-1}"; do
+  export CACHE="$D/cache-$n"
+  test ! -e "$CACHE"
+  for SLOT in first second third; do
+    export SLOT
+    cd "$D"
+    if [ "$SLOT" = third ]; then cd homes/third/source/project; else cd "$SLOT"; fi
+    "$S/lock" "$S/clean" > "$D/logs/clean-$SLOT-$n" 2>&1
+    if [ "$SLOT" = third ]; then export CACHE="$D/third-$n"; fi
+    "$S/timed" "build-$SLOT-$n" "$S/bz" build "${targets[@]}"
+    if [ "$SLOT" = first ]; then cp -al "$CACHE" "$D/third-$n"; fi
+    "$S/timed" "test-$SLOT-$n" "$S/bz" test --nocache_test_results --local_test_jobs=1 --test_output=errors "${targets[@]}"
+    grep -q 'Executed 4 out of 4 tests: 4 tests pass' "$D/logs/test-$SLOT-$n"
+  done
+done

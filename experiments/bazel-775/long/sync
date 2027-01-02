@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+test -e "$D/.lab"
+case "$PWD" in "$D/first"|"$D/second"|"$D/homes/third/source/project") ;; *) exit 1;; esac
+mkdir -p tools
+[ -e tools/node ] || cp "$(command -v node)" tools/node
+[ -e tools/git ] || cp "$(command -v git)" tools/git
+cp "$S"/{long.bzl,run-long.sh} .
+{ echo 'load(":long.bzl", "desktop", "journey", "library")'; cat "$S/BUILD.bazel" "$S/extra"; } > BUILD.bazel

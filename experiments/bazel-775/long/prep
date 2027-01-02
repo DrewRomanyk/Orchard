@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+test -e "$D/.lab"
+case "$PWD" in "$D/first"|"$D/second"|"$D/homes/third/source/project") ;; *) exit 1;; esac
+# Only the Linux graph. The Mac-only git dependency makes the offline splice fetch sysinfo.
+sed -i '/^\[target.*macos/,/^\[dev-dependencies\]/{ /^\[dev-dependencies\]/!d; }' crates/runner/Cargo.toml
+cargo metadata --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu >/dev/null
+echo '#![allow(dead_code, unused_imports)]
+mod types;' > crates/host/src/export.rs
+rm -f web/src/api/generated.ts
+cp "$S"/{MODULE.bazel,BUILD.bazel,talk.sh,isolated.sh} .

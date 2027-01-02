@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+cmd=$1; shift
+slot=${SLOT:-first}
+export HOME="$D/homes/$slot"
+mkdir -p "$HOME"
+exec "$D/bin/bazel" --output_user_root="$D/out-$slot" --ignore_all_rc_files --host_jvm_args=-XX:ActiveProcessorCount=4 "$cmd" \
+ --repository_cache="$D/downloads" --disk_cache="${CACHE:-$D/cache}" --jobs=4 --spawn_strategy=linux-sandbox --strategy=TestRunner=linux-sandbox --noshow_progress \
+ --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=1 \
+ --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__libsqlite3-sys@-Copt-level=2 \
+ --build_event_json_file="$D/logs/${LABEL:-dev}.jsonl" "$@"

@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+for SLOT in second third; do
+  export SLOT
+  if [ "$SLOT" = third ]; then cd "$D/homes/third/source/project"; else cd "$D/second"; fi
+  "$S/timed" "prime-$SLOT" "$S/bz" build //:repo //:agents //:restart //:desktop
+done

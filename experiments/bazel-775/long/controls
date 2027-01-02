@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+for n in 1 2 3; do
+  for case in repo agents restart desktop; do
+    "$S/timed" "current-$case-$n" "$S/control" "$case"
+    grep -qE '1 passed' "$D/logs/current-$case-$n"
+  done
+done

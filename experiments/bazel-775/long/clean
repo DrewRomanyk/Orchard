@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+export HOME="$D/homes/$SLOT"
+exec "$D/bin/bazel" --output_user_root="$D/out-$SLOT" --ignore_all_rc_files --host_jvm_args=-XX:ActiveProcessorCount=4 "${1:-clean}"

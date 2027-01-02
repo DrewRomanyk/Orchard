@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+mkdir -p tools
+tar --sort=name --mtime=@0 --owner=0 --group=0 --exclude=.modules.yaml --exclude=.pnpm-workspace-state-v1.json -cf tools/packages.tar -C web node_modules
+tar --sort=name --mtime=@0 --owner=0 --group=0 -cf tools/chrome.tar -C "$HOME/.cache/ms-playwright" chromium_headless_shell-1260

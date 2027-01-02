@@ -1,0 +1,75 @@
+
+library("runner", ["close_fds", "rustix", "serde", "serde_json", "sha2", "signal-hook", "libc"],
+        data = ["crates/runner/src/adapter/antigravity-hook.sh"])
+library("packs", ["serde", "serde_json", "rustix"], extra = [":orchard_core"])
+
+HOST_DEPS = [":orchard_core", ":orchard_packs", ":orchard_runner", ":orchard_store"] + [
+    "@crates//:" + d
+    for d in ["axum", "emojis", "futures-util", "getrandom", "hmac", "http-body-util",
+              "hyper", "hyper-util", "rustix", "serde", "serde_json", "sha2", "tokio", "toml"]
+]
+DEMO = glob(["crates/host/demo/**"])
+rust_binary(
+    name = "build_demo",
+    crate_root = "crates/host/build.rs",
+    srcs = ["crates/host/build.rs"],
+    edition = "2024",
+)
+genrule(
+    name = "lists",
+    srcs = [":build_demo"] + DEMO,
+    outs = ["gen/demo.rs", "gen/web.rs"],
+    cmd = """
+      root=$$PWD
+      export OUT_DIR=$$root/$(RULEDIR)/gen PROFILE=debug
+      mkdir -p stage/crates/host
+      cp -LR crates/host/demo stage/crates/host/
+      (cd stage/crates/host && $$root/$(location :build_demo))
+      sed -i -E 's@include_bytes!\\(".*/crates/host/demo/@include_bytes!("../crates/host/demo/@g' $$OUT_DIR/demo.rs
+      test "$$(grep -c include_bytes $$OUT_DIR/demo.rs)" = "$$(find stage/crates/host/demo -type f | wc -l)"
+    """,
+)
+library("host", [], extra = HOST_DEPS,
+        env = {"OUT_DIR": "$${pwd}/$(BINDIR)/gen"},
+        data = [":lists", "crates/host/src/panel/first.js", "crates/host/src/panel/policy.txt"] +
+               glob(["contracts/**/*.json", "kinds/**"]) + DEMO)
+rust_binary(
+    name = "orchard",
+    srcs = ["crates/host/src/main.rs"],
+    edition = "2024",
+    version = "0.1.0",
+    rustc_env = {"CARGO_MANIFEST_DIR": "crates/host"},
+    rustc_flags = FLAGS,
+    deps = HOST_DEPS + [":orchard_host"],
+)
+RUNTIME = [":orchard", "tools/node", "tools/git"] + glob(["packs/**", "extensions/run-checks/**"])
+journey("repo", "right-repository", "the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing", HOST_DEPS, RUNTIME)
+journey("agents", "one-agent-per-phase", "the_agent_of_a_phase_goes_on_with_its_next_step", HOST_DEPS, RUNTIME)
+journey("restart", "killed-host", "an_edit_that_is_cut_short_is_neither_lost_nor_made_up", HOST_DEPS, RUNTIME)
+
+WEB = glob(["web/src/**", "web/public/**", "web/scripts/**", "web/mock/**"]) + [
+    "web/package.json", "web/pnpm-lock.yaml", "web/tsconfig.json", "web/index.html",
+    "web/vite.config.ts", ":generate", "tools/packages.tar", "tools/node",
+]
+genrule(
+    name = "page",
+    testonly = True,
+    srcs = WEB,
+    outs = ["page.tar"],
+    cmd = """
+      root=$$PWD
+      mkdir -p stage
+      cp -LR web stage/
+      cp $(location :generate) stage/web/src/api/generated.ts
+      tar xf tools/packages.tar -C stage/web
+      (cd stage/web && PATH=$$root/tools:/usr/bin:/bin node node_modules/vite/bin/vite.js build)
+      tar --sort=name --mtime=@0 --owner=0 --group=0 -cf $@ -C stage/web dist
+    """,
+)
+PAGE_DATA = RUNTIME + [f for f in WEB if f != "tools/node"] + [
+    ":page", "tools/chrome.tar", "web/tests/browser/orchard.ts",
+    "web/tests/host/orchard.ts", "web/tests/host/proxy.ts",
+    "web/tests/host/prepared.ts", "web/playwright.config.ts", "web/playwright.host.config.ts",
+    "crates/host/src/panel/policy.txt", "crates/host/src/panel/first.js",
+] + glob(["kinds/**"])
+desktop("desktop", "main-path", PAGE_DATA)
