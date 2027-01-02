@@ -2981,7 +2981,14 @@ fn every_tap_at_a_moved_flag_finishes_now_or_changes_nothing() {
         let one = rollout(&host, &task);
         let tap = tap_on(&one, does);
         match does {
-            "pause" => assert_eq!(host.tap(&path, &tap)["rollouts"][0]["paused"], true),
+            "pause" => {
+                assert_eq!(host.tap(&path, &tap)["rollouts"][0]["paused"], true);
+                // Pause starts a look that resets the step's clock. Compare the next tap after it.
+                until_seen(&host, &task, |one| {
+                    one["paused"] == true
+                        && shop.place.number("SELECT turn > paused FROM rollouts") == Some(1)
+                });
+            }
             "go_on" | "yes" => {
                 if does == "yes" {
                     assert!(text(&one["asks"]["yes"]).contains("Begin again"));
