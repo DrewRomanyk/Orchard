@@ -92,8 +92,9 @@ test("two readers of a fresh checkout share one export", async t => {
   assert.equal(readFileSync(path("calls"), "utf8"), "run\n");
 });
 
-test("Vite restarts if another process has already published the change", async t => {
-  const { path, limit, output, run } = checkout(t);
+async function watch(t: TestContext) {
+  const files = checkout(t);
+  const { path, run } = files;
   for (const file of ["vite.config.ts", "scripts/look.ts", "scripts/tailwind.ts"]) {
     cpSync(new URL("../../" + file, import.meta.url), path("web/" + file));
   }
@@ -105,11 +106,33 @@ test("Vite restarts if another process has already published the change", async 
   let restarts = 0;
   plugins.find((plugin: { name: string }) => plugin.name === "orchard-contract")
     .configureServer({ watcher, restart: () => restarts++ });
+  return { ...files, watcher, restarts: () => restarts };
+}
+
+test("Vite restarts if another process has already published the change", async t => {
+  const { path, limit, output, run, watcher, restarts } = await watch(t);
   watcher.emit("all", "change", output);
-  assert.equal(restarts, 0);
+  assert.equal(restarts(), 0);
   writeFileSync(path(limit), "two");
   run();
   watcher.emit("all", "change", path(limit));
   watcher.emit("all", "change", output);
-  assert.equal(restarts, 1);
+  assert.equal(restarts(), 1);
+});
+
+test("Vite regenerates changed inputs and missing output through a symlinked checkout", async t => {
+  const { path, types, output, options, read, watcher, restarts } = await watch(t);
+  symlinkSync(path("."), path("alias"), "dir");
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  process.env.PATH = options.env.PATH;
+
+  writeFileSync(path(types), "other");
+  watcher.emit("all", "change", path("alias/" + types));
+  assert.equal(read(), "otherone");
+  assert.equal(restarts(), 1);
+  rmSync(output);
+  watcher.emit("all", "unlink", path("alias/web/src/api/generated.ts"));
+  assert.equal(read(), "otherone");
+  assert.equal(restarts(), 1);
 });

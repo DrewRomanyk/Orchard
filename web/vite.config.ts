@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, runnerImport, type UserConfig } from "vite";
 import { contract, inputs, output } from "./scripts/contract.ts";
@@ -9,6 +10,17 @@ import { tailwind } from "./scripts/tailwind.ts";
 // look up, so the proxy connects to this computer and speaks as a page of that address.
 const host = new URL(process.env.ORCHARD_HOST ?? "http://orchard.localhost:4777");
 const path = (name: string) => fileURLToPath(new URL(name, import.meta.url));
+
+// An unlink can arrive after even the parent directory has gone.
+function canonical(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch (error) {
+    const parent = dirname(file);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === file) return file;
+    return join(canonical(parent), basename(file));
+  }
+}
 
 export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // The page with every component. The development server has it at /components/. A build has it only
@@ -23,9 +35,12 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       {
         name: "orchard-contract",
         configureServer(server) {
+          const sources = inputs.map(canonical);
+          const generated = canonical(output);
           server.watcher.add(inputs);
-          server.watcher.on("all", (_, file) => {
-            if (file !== output && !inputs.some(input => file === input || file.startsWith(input + "/"))) return;
+          server.watcher.on("all", (_, eventPath) => {
+            const file = canonical(eventPath);
+            if (file !== generated && !sources.some(input => file === input || file.startsWith(input + "/"))) return;
             contract();
             const current = readFileSync(output, "utf8");
             if (current === loaded) return;
