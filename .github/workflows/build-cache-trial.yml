@@ -1,0 +1,131 @@
+name: Build cache trial
+on:
+  push:
+    branches: [o/build-cache-trial]
+permissions:
+  contents: read
+cache-mode: none
+concurrency:
+  group: orchard-build-cache-trial
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  DIVISION: group
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  RUST_TEST_THREADS: "2"
+  TRIAL: orchard-build-cache-trial-v1-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+  BASE: df7a8980d250f507316aae1cbdff4534d417dd72
+
+jobs:
+  seed:
+    if: github.repository == 'Zulbi-Labs/Orchard' && github.ref == 'refs/heads/o/build-cache-trial'
+    runs-on: ubuntu-24.04
+    cache-mode: write-only
+    timeout-minutes: 35
+    outputs:
+      a: ${{ steps.archive.outputs.a }}
+      b: ${{ steps.archive.outputs.b }}
+    strategy:
+      matrix:
+        mode: [a, b]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - &checkout
+        name: Check for the queue and pin the workload
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          git init -q
+          git remote add origin https://github.com/Zulbi-Labs/Orchard.git
+          refs=$(timeout 25 git ls-remote --heads origin 'gh-readonly-queue/main/*')
+          if [[ -n "$refs" ]]; then echo "The merge queue goes first"; exit 1; fi
+          git fetch -q --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          git diff --exit-code "$BASE" HEAD -- . ':!experiments/build-cache' ':!.github/workflows/build-cache-trial.yml'
+          git update-ref refs/remotes/origin/main "$(git rev-parse "$BASE^1")"
+      - &setup
+        name: Queue tools and packages
+        run: |
+          scripts/github/ready.sh room
+          "$HOME/.local/bin/mise" exec -- pnpm --dir web install --frozen-lockfile
+          if [[ "${MODE:-}" == b ]]; then echo CARGO_INCREMENTAL=1 >> "$GITHUB_ENV"; fi
+      - &build
+        name: Build and pack
+        run: mise exec -- node experiments/build-cache/trial.mjs build
+      - id: archive
+        name: Remove workspace products and fingerprint the archive
+        continue-on-error: true
+        run: mise exec -- node experiments/build-cache/trial.mjs archive
+      - name: Seed this attempt only
+        if: steps.archive.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trial.tar
+          key: ${{ env.TRIAL }}-${{ matrix.mode }}
+
+  build:
+    needs: seed
+    runs-on: ubuntu-24.04
+    cache-mode: read
+    timeout-minutes: 40
+    strategy:
+      max-parallel: 6
+      matrix:
+        edit: [store, host, web]
+        sample: [1, 2, 3]
+        case: [today, a-cold, a-warm, b-cold, b-warm]
+    env:
+      MODE: ${{ startsWith(matrix.case, 'b-') && 'b' || startsWith(matrix.case, 'a-') && 'a' || 'today' }}
+      EDIT: ${{ matrix.edit }}
+      SAMPLE: ${{ matrix.sample }}
+      CASE: ${{ matrix.case }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Change one source file
+        run: mise exec -- node experiments/build-cache/trial.mjs edit
+      - name: Restore or measure an intentional miss
+        id: read
+        if: matrix.case != 'today'
+        continue-on-error: true
+        timeout-minutes: 4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trial.tar
+          key: ${{ env.TRIAL }}-${{ endsWith(matrix.case, '-warm') && env.MODE || matrix.case }}
+      - name: Verify before unpacking
+        env:
+          DIGEST: ${{ needs.seed.outputs[env.MODE] }}
+          HIT: ${{ steps.read.outputs.cache-hit }}
+        run: mise exec -- node experiments/build-cache/trial.mjs restore
+      - *build
+
+  split:
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 17
+      matrix:
+        edit: [store, host, web]
+        part: ["rust:1/12", "rust:2/12", "rust:3/12", "rust:4/12", "rust:5/12", "rust:6/12",
+               "rust:7/12", "rust:8/12", "rust:9/12", "rust:10/12", "rust:11/12", "rust:12/12",
+               "host:1/5", "host:2/5", "host:3/5", "host:4/5", "host:5/5"]
+    env:
+      EDIT: ${{ matrix.edit }}
+      PART: ${{ matrix.part }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Change one source file
+        run: mise exec -- node experiments/build-cache/trial.mjs edit
+      # Each runner builds locally so there is no downloadable product, even within this run.
+      - *build
+      - name: Three paired replays of the queue workload
+        run: mise exec -- node experiments/build-cache/trial.mjs split
