@@ -1857,6 +1857,16 @@ finish
                         == Some(1)
                 });
             }
+            if matches!(stop, Some("budget_spent" | "budget_not_set")) {
+                until("the second referral and its look are saved", || {
+                    place.number(
+                        "SELECT count(*) FROM review_referrals r
+                         JOIN artifact_news n ON n.space=r.space AND n.seq=r.seq
+                         JOIN artifacts a ON a.space=n.space AND a.id=n.artifact
+                         WHERE r.thread='thread-1' AND r.waiting IS NULL AND a.kept=a.looks",
+                    ) == Some(1)
+                });
+            }
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
             if why == "tries" {
