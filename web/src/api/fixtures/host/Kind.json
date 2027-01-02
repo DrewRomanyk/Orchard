@@ -576,8 +576,8 @@
     "reaches": [
       "Reads and writes the files that you name, and nothing else."
     ],
-    "service": "Example",
     "rename": "Rename kind.json to artifact-type.json.",
+    "service": "Example",
     "settings": [
       {
         "from": "everywhere",
