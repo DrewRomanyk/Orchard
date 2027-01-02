@@ -14,24 +14,11 @@ test.use({ demo: true });
 async function add(page: Page, link: string) {
   const field = page.getByLabel("Paste a link or a path");
   if (!await field.isVisible()) await more(page, "Add an artifact…");
-  const began = performance.now();
-  const time = () => Math.round(performance.now() - began);
-  page.on("response", (r) => {
-    const { pathname } = new URL(r.url());
-    if (pathname === "/api/artifacts/find" || pathname === "/api/artifacts/would") console.log(pathname, r.status(), time());
-  });
   await field.fill(link);
-  console.log("before lookup", time(), await page.evaluate(() => {
-    const text = document.body.textContent!;
-    return [text.length, text.split(" · ").length - 1, text.split("\n").reduce((a, b) => Math.max(a, b.length), 0)];
-  }));
   await page.getByRole("button", { name: "Look what it is" }).click();
-  console.log("clicked", time());
-  // Only the merge rule can run on the new link without another tap.
-  await expect(page.getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
-  console.log("page match", time());
-  await expect(page.getByRole("region", { name: "What linking allows" }).getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
-  console.log("region match", time());
+  // A page-wide match backtracks over every task separator and blocks the browser while the answer arrives.
+  const permissions = page.getByRole("region", { name: "What linking allows" });
+  await expect(permissions.getByText(/^(ridgeline-web · \S+ “Show free places before signing in”) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\.$/)).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 
