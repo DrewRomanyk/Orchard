@@ -655,6 +655,36 @@ impl Store {
         waits(&mut *self.0.begin().await?, space, task, false).await
     }
 
+    /// Read the end of a wait and permission to continue in one snapshot. Only candidates
+    /// for dispatch have a disposition, and the Host may still find a reason to refuse.
+    pub async fn waits_on_page(
+        &self,
+        space: &str,
+        task: &str,
+    ) -> Result<Vec<(NewsWaitView, Option<Disposition>)>> {
+        let mut tx = self.0.begin().await?;
+        let waits = waits(&mut tx, space, Some(task), false).await?;
+        let mut decisions = BTreeMap::new();
+        if waits
+            .iter()
+            .any(|wait| wait.ended.is_some() && wait.why.is_none())
+        {
+            for one in awaited(&mut tx, space, None).await? {
+                if one.task == task {
+                    let answer = on_news(&mut tx, space, &one).await?;
+                    decisions.insert(one.phase, answer);
+                }
+            }
+        }
+        Ok(waits
+            .into_iter()
+            .map(|wait| {
+                let answer = decisions.remove(&wait.phase);
+                (wait, answer)
+            })
+            .collect())
+    }
+
     /// Counts and oldest times for the same events as the task page.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
         self.news_for_owner_except(space, &[]).await
@@ -694,8 +724,8 @@ impl Store {
         rows.iter().map(read).collect()
     }
 
-    /// The phases that may go on now without a tap. The Host continues each with
-    /// [`Store::continue_awaited`], which looks at everything again.
+    /// Candidates for the Host to check. Account policy and the need for a person still
+    /// apply, and [`Store::continue_awaited`] checks again at handoff.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
         awaited(&mut *self.0.begin().await?, space, None).await
     }
@@ -710,9 +740,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let mut all = vec![];
         for one in awaited(&mut tx, space, Some(project)).await? {
-            let policy = stored_policy(&mut tx, space, &one.account).await?;
-            let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
-            if may == Some(Disposition::EligibleForDispatch) && one.needs.is_none() {
+            if on_news(&mut tx, space, &one).await? == Disposition::EligibleForDispatch {
                 all.push(one);
             }
         }
@@ -916,7 +944,19 @@ pub(crate) async fn others_ask(
     Ok(())
 }
 
-/// The phases whose news came and that nothing else holds back. With `paused` those of this project
+async fn on_news(tx: &mut SqliteConnection, space: &str, one: &ToContinue) -> Result<Disposition> {
+    let pace = if one.needs.is_some() {
+        Pace::NeedsPerson
+    } else {
+        Pace::Runs
+    };
+    let policy = stored_policy(tx, space, &one.account).await?;
+    Ok(policy.map_or(Disposition::Block, |policy| {
+        policy.evaluate(Trigger::Awaited, pace)
+    }))
+}
+
+/// Candidates whose news came, before checking permission. With `paused` those of this project
 /// that its pause holds, else those that no pause does.
 async fn awaited(
     tx: &mut SqliteConnection,
