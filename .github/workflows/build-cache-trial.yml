@@ -74,7 +74,7 @@ jobs:
     cache-mode: read
     timeout-minutes: 40
     strategy:
-      max-parallel: 6
+      max-parallel: 5
       matrix:
         edit: [store, host, web]
         sample: [1, 2, 3]
@@ -104,28 +104,3 @@ jobs:
           HIT: ${{ steps.read.outputs.cache-hit }}
         run: mise exec -- node experiments/build-cache/trial.mjs restore
       - *build
-
-  split:
-    needs: seed
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 17
-      matrix:
-        edit: [store, host, web]
-        part: ["rust:1/12", "rust:2/12", "rust:3/12", "rust:4/12", "rust:5/12", "rust:6/12",
-               "rust:7/12", "rust:8/12", "rust:9/12", "rust:10/12", "rust:11/12", "rust:12/12",
-               "host:1/5", "host:2/5", "host:3/5", "host:4/5", "host:5/5"]
-    env:
-      EDIT: ${{ matrix.edit }}
-      PART: ${{ matrix.part }}
-    steps:
-      - *checkout
-      - *setup
-      - name: Change one source file
-        run: mise exec -- node experiments/build-cache/trial.mjs edit
-      # Each runner builds locally so there is no downloadable product, even within this run.
-      - *build
-      - name: Three paired replays of the queue workload
-        run: mise exec -- node experiments/build-cache/trial.mjs split
