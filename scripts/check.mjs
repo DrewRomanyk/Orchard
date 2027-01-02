@@ -30,7 +30,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { remainingPages } from "./github/repetitions.mjs";
+import { cleanPages, remainingPages } from "./github/repetitions.mjs";
 import { layout } from "./github/divisions.mjs";
 import { isDivided, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
@@ -174,7 +174,7 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
-const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, DIVISION: selected, VERIFIED, ...outside } = process.env;
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, DIVISION: selected, VERIFIED, PROFILE, COMPARE, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
@@ -215,16 +215,17 @@ const allPrograms = packages.flatMap(({ name, targets }) => targets.filter(hasTe
   .map(target => ({ crate: name, target: target.name, kind: target.kind[0], source: relative(cwd, target.src_path) })));
 const chosenPrograms = parts => parts.flatMap(one => ["--only", one.name]);
 
+const profile = flags.row && PROFILE, repeatCount = profile ? 20 : 5;
 const verified = new Set(flags.row && VERIFIED ? JSON.parse(VERIFIED) : []);
 const repeats = { rust: [], pages: [] };
 if (isBranch || flags.row || flags.joint && !flags.mac) {
-  since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
+  since ??= profile && COMPARE || ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const changed = flags.row ? changedFiles(cwd, since) : files;
   const some = isBranch || flags.row ? changed.map(file => ({ file, rust: changedRustTests(cwd, packages, [since], file), page: changedPageTests(cwd, [since], file), each: eachChanged(cwd, packages, [since], file) }))
     : repeatsOfJoining(cwd, packages, since, flags.repeated ? JSON.parse(readFileSync(flags.repeated, "utf8")) : [], changedFiles(cwd, since));
   for (const { file, rust, page, each } of some) {
-    if (rust.length > 0) repeats.rust.push({ file, tests: rust, times: 5, each });
-    if (page.length > 0) repeats.pages.push({ file, tests: page, times: 10, each });
+    if (rust.length > 0) repeats.rust.push({ file, tests: rust, times: repeatCount, each });
+    if (page.length > 0) repeats.pages.push({ file, tests: page, times: profile ? 20 : 10, each });
   }
   const missed = some.filter(one => one.missed?.length > 0), isWholeFile = place => /(\.ts|\*)$/.test(place);
   if (missed.length > 0) {
@@ -235,12 +236,12 @@ if (isBranch || flags.row || flags.joint && !flags.mac) {
 }
 const repeatRust = (after, which) => {
   if (repeats.rust.length === 0) return;
-  const name = "Rust: new and changed tests, 5 times";
-  const only = parts => rustTests(name, "--times", "5", ...(verified.size ? ["--verified", VERIFIED] : []), ...repeats.rust.filter(one => parts.some(({ file }) => file === one.file)).flatMap(one => one.tests).flatMap(one => ["--only", one]), "--", ...which);
+  const name = `Rust: new and changed tests, ${repeatCount} times`;
+  const only = parts => rustTests(name, "--times", String(repeatCount), ...(verified.size ? ["--verified", VERIFIED] : []), ...repeats.rust.filter(one => parts.some(({ file }) => file === one.file)).flatMap(one => one.tests).flatMap(one => ["--only", one]), "--", ...which);
   const wants = flags.quick && changedOfRust().map(one => ({ ...one, rank: worth(one) }));
   const parts = repeats.rust.map(one => ({ ...repeated(one), sources: one.tests.map(test => test.split(" ")[0]) }));
   step(name, wants ? rustTests(name, "--times", "5", ...wants.flatMap(one => ["--only", one.what]), "--", ...which) : only(parts),
-    { after, alone: true, last: flags.quick, parts, only, repeats: 5, ...(wants && { budget: { wants } }) });
+    { after, alone: true, last: flags.quick, parts, only, repeats: repeatCount, ...(wants && { budget: { wants } }) });
 };
 /** What --only needs for the tests of Rust that this branch changed, each by itself and then the files of which all did. */
 const changedOfRust = () => [...repeats.rust.flatMap(one => one.each).toSorted(byHow).map(({ place, how }) => ({ what: place, how })), ...repeats.rust.flatMap(one => one.tests).filter(what => what.endsWith("*")).map(what => ({ what }))];
@@ -448,6 +449,14 @@ if (!flags.list && !flags.plan && (need.web || flags.browser || always.length + 
   process.exit(1);
 }
 
+if (profile && profile !== "all") {
+  const include = new Set(profile.split(","));
+  for (const one of steps) if (!include.has(kindOf(one.name))) {
+    if (one.repeats) throw new Error("The selection missed " + one.name);
+    leftOut.push(one.name);
+  }
+  steps.splice(0, steps.length, ...steps.filter(one => include.has(kindOf(one.name))));
+}
 const rank = one => one.isBrief ? 0 : one.last ? 2 : 1;
 steps.sort((a, b) => rank(a) - rank(b));
 const usesPage = one => isOfPages(one) || one.isPlaywright || one.parts.some(part => part.program);
@@ -642,6 +651,7 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
+  if (profile && one.repeats === 20 && !cleanPages(said)) Object.assign(one, { is: "FAIL", wrong: "A changed test did not pass every time" });
   if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage), skipped: ran.filter(item => item.skipped).map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
@@ -1048,7 +1058,7 @@ function end(failures) {
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `merge.mjs` reads this line, so that nobody takes one of them for another.
-  const what = flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
+  const what = profile ? "the affected checks" : flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
   console.log(`\nWhat ran: ${what}, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();
@@ -1082,7 +1092,7 @@ function write(what, failures) {
 /** For github/parts.mjs, which joins it with the other parts. */
 function tell(what, failures) {
   writeFileSync(flags.tell, JSON.stringify({
-    commit: head, since: since ?? head, division, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
+    commit: head, since: since ?? head, division, ...(profile && { profile }), part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
@@ -1109,7 +1119,7 @@ if (flags.plan) {
     const step = steps.find(one => one.name === name);
     return { name, kind: kindOf(name), seconds: secondsOf(step), isRepeat: Boolean(step.last) };
   });
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, steps: planned }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, ...(profile && { profile }), steps: planned }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

@@ -1289,12 +1289,12 @@ function groupOf(head, base = git("rev-parse", "origin/trunk"), tree = git("merg
   return { base_ref: "refs/heads/trunk", base_sha: base, head_sha: commit, head_ref: `refs/heads/gh-readonly-queue/trunk/pr-1-${base}` };
 }
 const queueRun = "https://example.test/somebody/some/actions/runs/8";
-function gate(when, group, jobs = {}) {
+function gate(when, group, jobs = {}, mode = "") {
   const event = join(root, "event"), output = join(root, "output");
   write(event, JSON.stringify(when === "admit" ? { pull_request: group } : { merge_group: group }));
   write(output, "");
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "gate", when], { cwd: repo, encoding: "utf8",
-    env: { ...env(), GITHUB_SHA: group.head_sha, GITHUB_REPOSITORY: "somebody/some", GITHUB_RUN_ID: "8", GITHUB_SERVER_URL: "https://example.test", GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output, JOBS: JSON.stringify(jobs) } });
+    env: { ...env(), MODE: mode, GITHUB_SHA: group.head_sha, GITHUB_REPOSITORY: "somebody/some", GITHUB_RUN_ID: "8", GITHUB_SERVER_URL: "https://example.test", GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output, JOBS: JSON.stringify(jobs) } });
   return { status, said: stdout + stderr, output: readFileSync(output, "utf8") };
 }
 const encoded = failures => Buffer.from(JSON.stringify(failures)).toString("base64");
@@ -1374,11 +1374,29 @@ test("queue requires all guards, an explicit pass on the group and a Mac for sta
   jobs.linux.outputs.state = "error";
   const yes = gate("after", group, jobs);
   assert.equal(yes.status, 0, yes.said);
-  const [linux] = hub().statuses;
-  assert.deepEqual([linux.sha, linux.context, linux.state, linux.target_url], [commit, "Linux at GitHub", "success", queueRun]);
+  assert.deepEqual(hub().statuses.map(one => one.context), ["Mac"], "only a push can give the whole result");
   says(commit, "failure", "Failed: a_guard", { context: "Mac" });
   assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
   assert.match(gate("before", group).said, /red on a Mac/);
+});
+
+test("the live queue pins the jobs at both reads and leaves the whole status for main", () => {
+  const head = pull({ "docs/read.md": "An example.\n" }), group = groupOf(head);
+  for (const dir of ["web/tests/browser", "kinds"]) mkdirSync(join(repo, dir), { recursive: true });
+  const before = gate("before", group, {}, "affected");
+  assert.equal(before.status, 0, before.said);
+  const jobs = passed(group.head_sha);
+  Object.assign(jobs.review.outputs, Object.fromEntries(before.output.trim().split("\n").map(line => line.split(/=(.*)/))));
+  assert.equal(jobs.review.outputs.selection, "lint,small");
+  assert.equal(gate("after", group, jobs, "affected").status, 1);
+  jobs.linux.outputs.selection = "lint,small";
+  const yes = gate("after", group, jobs, "affected");
+  assert.equal(yes.status, 0, yes.said);
+  assert(!hub().statuses.some(one => one.context === "Linux at GitHub"));
+  assert.match(gate("before", group, {}, "full").output, /selection=all/);
+  assert.equal(gate("after", group, jobs, "full").status, 1);
+  jobs.review.outputs.selection = "all";
+  assert.equal(gate("after", group, jobs, "affected").status, 1);
 });
 
 test("queue records the first twenty passes for the keeper and stops at an open issue", () => {

@@ -122,7 +122,7 @@ for (const { name } of empty) console.log(`Not tried: ${name} has no test that r
 const all = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}`, key: `${program.source} ${name}` })));
 // Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
 const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
-const verified = new Set(flags.part && times === 5 && flags.verified ? JSON.parse(flags.verified) : []);
+const verified = new Set(flags.part && [5, 20].includes(times) && flags.verified ? JSON.parse(flags.verified) : []);
 const remaining = verified.size ? all.filter(test => !verified.has(digest(test.key))) : all;
 const mine = flags.part ? share(remaining, readPart(`rust:${flags.part}`), { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
 const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));

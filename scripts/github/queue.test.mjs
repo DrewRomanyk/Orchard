@@ -1,4 +1,4 @@
-// Guards rights: a proposed selection cannot pass a group and a single run cannot excuse missing tests
+// Guards rights: the selection covers the whole chain and a single run cannot excuse missing tests
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -6,10 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keyOfPage } from "../budget.mjs";
+import { isDivided, readPart } from "../divide.mjs";
 import { GROUP } from "../places.mjs";
-import { gaps } from "./parts.mjs";
-import { digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
-import { affected, compare, summarize } from "./shadow.mjs";
+import { complete, fromReports, gaps, partsOf, queueResult } from "./parts.mjs";
+import { repeated, digest, evidence, verified, credits, forGroup, remainingPages } from "./repetitions.mjs";
+import { SHARES } from "./mac.mjs";
+import { affected } from "./affected.mjs";
+import { compare, summarize } from "./shadow.mjs";
 
 const judge = "a".repeat(40), commit = "b".repeat(40), head = "c".repeat(40), tree = "d".repeat(40);
 const key = "journeys/a.rs a", hash = digest(key);
@@ -94,10 +97,10 @@ const normal = { result: "success", outputs: { commit, state: "success", passed:
 const skipped = { result: "skipped", outputs: {} };
 const prefix = "Group on Linux / ";
 function observed(plan) {
-  const jobs = [...plan.run, ...plan.skip, ...plan.mac].map((name, i) => ({ name: (i >= 31 ? "Group on Mac / " : prefix) + name,
+  const jobs = [...plan.run, ...plan.skip, ...plan.mac ? SHARES : []].map((name, i) => ({ name: (i >= 31 ? "Group on Mac / " : prefix) + name,
     run_id: 1, head_sha: commit, status: "completed", conclusion: "success", started_at: "2027-01-01T00:00:00Z",
     completed_at: plan.skip.includes(name) ? "2027-01-01T00:03:00Z" : "2027-01-01T00:01:00Z" }));
-  return { jobs, run: 1, commit, decision: "success", needs: structuredClone({ linux: normal, retry: skipped, mac: plan.mac.length ? normal : skipped, second: skipped }) };
+  return { jobs, run: 1, commit, decision: "success", needs: structuredClone({ linux: normal, retry: skipped, mac: plan.mac ? normal : skipped, second: skipped }) };
 }
 
 test("only known inputs with no strict request can cut jobs, and the platform stays", () => {
@@ -110,7 +113,7 @@ test("only known inputs with no strict request can cut jobs, and the platform st
   for (const area of ["data", "rights", "start"]) assert.deepEqual(affected([docs], [area]).skip, []);
   for (const reason of ["mac", "start"]) {
     const plan = affected([docs], [reason]);
-    assert.equal(plan.mac.length, 5);
+    assert.equal(plan.mac, true);
     const actual = observed(plan);
     assert(compare(plan, actual).comparable);
     actual.needs.mac = skipped;
@@ -167,7 +170,11 @@ test("the observer is after the decision, and only review passes the same eviden
   assert.match(queue, /gate before\n +- name: Verify earlier repeats[^]*CHAIN: \$\{\{ steps.ask.outputs.chain \}\}/);
   assert.equal(queue.split("repetitions: ${{ needs.review.outputs.repetitions }}").length, 3);
   assert.match(queue, /gate "\$WHEN"\n +- name: Compare[^]*continue-on-error: true[^]*shadow.mjs/);
-  assert.match(read("github"), /REPETITIONS: \$\{\{ inputs.repetitions \}\}/);
+  assert.equal(read("github").split("REPETITIONS: ${{ inputs.repetitions || needs.plan.outputs.repetitions }}").length, 3);
+  assert.equal(queue.split("selection: ${{ needs.review.outputs.selection }}").length, 3);
+  assert.equal(queue.split("MODE: ${{ vars.ORCHARD_FULL == 'yes' && 'full' || 'affected' }}").length, 3);
+  assert.doesNotMatch(read("github"), /Passed the whole/);
+  assert.match(read("github"), /if \[ "\$queue" = false \] && \[ "\$DRAFT" = true \]/);
   assert.match(read("try"), /run-name: Try \$\{\{ inputs.commit \}\} in place/);
 });
 
@@ -200,6 +207,7 @@ fi`);
     node(["scripts/rust-tests.mjs", "--part", "1/1", "--times", times, "--verified", JSON.stringify(keys), "--write", "out", "--", "--workspace"]);
     return JSON.parse(readFileSync(join(cwd, "out"))).share;
   };
+  assert.deepEqual(play("20").ran, Array(20).fill(rust + " b"));
   const extra = play("5");
   assert.deepEqual(extra.all, [key, rust + " b"]);
   assert.deepEqual(extra.ran, Array(5).fill(rust + " b"));
@@ -274,4 +282,174 @@ esac`);
   assert.deepEqual(credits(sent, base, sent.tree), []);
   write("gh", "#!/bin/sh\nexit 1");
   assert.equal(review(), "");
+});
+
+test("only a complete PR result on this exact head, tree and base can cover twenty copies", () => {
+  const check = { ...run, path: ".github/workflows/github.yml", head_repository: run.repository, event: "pull_request", head_sha: head,
+    pull_requests: [{ head: { sha: head }, base: { sha: judge } }] };
+  const joined = { ...job, head_sha: head, name: "Result", steps: [{ name: "Join", conclusion: "success" }] };
+  const step = { name: "Rust: new and changed tests, 20 times", is: "pass", share: report.share };
+  const record = one => repeated([{ steps: [{ ...step, ...one }] }], head, tree);
+  const checkLog = (change = {}) => "REPEATED " + JSON.stringify({ ...record(), ...change });
+  const use = (change = {}, result = joined, log = checkLog()) => read({ runs: [], pulls: [{ ...check, ...change }], jobs: () => [result], log: () => log });
+  assert.deepEqual(credits(use(), commit, tree), [hash]);
+  for (const damage of [{ is: "FAIL" }, { said: "Not tried: a" }, ...[{ skipped: [key] }, { untried: [key] }, { ran: Array(19).fill(key) }]
+    .map(fields => ({ share: { ...report.share, ...fields } }))]) assert.equal(record(damage), undefined);
+  for (const change of [{ event: "push" }, { path: "x" }, { head_repository: { full_name: "a/c" } }, { run_attempt: 2 },
+    { pull_requests: [] }, { head_sha: judge }, { conclusion: "failure" }]) assert.equal(use(change), undefined);
+  for (const damage of [{ run_id: 11 }, { head_sha: commit }, { name: "Build" }, { steps: [] }, { conclusion: "skipped" }])
+    assert.equal(use({}, { ...joined, ...damage }), undefined);
+  for (const log of ["", checkLog() + "\n" + checkLog(), checkLog({ commit }), checkLog({ tree: judge }), checkLog({ times: 19 })])
+    assert.equal(use({}, joined, log), undefined);
+});
+
+test("the real planner checks drafts and the combined tree, including earlier tests, and always runs all of main", t => {
+  const { cwd, git, node, write } = fixture(t);
+  cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
+  for (const dir of ["kinds", "web/tests/browser", "journeys", "target"]) mkdirSync(join(cwd, dir), { recursive: true });
+  const targets = ["a", "as-a-service"].map(name => ({ name, kind: ["test"], src_path: join(cwd, "journeys", name + ".rs") }));
+  const metadata = { target_directory: join(cwd, "target"), packages: [{ name: "orchard-host", targets, dependencies: [] }] };
+  write("cargo", `#!/bin/sh\necho '${JSON.stringify(metadata)}'`);
+  write("README.md", "first");
+  write(rust, "#[test]\nfn a() {}\n");
+  write("web/tests/browser/other.spec.ts", "test('other', async () => {});\n");
+  write(pages, "test('first', async () => {});\n");
+  git("init", "-q");
+  const save = () => { git("add", "README.md", "web", "journeys"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change"); return git("rev-parse", "HEAD"); };
+  const base = save();
+  git("update-ref", "refs/remotes/origin/main", base);
+  write(pages, "test('first', async () => {});\ntest('another', async () => {});\n");
+  const first = save();
+  const plan = (name, event, more = {}) => {
+    write("event", JSON.stringify(event));
+    node(["scripts/github/parts.mjs", "plan"], { SHA: git("rev-parse", "HEAD"), RUNNER_TEMP: cwd, GITHUB_OUTPUT: join(cwd, "out"),
+      GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_EVENT_NAME: name, ...more });
+    return JSON.parse(readFileSync(join(cwd, "told/plan.json")));
+  };
+  const pr = { pull_request: { draft: true, head: { ref: "change" }, body: "" } };
+  const planned = plan("pull_request", pr, { QUEUED: "true" });
+  assert.equal(planned.profile, "lint,pages,small");
+  assert(planned.steps.some(step => step.name === "Browser: test:browser, 20 times"));
+  assert(!planned.steps.some(step => step.kind === "rust"));
+  const selected = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name,
+    { result: ["build", "behind"].includes(name) ? "skipped" : "success" }]));
+  assert(complete(planned, planned.profile, selected));
+  assert(!complete(planned, planned.profile, { ...selected, alone: { result: "skipped" } }));
+  assert.equal(plan("pull_request", pr, { QUEUED: "true", FULL: "yes" }).profile, "all");
+  git("update-ref", "refs/remotes/origin/main", first);
+  write(rust, "#[test]\nfn a() {}\n#[test]\nfn new_test() {}\n");
+  const second = save(), combined = selectionIn(node, { judge: base, links: [{ commit: first }, { commit: second }] });
+  const group = plan("merge_group", { merge_group: { base_sha: first } }, { DIVISION: "group", JUDGE: base, BASE: first, SELECTION: combined.profile });
+  assert.equal(group.since, base);
+  for (const name of ["Browser: test:browser, 20 times", "Rust: new and changed tests, 20 times", "Rust: Orchard as a service"])
+    assert(group.steps.some(step => step.name === name), name);
+  const jobs = Object.fromEntries(["announce", "plan", "build", "behind", "alone"].map(name => [name, { result: "success" }]));
+  const expect = (plan, jobs, profile = plan.profile) => complete(plan, profile, jobs);
+  assert(expect(group, jobs), JSON.stringify(group));
+  for (const name of Object.keys(jobs)) assert(!expect(group, { ...jobs, [name]: { result: "skipped" } }), name);
+  assert(!expect(group, jobs, "lint,small"));
+  assert(!expect({ ...group, profile: "lint,small" }, jobs, group.profile));
+  assert(!expect({ ...group, steps: group.steps.map(step => ({ ...step, name: step.name.replace("20 times", "5 times") })) }, jobs));
+  for (const name of ["Rust: the tests", "Rust: lint", "Browser: test:host", "Contracts", "Web", "Rust: Orchard as a service"])
+    assert(!expect({ ...group, steps: group.steps.filter(step => step.name !== name) }, jobs), name);
+  const told = reportsFor(group);
+  const decide = reports => queueResult({ plan: group, told: reports, profile: group.profile, jobs, commit: second, division: "group", base, seconds: 5 });
+  const good = decide(told);
+  assert.equal(good.state, "success", good.title);
+  assert.equal(decide(told.slice(1)).state, "error");
+  for (const damage of [one => one.share.ran.pop(), one => one.share.skipped = [...one.share.ran], one => one.share.untried = ["a one"],
+    one => one.said += "\nNot tried: a", one => one.share.ran.fill("different")]) {
+    const broken = structuredClone(told);
+    damage(broken.flatMap(row => row.steps).find(step => step.name.endsWith(", 20 times") && step.share.ran.length));
+    assert.equal(decide(broken).state, "error", String(damage));
+  }
+  const stale = structuredClone(told);
+  stale[0].profile = "lint,small";
+  assert.equal(decide(stale).state, "error");
+  stale[0].profile = group.profile;
+  stale[0].since = first;
+  assert.equal(decide(stale).state, "error");
+  for (const kind of ["rust", "pages", "service", "host", "plugins", "lint", "small"]) {
+    const red = structuredClone(told), row = red.find(one => readPart(one.part).kind === kind);
+    row.steps[0].is = "FAIL";
+    row.unnamed.push({ tests: ["only broken together"] });
+    assert.equal(decide(red).state, "failure", kind);
+  }
+  let main;
+  assert.doesNotThrow(() => { main = plan("push", {}, { SELECTION: "lint,small", JUDGE: base, QUEUED: "true" }); });
+  assert.equal(main.profile, undefined);
+  assert.equal(main.since, second);
+  assert.deepEqual([...new Set(main.steps.map(step => step.kind))].sort(), ["build", "host", "lint", "pages", "plugins", "rust", "service", "small"]);
+  assert(!main.steps.some(step => step.name.endsWith(" times")));
+  git("rm", "-q", pages);
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Remove input");
+  assert.equal(selectionIn(node, { judge: second, links: [{ commit: git("rev-parse", "HEAD") }] }).profile, "all");
+});
+
+function selectionIn(node, chain) {
+  return JSON.parse(node(["--input-type=module", "-e", `import { selection } from "./scripts/github/affected.mjs";
+    console.log(JSON.stringify(selection(${JSON.stringify(chain)}, [])))`]));
+}
+
+function reportsFor(plan) {
+  const everyStep = plan.steps.map(step => step.name);
+  return Object.values(partsOf(plan)).flat().map(part => {
+    const { kind, at } = readPart(part);
+    const steps = plan.steps.filter(step => step.kind === kind && (at === 1 || isDivided(step.name))).map(({ name }) => {
+      const all = [kind + " one"], ran = Array(at === 1 ? name.endsWith(", 20 times") ? 20 : 1 : 0).fill(all[0]);
+      return { name, is: "pass", command: "test", took: "   1.0 s", said: `test result: ok. ${ran.length} passed; 0 failed; 0 ignored; 0 measured`,
+        ...(isDivided(name) && { share: { all, ran, untried: [] } }) };
+    });
+    return { ...plan, steps, part, everyStep, what: "the affected checks", leftOut: [], late: [], failures: [], unnamed: [], repeated: { all: [], missed: [] } };
+  });
+}
+
+test("the contract from Rust and the store limit reach every screen, and web changes reach the real Host", () => {
+  for (const file of ["crates/host/src/types.rs", "crates/host/src/types/page.rs", "crates/store/src/threads/limit.rs", "web/src/api/host.ts"]) {
+    const { run } = affected([file], []);
+    for (const kind of ["pages", "host", "rust"]) assert(run.includes(kind + ":1/" + GROUP[kind]), file);
+  }
+  for (const file of ["crates/store/src/schema.sql", "crates/store/src/host.sql", "web/vite.config.ts", "pnpm-workspace.yaml", "Cargo.toml"])
+    assert.equal(affected([file], []).profile, "all");
+  for (const [file, kinds] of [["web/src/screens/Task.tsx", "build,host,lint,pages,small"], [pages, "lint,pages,small"],
+    ["web/tests/host/proof.spec.ts", "build,host,lint,small"], ["journeys/ask-to-open.rs", "build,host,lint,plugins,rust,service,small"]])
+    assert.equal(affected([file], []).profile, kinds);
+});
+
+test("a changed reader and a removed field pass separately but the joined contract fails", t => {
+  const { cwd, git, node, write } = fixture(t);
+  cpSync(new URL("../", import.meta.url), join(cwd, "scripts"), { recursive: true });
+  for (const dir of ["kinds", "web/tests/browser", "crates/host/src/types"]) mkdirSync(join(cwd, dir), { recursive: true });
+  const file = "crates/host/src/types/page.rs";
+  const save = () => { git("add", "web", "crates"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Change"); return git("rev-parse", "HEAD"); };
+  const check = () => node(["-e", `const { readFileSync: read } = require("node:fs");
+    console.log(read("${file}", "utf8").includes(read("${pages}", "utf8")) ? "pass" : "failure")`]);
+  git("init", "-q");
+  write(file, "struct Page { text: String, title: String }");
+  write(pages, "text");
+  const base = save();
+  write(file, "struct Page { text: String }");
+  const first = save();
+  assert.equal(check(), "pass");
+  git("checkout", "-q", "--detach", base);
+  write(pages, "title");
+  const other = save();
+  assert.equal(check(), "pass");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "merge", "-q", "--no-edit", first);
+  const combined = git("rev-parse", "HEAD");
+  assert.equal(check(), "failure");
+  assert(!selectionIn(node, { judge: base, links: [{ commit: other }] }).run.includes("service"));
+  const plan = selectionIn(node, { judge: base, links: [{ commit: first }, { commit: combined }] });
+  for (const kind of ["rust", "host", "pages"]) assert(plan.run.includes(kind + ":1/" + GROUP[kind]));
+});
+
+test("a push cannot adopt the result of any group, even an all-jobs fallback on the same commit", () => {
+  const plan = { commit, began: Date.now(), since: commit, division: "ordinary", guarded: [], steps: [{ name: "Repository", kind: "small" }] };
+  const reports = reportsFor(plan);
+  const push = (change, what = "the whole") => fromReports({ plan: { ...plan, ...change }, told: reports.map(one => ({ ...one, ...change, what })) },
+    { commit, what: "the whole", group: false });
+  assert.equal(push({}).state, "success");
+  for (const change of [{ profile: "all" }, { profile: "lint,small" }, { since: judge }, { division: "group" }])
+    assert.equal(push(change).state, "error");
+  assert.equal(push({}, "the affected checks").state, "error");
 });

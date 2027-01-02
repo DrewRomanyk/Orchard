@@ -328,10 +328,10 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
   }
   // Groups count for the whole repository, and check.yml takes its own before GitHub skips its job.
   assert.match(flow, /^ {2}group: github-\$\{\{ /m);
-  // Of trunk one goes on to its end, and only the newest waits. A pull request has a group of its own.
+  // Each push keeps its run, even with two other merges waiting.
   const [, group] = /^ {2}group: github-\$\{\{ (.+) \}\}$/m.exec(flow), [, cancels] = /^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(flow);
   const of = (text, github) => new Function("github", `return ${text}`)({ ...github, event: { merge_group: {}, ...github.event } });
-  for (const [github, name, isCut] of [[{ event_name: "push", ref_name: TRUNK, event: {} }, TRUNK, false], [{ event_name: "pull_request", ref_name: "7/merge", run_id: 1, event: { action: "synchronize", number: 7 } }, 7, true]]) assert.deepEqual([of(group, github), of(cancels, github)], [name, isCut]);
+  for (const [github, name, isCut] of [[{ event_name: "push", ref_name: TRUNK, run_id: 42, event: {} }, 42, false], [{ event_name: "pull_request", ref_name: "7/merge", run_id: 1, event: { action: "synchronize", number: 7 } }, 7, true]]) assert.deepEqual([of(group, github), of(cancels, github)], [name, isCut]);
   assert.doesNotMatch(own, /^ {2}group: github-/m);
 });
 
@@ -900,11 +900,11 @@ test("the queue gates both systems, retries only broken runs and always decides 
   assert.match(flow, /BASE: \$\{\{ inputs.parent \|\| github.event.merge_group.base_sha \}\}/);
   assert.match(flow, /JUDGE: \$\{\{ inputs.judge \|\| github.event.merge_group.base_sha \}\}/);
   assert.match(flow, /git update-ref refs\/remotes\/origin\/main "\$BASE"/);
-  assert.match(jobs.announce, /echo kind=nothing >> "\$GITHUB_OUTPUT"/);
+  assert.doesNotMatch(jobs.announce, /echo kind=nothing|Passed the whole/);
   for (const file of [flow, readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8")]) assert.match(file, /rules\/branches\/main.*merge_queue/);
 });
 
-test("the queue stops the automatic checks only after the switch and with evidence on the pushed commit", () => {
+test("the queue checks pull requests and every push even when the same commit passed in the queue", () => {
   const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n|\n)+)/.exec(jobs.announce)[1];
   const ask = (event, active, passed) => {
     const gh = `gh() {
@@ -921,9 +921,10 @@ test("the queue stops the automatic checks only after the switch and with eviden
     assert.equal(status, 0, stderr);
     return [stdout.trim(), stderr.trim()];
   };
-  for (const event of ["pull_request", "push"]) assert.deepEqual(ask(event, "false", "true"), ["kind=check", "pending"]);
-  assert.deepEqual(ask("pull_request", "true", "false"), ["kind=nothing", ""]);
-  assert.deepEqual(ask("push", "true", "true"), ["kind=nothing", ""]);
+  assert.deepEqual(ask("pull_request", "false", "true"), ["queue=false\nkind=check", "pending"]);
+  assert.deepEqual(ask("push", "false", "true"), ["kind=check", "pending"]);
+  assert.deepEqual(ask("pull_request", "true", "false"), ["queue=true\nkind=check", "pending"]);
+  assert.deepEqual(ask("push", "true", "true"), ["kind=check", "pending"]);
   assert.deepEqual(ask("push", "true", "false"), ["kind=check", "pending"]);
   assert.deepEqual(ask("merge_group", "true", "true"), ["kind=check", ""]);
 });

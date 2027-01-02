@@ -2,56 +2,15 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { GROUP } from "../places.mjs";
-import { areasOf, changesOf } from "../strict.mjs";
-import { whatToCheck } from "../what-to-check.mjs";
 import { SHARES } from "./mac.mjs";
-
-const matrix = Object.entries(GROUP).flatMap(([kind, n]) => Array.from({ length: n }, (_, i) => kind + ":" + (i + 1) + "/" + n));
-const linux = ["Build", "lint", "small", "service", "plugins", ...matrix];
-const known = /^(?:docs\/[\w./-]+\.md|(?:README|CONTRIBUTING|SECURITY)\.md|web\/(?:src\/[\w/-]+\.(?:tsx?|css)|tests\/(?:browser|panel|host|unit)\/[\w/-]+\.(?:spec|test)\.tsx?)|(?:crates\/[\w-]+\/(?:src|tests)|journeys)\/[\w/-]+\.rs)$/;
-
-export function affected(files, scope, unsafe = false) {
-  const need = whatToCheck(files, {});
-  const mac = scope.includes("start") || scope.includes("mac");
-  const full = unsafe ? "deleted or changed mode" : scope.some(area => area !== "mac") ? "strict"
-    : !files.length || need.unknown.length || files.some(file => !known.test(file)) ? "uncertain coverage" : null;
-  // Keep whole jobs. In particular one Rust crate brings all consumers and all real Host tests.
-  const kinds = new Set(["lint", "small"]);
-  if (need.contracts) kinds.add("plugins");
-  if (need.rust.length || need.page) for (const kind of ["Build", "rust", "service", "host"]) kinds.add(kind);
-  if (need.browser.includes("host")) for (const kind of ["Build", "host"]) kinds.add(kind);
-  if (need.browser.some(name => name !== "host")) kinds.add("pages");
-  const run = linux.filter(name => full || kinds.has(name.split(":")[0]));
-  return { full, run, skip: linux.filter(name => !run.includes(name)), mac: mac ? SHARES : [] };
-}
-
-const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
-export function selection({ judge, links }, scope) {
-  const files = new Set(), strict = new Set(scope);
-  let unsafe = false;
-  // Include even the inputs undone by a later link, as well as the combined delta.
-  for (const [i, { commit }] of links.entries()) {
-    const before = links[i - 1]?.commit ?? judge;
-    const changes = git("diff", "--raw", "--no-renames", "-z", before, commit).split("\0");
-    for (let at = 0; at < changes.length - 1; at += 2) {
-      if (!/^:(000000|100644) 100644 \w+ \w+ [AM]$/.test(changes[at])) unsafe = true;
-      files.add(changes[at + 1]);
-    }
-  }
-  if (!unsafe && [...files].every(file => known.test(file))) {
-    for (const area of areasOf(changesOf(process.cwd(), judge, links.at(-1).commit))) strict.add(area);
-  }
-  return affected([...files], [...strict], unsafe);
-}
-
+import { linux, selection } from "./affected.mjs";
 const minutes = ms => Math.round(ms / 600) / 100;
-const rollback = "Remove the comparison step in queue.yml. Remove Verify earlier repeats and its output to restore all queue repeats. Keep the full queue and full trunk checks.";
+const rollback = "Set ORCHARD_FULL=yes to run all jobs and repeats. Every main push keeps its own full run.";
 const invalid = reason => ({ mode: "shadow", rollback, reason, missed: null, comparable: false });
 export function compare(plan, { jobs, run, commit, needs, decision }) {
   const gaps = [], misses = new Set(), failures = new Set(), played = [];
   let retries = 0;
-  for (const [platform, first, retry, names] of [["Linux", "linux", "retry", linux], ["Mac", "mac", "second", plan.mac]]) {
+  for (const [platform, first, retry, names] of [["Linux", "linux", "retry", linux], ["Mac", "mac", "second", plan.mac ? SHARES : []]]) {
     if (!names.length) continue;
     const again = needs[retry].result !== "skipped";
     for (const key of again ? [first, retry] : [first]) {
