@@ -2844,11 +2844,10 @@ fn only_a_live_off_tap_writes_at_a_moved_flag() {
             .is_none()
     );
     host.ended();
-    let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
-    let before = turn();
+    let due = shop.now() + HOUR;
     shop.passes(HOUR, 0.4);
     let host = shop.host();
-    let waiting = until_seen(&host, &task, |_| turn() > before);
+    let waiting = after_flag_turn(&shop, &host, &task, due);
     assert_eq!(shop.moves(), ["10.0 did"]);
     assert_eq!(shop.flag(), (true, 10));
     assert_eq!(waiting["share"], "10%");
@@ -2863,4 +2862,76 @@ fn only_a_live_off_tap_writes_at_a_moved_flag() {
     assert!(!shop.flag().0);
     host.stop();
     assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
+}
+
+fn after_flag_turn(shop: &Shop, host: &Orchard, task: &str, due: i64) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    while shop.place.number("SELECT asked_at FROM rollouts").unwrap() < due {
+        assert!(Instant::now() < end, "the schedule did not advance");
+        sleep(Duration::from_millis(50));
+    }
+    rollout(host, task)
+}
+
+#[test]
+fn a_flag_opened_by_hand_still_offers_off_after_a_move() {
+    for moved in [false, true] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        first_look_is_over(&shop);
+        assert_eq!(rollout(&host, &task)["share"], "0%");
+        if moved {
+            shop.place.sql("UPDATE artifacts SET place_before='old.json' WHERE id IN (SELECT artifact FROM rollouts)");
+        }
+        opens_by_hand(&shop);
+        let due = shop.now() + HOUR;
+        shop.passes(HOUR, 0.01);
+        let shown = after_flag_turn(&shop, &host, &task, due);
+        assert_eq!(shown["share"], "20%");
+        assert!(shop.moves().is_empty());
+        assert!(
+            shown["can"].as_array().unwrap().contains(&json!("off")),
+            "moved={moved} {shown}"
+        );
+        taps(&host, &shown, "off");
+        until_seen(&host, &task, |one| one["share"] == "0%");
+        assert!(!shop.flag().0);
+        host.stop();
+        assert_eq!(shop.moves(), ["0.0 did"]);
+    }
+}
+
+#[test]
+fn waiting_for_the_place_keeps_the_latest_measurement() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.stop();
+    shop.place.sql(
+        "UPDATE artifacts SET place_before='old.json' WHERE id IN (SELECT artifact FROM rollouts)",
+    );
+    let due = shop.now() + HOUR;
+    shop.passes(HOUR, 0.4);
+    let host = shop.host();
+    let waiting = after_flag_turn(&shop, &host, &task, due);
+    let inbox = waits_for_owner(&host);
+    assert_eq!(
+        waiting["numbers"][0]["is"], "crossed",
+        "{waiting} {inbox:?}"
+    );
+    assert!(
+        inbox.iter().all(|line| !line.contains("unavailable")),
+        "{inbox:?}"
+    );
+    assert_eq!(shop.flag(), (true, 10));
+    host.stop();
+    assert_eq!(shop.moves(), ["10.0 did"]);
 }

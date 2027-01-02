@@ -957,7 +957,13 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         Some(why) if one.ended.is_none() => {
             let log = format!("The log moved. {why}");
             if one.place_rest.is_none()
-                && matches!(said, Some((Next::Stands(Why::LogsAreFetched), _)))
+                && matches!(
+                    said,
+                    Some((
+                        Next::Stands(Why::LogsAreFetched | Why::Hold(Hold::NeedsPerson)),
+                        _
+                    ))
+                )
             {
                 log
             } else {
@@ -1190,7 +1196,7 @@ impl Orchard {
             };
             // One in the future is from before the clock was set back.
             let is_due = one.at.asked_at + every <= now || one.at.asked_at > now;
-            let is_new = one.stands.is_none() && one.place_rest.is_none();
+            let is_new = one.stands.is_none();
             if (is_due || is_new) && lock(&self.moving).insert(one.id.clone()) {
                 self.spawn(|orchard| async move {
                     orchard.move_and_say(&one.id).await;

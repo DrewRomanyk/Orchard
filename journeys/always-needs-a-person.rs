@@ -1195,7 +1195,8 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
         (
             "rollouts",
             &[
-                ("move_on", "place_rest_in("),
+                ("move_on", "place_rest_in(&mut tx, space, flag)"),
+                ("move_on", "place_rest_in(&mut tx, space, log)"),
                 ("move_on", "log_rest("),
                 ("move_on", "pass.live_off("),
                 ("may_still_move", "pass.live_off("),

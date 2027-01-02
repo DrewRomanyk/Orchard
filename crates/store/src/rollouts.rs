@@ -2085,22 +2085,6 @@ const COLUMNS: &str = concat!(
     JOIN artifacts a ON a.space=r.space AND a.id=r.artifact"
 );
 
-async fn wait_for_place(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    space: &str,
-    id: &str,
-    now: i64,
-) -> Result<FlagMove> {
-    sqlx::query("UPDATE rollouts SET asked_at=?,turn=turn+1 WHERE space=? AND id=?")
-        .bind(now)
-        .bind(space)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(FlagMove::Stands)
-}
-
 async fn row(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<SqliteRow>> {
     let sql = format!("{COLUMNS} WHERE r.space=? AND r.id=?");
     let found = sqlx::query(&sql).bind(space).bind(id);
@@ -2744,12 +2728,15 @@ impl Store {
             return Ok(FlagMove::LookAtNumbers);
         }
         let (at, mut said) = next(&schedule, &given);
-        if !pass.live_off(matches!(said, Next::Off(_)))
+        // Keep the look, including the share and the clocks for missing numbers.
+        // Only the write or the start of a reader has to wait.
+        if matches!(said, Next::Up(_) | Next::Off(_) | Next::Reads(_))
+            && !pass.live_off(matches!(said, Next::Off(_)))
             && crate::artifacts::place_rest_in(&mut tx, space, flag)
                 .await?
                 .is_some()
         {
-            return wait_for_place(tx, space, looked.rollout, now).await;
+            said = Next::Stands(Why::Hold(Hold::NeedsPerson));
         }
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before
@@ -2772,7 +2759,7 @@ impl Store {
                 .await?
                 .is_some()
         {
-            return wait_for_place(tx, space, looked.rollout, now).await;
+            said = Next::Stands(Why::Hold(Hold::NeedsPerson));
         }
         if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
             said = Next::Stands(Why::LogsAreFetched);

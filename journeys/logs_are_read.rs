@@ -779,7 +779,9 @@ fn a_moved_log_names_the_wait_and_resumes_after_confirmation() {
     let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
     let before = turn();
     hold.go_on();
-    let one = until_seen(&host, &task, |_| turn() > before);
+    until_seen(&host, &task, |_| turn() > before);
+    let one = rollout(&host, &task);
+    assert_eq!(one["numbers"][0]["is"], "good");
     let now = text(&one["now"]);
     assert!(
         now.contains("log") && now.contains("Confirm") && !now.contains("fetching"),
